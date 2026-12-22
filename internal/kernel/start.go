@@ -53,6 +53,9 @@ var occupied atomic.Bool
 // Main runs the icebath server for the life of the process. It stops the server on a termination signal, writes what ended a failed
 // run to standard error, and ends the process with the status the run asked for.
 func Main() {
+	// The orphan reaper of a Linux server works on the initial OS thread, which the main function of a program starts on. Holding it
+	// first keeps this goroutine there through the steps below, until the reaper takes it.
+	defer proc.Hold()()
 	// The credential a terminal pane hands the program it runs leaves the environment before anything starts a process. An embedded
 	// server leaves its program's environment alone, and keeps the credential from what it starts through terminal.ChildEnv instead.
 	terminal.DropPaneToken()

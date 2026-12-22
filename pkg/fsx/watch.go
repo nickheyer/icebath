@@ -364,8 +364,9 @@ func (w *Watch) armed() {
 	w.whole = w.sys.arm(targets, w.names || w.blind)
 }
 
-// Close stops the watch and releases underlying OS resources. Closing the last open watch of the process ends a self-test that still
-// runs (EndWatchProof), so no self-test folder outlives the watches.
+// Close stops the watch, releases underlying OS resources and waits until every reader that served this watch alone has returned.
+// Closing the last open watch of the process ends a self-test that still runs (EndWatchProof), so no self-test folder outlives the
+// watches.
 func (w *Watch) Close() {
 	w.mu.Lock()
 	if w.closed {
@@ -373,10 +374,15 @@ func (w *Watch) Close() {
 		return
 	}
 	w.closed = true
-	if w.sys != nil {
-		w.sys.close()
+	sys := w.sys
+	if sys != nil {
+		sys.close()
 	}
 	w.mu.Unlock()
+	if sys != nil {
+		// A reader takes the lock of this watch on its way out, so it is waited for outside the lock.
+		sys.wait()
+	}
 	if !w.proof {
 		unwatched()
 	}

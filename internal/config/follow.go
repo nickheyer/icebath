@@ -38,7 +38,9 @@ type follows struct {
 	mu        sync.Mutex
 	followers map[*follower]bool
 	stop      chan struct{}
-	files     map[string]seenFile
+	// ended is closed once the watcher that stop ends has returned, nil before any watcher ran
+	ended chan struct{}
+	files map[string]seenFile
 	// Fresh callbacks and Remote Config change notifications.
 	freshMu sync.Mutex
 	fresh   map[*freshHook]bool
@@ -159,8 +161,16 @@ func (c *Config) follow(changed func(), every bool) (stop func()) {
 	}
 	h.followers[f] = true
 	if h.stop == nil {
-		h.stop = make(chan struct{})
-		go c.core.looking(h.stop)
+		stop, ended, before := make(chan struct{}), make(chan struct{}), h.ended
+		h.stop, h.ended = stop, ended
+		go func() {
+			defer close(ended)
+			// One watcher runs at a time: the one stopped before this one returns first.
+			if before != nil {
+				<-before
+			}
+			c.core.looking(stop)
+		}()
 	}
 	h.mu.Unlock()
 	// Wake the watcher loop so it picks up the new follower's watched paths.
@@ -174,6 +184,21 @@ func (c *Config) follow(changed func(), every bool) (stop func()) {
 			h.stop = nil
 		}
 	})
+}
+
+// end stops the watcher that serves the followers and waits until it has returned, so no file is watched or read for a follower once
+// the settings closed. A follower that stops later only leaves, and one that follows later starts a watcher again.
+func (h *follows) end() {
+	h.mu.Lock()
+	if h.stop != nil {
+		close(h.stop)
+		h.stop = nil
+	}
+	ended := h.ended
+	h.mu.Unlock()
+	if ended != nil {
+		<-ended
+	}
 }
 
 // looking polls watched files or waits for fsx.Watch events until stop is closed.

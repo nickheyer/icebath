@@ -740,11 +740,12 @@ func (p *Player) run(c *clip, argv []string, before time.Duration) (time.Duratio
 		cmd.Env = p.env
 	}
 	proc.HideWindow(cmd)
+	// The clock starts before the program does, so the time it ran is never told shorter than the program played.
+	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		log.Debug().Msgf("System player %s failed: %s", argv[0], err)
 		return 0, false, false
 	}
-	started := time.Now()
 	running := &program{cmd: cmd, done: make(chan struct{})}
 	p.mu.Lock()
 	p.running = running
@@ -767,9 +768,10 @@ func (p *Player) run(c *clip, argv []string, before time.Duration) (time.Duratio
 		}
 	}()
 	err := cmd.Wait()
-	ran := time.Since(started)
 	close(watch)
 	<-watched
+	// The progress is told for the last time before the clock is read, so no progress is ever past the time the program ran.
+	ran := time.Since(started)
 	close(running.done)
 	p.mu.Lock()
 	if p.running == running {

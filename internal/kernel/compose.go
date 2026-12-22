@@ -458,8 +458,10 @@ func Compose(ctx context.Context, end context.CancelFunc, cfg *config.Config) *P
 			prog.stopStatus()
 		}
 		// Closing the server ends the open sessions, whose close hooks queue memory commits and may keep running in the background.
-		// Closing the peers stops following the runs started on peers, which the server keeps in each profile.
-		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.mg.Close(), prog.pe.Close(), prog.rn.Close(), prog.Server.Close())
+		// Closing the peers stops following the runs started on peers, which the server keeps in each profile. Closing the first run ends
+		// the setup inspections and checks still running and waits for them, since they read the settings and the stores closed below.
+		closed := errors.Join(prog.up.Close(), prog.sh.Close(), prog.mg.Close(), prog.pe.Close(), prog.rn.Close(), prog.Server.Close(),
+			prog.fr.Close())
 		// Let those hooks finish or stop them, then drain the memory work they queued, before the stores they use close.
 		prog.hk.Settle()
 		return errors.Join(

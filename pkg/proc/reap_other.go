@@ -4,6 +4,11 @@ package proc
 
 import "time"
 
+// Hold does nothing on platforms without Linux subreaper support, where Main reserves no thread.
+func Hold() (release func()) {
+	return func() {}
+}
+
 // Main runs program directly on platforms without Linux subreaper support.
 func Main(program func()) {
 	program()

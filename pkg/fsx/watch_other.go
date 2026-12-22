@@ -17,6 +17,8 @@ func (*sysWatch) arm(map[string]*watchTarget, bool) bool {
 
 func (*sysWatch) close() {}
 
+func (*sysWatch) wait() {}
+
 func untoldFolder(string) bool {
 	return true
 }

@@ -535,12 +535,12 @@ func (s *Setup) Desktop() {
 	if !first && settled {
 		return
 	}
-	cfg, ctx := s.config, s.lifetime()
+	cfg, ctx := s.config, s.own
 	finish := func(work func()) { work() }
 	if first {
 		finish = s.dues.begin()
 	}
-	go func() {
+	if !s.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Error().Any("panic", r).Msg("First-run desktop work panicked")
@@ -560,7 +560,10 @@ func (s *Setup) Desktop() {
 				s.answer(ctx, cfg, Caller{Here: true})
 			}
 		})
-	}()
+	}) {
+		// Nothing works the answer out on a setup that closed, so nothing waits for it.
+		finish(func() {})
+	}
 }
 
 // latch starts the first run on a computer this OS user never used icebath on, so setup stays due until a run ends even when this

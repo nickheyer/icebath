@@ -24,6 +24,11 @@ import (
 // Initial reaping mode observed before tests invoke Adopt.
 var before Reaping
 
+// The main goroutine of the test binary keeps the initial OS thread from the start of the process, as the icebath program's does.
+func init() {
+	runtime.LockOSThread()
+}
+
 // Run tests under Main so the initial OS thread is reserved for orphan collection.
 func TestMain(m *testing.M) {
 	code := 0

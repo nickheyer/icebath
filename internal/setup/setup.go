@@ -161,16 +161,26 @@ type Setup struct {
 	lmu       sync.Mutex
 	listeners map[*listener]struct{}
 	watchers  map[*watcher]struct{}
-	// dmu guards life, the server lifetime that bounds background work, and desktop, the local desktop connection record.
+	// dmu guards desktop, the local desktop connection record.
 	dmu     sync.Mutex
-	life    context.Context
 	desktop desktop
+	// own bounds every inspection and check: it ends when the server lifetime ends or at Close, whichever comes first.
+	own context.Context
+	end context.CancelFunc
+	// wmu guards closed, and started counts the goroutines s started, which Close waits for.
+	wmu     sync.Mutex
+	closed  bool
+	started sync.WaitGroup
 }
+
+// errClosed refuses an inspection or a check asked for once the setup closed.
+var errClosed = errors.New("The icebath server is stopping, so this setup check did not run.")
 
 // New returns the setup of the profiles cfg serves, with the blank-slate and folder access steps of its own.
 func New(cfg *config.Config) *Setup {
 	setupconfig.Register(cfg)
 	s := &Setup{config: cfg}
+	s.own, s.end = context.WithCancel(context.Background())
 	s.Registry.host = s
 	s.Registry.Register(blankSlate{setup: s})
 	s.Registry.Register(diskAccess{})
@@ -220,7 +230,7 @@ func (s *Setup) Look(ctx context.Context, cfg *config.Config, caller Caller) []f
 // ok is false when ctx ended first and no steps came back.
 func (s *Setup) lookSince(ctx context.Context, cfg *config.Config, caller Caller) (steps []firstrun.Step, generation uint64, ok bool) {
 	key := cfg.Profile() + "\x00" + localityOf(caller) + "\x00" + spokenID(ctx)
-	found, err := s.looking.do(ctx, s.lifetime(), key, func(ctx context.Context) (looked, error) {
+	found, err := s.looking.do(ctx, s.own, s.spawn, key, func(ctx context.Context) (looked, error) {
 		began := s.dues.current()
 		return looked{steps: s.inspect(ctx, cfg, caller), generation: began}, nil
 	})
@@ -244,7 +254,7 @@ func (s *Setup) inspect(ctx context.Context, cfg *config.Config, caller Caller) 
 	var group sync.WaitGroup
 	for i, step := range visible {
 		group.Go(func() {
-			out[i] = inspected(ctx, cfg, caller, step)
+			out[i] = s.inspected(ctx, cfg, caller, step)
 		})
 	}
 	group.Wait()
@@ -252,25 +262,25 @@ func (s *Setup) inspect(ctx context.Context, cfg *config.Config, caller Caller) 
 }
 
 // inspected returns step as it stands now for caller: what its Look finds and the configuration its check verifies.
-func inspected(ctx context.Context, cfg *config.Config, caller Caller, step Step) firstrun.Step {
+func (s *Setup) inspected(ctx context.Context, cfg *config.Config, caller Caller, step Step) firstrun.Step {
 	out := step.Step
 	out.Proves = out.Proves || step.Prove != nil
 	if step.Look != nil {
-		out.Found = look(ctx, cfg, caller, step)
+		out.Found = s.look(ctx, cfg, caller, step)
 	}
 	if step.Basis != nil {
-		out.Basis = basis(ctx, cfg, caller, step)
+		out.Basis = s.basis(ctx, cfg, caller, step)
 	}
 	return out
 }
 
 // basis executes step.Basis with timeout and panic recovery. It is empty when the step's configuration could not be named, which goes
-// by what Look found.
-func basis(ctx context.Context, cfg *config.Config, caller Caller, step Step) string {
+// by what Look found. A Basis that outlasts the timeout runs on as work Close waits for.
+func (s *Setup) basis(ctx context.Context, cfg *config.Config, caller Caller, step Step) string {
 	ctx, cancel := context.WithTimeout(ctx, lookWait)
 	defer cancel()
 	done := make(chan string, 1)
-	go func() {
+	if !s.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Error().Any("panic", r).Str("step", step.ID).Msg("Setup step configuration check panicked")
@@ -278,7 +288,9 @@ func basis(ctx context.Context, cfg *config.Config, caller Caller, step Step) st
 			}
 		}()
 		done <- step.Basis(ctx, cfg, caller)
-	}()
+	}) {
+		return ""
+	}
 	select {
 	case named := <-done:
 		return named
@@ -287,12 +299,12 @@ func basis(ctx context.Context, cfg *config.Config, caller Caller, step Step) st
 	}
 }
 
-// look executes step.Look with timeout and panic recovery.
-func look(ctx context.Context, cfg *config.Config, caller Caller, step Step) (found firstrun.Found) {
+// look executes step.Look with timeout and panic recovery. A Look that outlasts the timeout runs on as work Close waits for.
+func (s *Setup) look(ctx context.Context, cfg *config.Config, caller Caller, step Step) (found firstrun.Found) {
 	ctx, cancel := context.WithTimeout(ctx, lookWait)
 	defer cancel()
 	done := make(chan firstrun.Found, 1)
-	go func() {
+	if !s.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Error().Any("panic", r).Str("step", step.ID).Msg("Setup step check panicked")
@@ -300,13 +312,37 @@ func look(ctx context.Context, cfg *config.Config, caller Caller, step Step) (fo
 			}
 		}()
 		done <- step.Look(ctx, cfg, caller)
-	}()
+	}) {
+		return firstrun.Found{Said: "The icebath server is stopping, so this step was not inspected."}
+	}
 	select {
 	case found = <-done:
 		return found
 	case <-ctx.Done():
 		return firstrun.Found{Said: "This check timed out, so its status is unknown."}
 	}
+}
+
+// spawn runs work in the background and counts it for Close. It runs nothing and reports false once s closed.
+func (s *Setup) spawn(work func()) bool {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.started.Go(work)
+	return true
+}
+
+// Close ends the inspections and checks still running and waits for them, so nothing of s reads or writes a profile once the server
+// stopped. A check that ignores its context holds the stop until it returns.
+func (s *Setup) Close() error {
+	s.wmu.Lock()
+	s.closed = true
+	s.wmu.Unlock()
+	s.end()
+	s.started.Wait()
+	return nil
 }
 
 // Step returns the registered step with the given ID, or false if not found.
@@ -568,7 +604,7 @@ func (s *Setup) Prove(ctx context.Context, cfg *config.Config, caller Caller, id
 		return Proof{}, fmt.Errorf("%s has no check to run.", step.Title)
 	}
 	key := cfg.Profile() + "\x00" + id + "\x00" + localityOf(caller)
-	return s.proving.do(ctx, s.lifetime(), key, func(ctx context.Context) (Proof, error) {
+	return s.proving.do(ctx, s.own, s.spawn, key, func(ctx context.Context) (Proof, error) {
 		return s.prove(ctx, cfg, caller, step)
 	})
 }
@@ -591,7 +627,7 @@ func (s *Setup) prove(ctx context.Context, cfg *config.Config, caller Caller, st
 	// The proof counts for the configuration the step has once the check ran, which a check that starts a service changes itself.
 	configured := ""
 	if proof.Worked {
-		configured = inspected(ctx, cfg, caller, step).Configured()
+		configured = s.inspected(ctx, cfg, caller, step).Configured()
 	}
 	s.mu.Lock()
 	progress, readErr := read(cfg)
@@ -689,11 +725,10 @@ func (s *Setup) Unset(ctx context.Context, cfg *config.Config, caller Caller) []
 	return s.Plan(ctx, cfg, caller).Needs
 }
 
-// Follow records the server lifetime context and watches settings changes so cached first-run answers stay current.
+// Follow ends the background work of s with ctx, the server lifetime, and watches settings changes so cached first-run answers stay
+// current.
 func (s *Setup) Follow(ctx context.Context) {
-	s.dmu.Lock()
-	s.life = ctx
-	s.dmu.Unlock()
+	context.AfterFunc(ctx, s.end)
 	s.dues.follow(ctx, s.config, func() { s.changed(Change{}) })
 }
 
@@ -703,7 +738,7 @@ func (s *Setup) Follow(ctx context.Context) {
 func (s *Setup) Unattended(ctx context.Context) {
 	s.Follow(ctx)
 	finish := s.dues.begin()
-	go func() {
+	if !s.spawn(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				log.Error().Any("panic", r).Msg("Failed to check unconfigured setup steps")
@@ -725,7 +760,10 @@ func (s *Setup) Unattended(ctx context.Context) {
 				s.unattended(ctx, cfg)
 			}
 		}
-	}()
+	}) {
+		// Nothing works the answer out on a setup that closed, so nothing waits for it.
+		finish(func() {})
+	}
 }
 
 // attend gives every Attender registrant, nested registries included, its startup turn for cfg.
@@ -749,16 +787,6 @@ func (r *Registry) Attend(ctx context.Context, cfg *config.Config) {
 			attender.Attend(ctx, cfg)
 		}()
 	}
-}
-
-// lifetime returns the server lifetime context, or a background context before the server started.
-func (s *Setup) lifetime() context.Context {
-	s.dmu.Lock()
-	defer s.dmu.Unlock()
-	if s.life == nil {
-		return context.Background()
-	}
-	return s.life
 }
 
 // unattended logs missing required steps for a single profile if any exist.

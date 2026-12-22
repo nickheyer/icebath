@@ -36,6 +36,8 @@ type sysWatch struct {
 	folders map[string]*folderWatch
 	want    map[string]*watchTarget
 	closed  bool
+	// readers counts the reader goroutines, each started while closed is unset.
+	readers sync.WaitGroup
 }
 
 // folderWatch stores per-directory Windows watch handles and heap-allocated I/O buffers.
@@ -95,6 +97,11 @@ func (s *sysWatch) close() {
 	}
 }
 
+// wait blocks until every reader has cancelled its pending read, closed its handles and returned.
+func (s *sysWatch) wait() {
+	s.readers.Wait()
+}
+
 // folderID returns the Windows volume serial number and file index for handle.
 func folderID(handle windows.Handle) (volume uint32, index uint64, err error) {
 	var info windows.ByHandleFileInformation
@@ -150,7 +157,7 @@ func (s *sysWatch) start(dir string) (*folderWatch, error) {
 	}
 	// Allocate a uint32 slice so the notification buffer maintains 4-byte alignment.
 	f := &folderWatch{handle: handle, stop: stop, ready: ready, words: make([]uint32, 16<<10), volume: volume, index: index}
-	go s.read(dir, f)
+	s.readers.Go(func() { s.read(dir, f) })
 	return f, nil
 }
 

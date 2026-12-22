@@ -70,6 +70,8 @@ type notifier struct {
 	users map[*sysWatch]bool
 	// dead is true after the inotify descriptor closes or errors.
 	dead bool
+	// done is closed once the reader has returned.
+	done chan struct{}
 }
 
 // notifiers tracks the current shared inotify instance while at least one watch is open.
@@ -84,6 +86,8 @@ type sysWatch struct {
 	in *notifier
 	// want maps required directory paths to target filters, guarded by in.mu.
 	want map[string]*watchTarget
+	// ended is the end of the instance's reader, set by the close that closed the instance as its last subscriber.
+	ended chan struct{}
 }
 
 func newSysWatch(w *Watch) (*sysWatch, error) {
@@ -105,7 +109,7 @@ func newSysWatch(w *Watch) (*sysWatch, error) {
 			return nil, err
 		}
 		in = &notifier{file: os.NewFile(uintptr(fd), "inotify"), fd: fd, wds: map[string]int{}, dirs: map[int][]string{},
-			users: map[*sysWatch]bool{}}
+			users: map[*sysWatch]bool{}, done: make(chan struct{})}
 		notifiers.live = in
 		go in.read()
 	}
@@ -149,6 +153,15 @@ func (s *sysWatch) close() {
 	notifiers.Unlock()
 	if last {
 		in.file.Close()
+		s.ended = in.done
+	}
+}
+
+// wait blocks until the reader of the instance has returned, when close closed the instance as its last subscriber. A reader that still
+// serves other subscribers is theirs, and nothing waits for it.
+func (s *sysWatch) wait() {
+	if s.ended != nil {
+		<-s.ended
 	}
 }
 
@@ -219,6 +232,7 @@ func (in *notifier) forget(dir string) {
 
 // read dispatches inotify event batches to matching subscribers until the instance closes.
 func (in *notifier) read() {
+	defer close(in.done)
 	buf := make([]byte, 64*(unix.SizeofInotifyEvent+nameMost+1))
 	for {
 		n, err := in.file.Read(buf)

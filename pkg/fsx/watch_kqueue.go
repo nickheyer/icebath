@@ -30,6 +30,8 @@ type sysWatch struct {
 	// folders maps watched directory paths to their target filters.
 	folders map[string]*watchTarget
 	closed  bool
+	// done is closed once the reader has returned.
+	done chan struct{}
 }
 
 func newSysWatch(w *Watch) (*sysWatch, error) {
@@ -39,7 +41,7 @@ func newSysWatch(w *Watch) (*sysWatch, error) {
 	}
 	unix.CloseOnExec(kq)
 	s := &sysWatch{w: w, kq: kq, fds: map[string]int{}, paths: map[int]string{}, files: map[int][2]uint64{}, notes: map[int]uint32{},
-		folders: map[string]*watchTarget{}}
+		folders: map[string]*watchTarget{}, done: make(chan struct{})}
 	if err := unix.Pipe(s.wake[:]); err != nil {
 		unix.Close(kq)
 		return nil, err
@@ -154,8 +156,14 @@ func (s *sysWatch) close() {
 	}
 }
 
+// wait blocks until the reader has closed the kqueue and every descriptor and returned.
+func (s *sysWatch) wait() {
+	<-s.done
+}
+
 // read loops over kevent batches and notifies Watch until closed or broken.
 func (s *sysWatch) read() {
+	defer close(s.done)
 	events := make([]unix.Kevent_t, 32)
 	for {
 		n, err := unix.Kevent(s.kq, nil, events, nil)

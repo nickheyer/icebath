@@ -17,12 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Lock the main goroutine to the thread group leader (which receives reparented orphans).
-// Main runs program on a separate goroutine so spawned children belong to other threads.
-func init() {
-	runtime.LockOSThread()
-}
-
 // Interval to recheck exited orphans that were still tracked by Go when first seen.
 const reapEvery = 5 * time.Second
 
@@ -49,9 +43,23 @@ var first struct {
 	held  bool
 }
 
-// Main runs program on a worker goroutine while reserving the initial OS thread for orphan collection.
+// Hold keeps the calling goroutine on the OS thread it runs on until the function it returns is called. Main reserves the initial OS
+// thread only when its caller runs on it, so a program calls Hold first in its main function, which Go starts on that thread, and
+// nothing the program does before Main moves the goroutine to another thread. Importing this package locks nothing: a program that
+// never calls Hold or Main keeps its main goroutine as it is.
+func Hold() (release func()) {
+	runtime.LockOSThread()
+	return runtime.UnlockOSThread
+}
+
+// Main runs program on a worker goroutine while reserving the initial OS thread for orphan collection, when its caller runs on that
+// thread (Hold). The thread group leader receives the reparented orphans, and program runs on another goroutine so the children it
+// spawns belong to other threads.
 func Main(program func()) {
 	done := make(chan struct{})
+	// The calling goroutine stays on the thread it is found on below while Main runs.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	// Without running on the thread group leader, orphan wait calls could steal awaited children.
 	if unix.Gettid() != unix.Getpid() {
 		go func() {

@@ -1097,9 +1097,10 @@ func New(dir string) *Config {
 	return c
 }
 
-// Close stops background Remote Config polling.
+// Close stops background Remote Config polling, and stops the watcher of the settings files and waits until it has returned.
 func (c *Config) Close() error {
 	c.plane.Close()
+	c.follows.end()
 	return nil
 }
 

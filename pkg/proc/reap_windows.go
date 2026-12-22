@@ -24,6 +24,11 @@ type service struct {
 	entered atomic.Bool
 }
 
+// Hold does nothing on Windows, where Main reserves no thread.
+func Hold() (release func()) {
+	return func() {}
+}
+
 // Main runs program directly, or via the Windows service control dispatcher when launched as a service.
 func Main(program func()) {
 	if is, err := svc.IsWindowsService(); err != nil || !is {
