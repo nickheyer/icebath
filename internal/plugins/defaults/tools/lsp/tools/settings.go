@@ -41,7 +41,7 @@ type settings struct {
 }
 
 // read parses LSP settings for cfg's profile.
-func (m *Manager) read(cfg *config.Config) settings {
+func (m *Servers) read(cfg *config.Config) settings {
 	s := settings{enabled: cfg.GetBool(lspconfig.Enabled), waitMode: cfg.GetString(lspconfig.WaitMode), wait: cfg.GetDuration(lspconfig.WaitTimeout),
 		warmup: cfg.GetDuration(lspconfig.WarmupTimeout), retry: cfg.GetDuration(lspconfig.BrokenRetry), idle: cfg.GetDuration(lspconfig.IdleTimeout),
 		auto: cfg.GetBool(lspconfig.InstallWhenNeeded), bundle: cfg.GetPath(lspconfig.PowerShellBundle), commands: map[string][]string{},

@@ -36,12 +36,12 @@ type announcer struct {
 	warned map[string]bool
 }
 
-func (m *Manager) logf(level zerolog.Level, format string, args ...any) {
+func (m *Servers) logf(level zerolog.Level, format string, args ...any) {
 	log.WithLevel(level).Msgf(format, args...)
 }
 
 // warnOnce logs message once per key for the lifetime of the process.
-func (m *Manager) warnOnce(key, message string) {
+func (m *Servers) warnOnce(key, message string) {
 	m.announce.mu.Lock()
 	seen := m.announce.warned[key]
 	m.announce.warned[key] = true
@@ -52,18 +52,18 @@ func (m *Manager) warnOnce(key, message string) {
 }
 
 // unwarn clears a recorded warning key so it can be logged again.
-func (m *Manager) unwarn(key string) {
+func (m *Servers) unwarn(key string) {
 	m.announce.mu.Lock()
 	defer m.announce.mu.Unlock()
 	delete(m.announce.warned, key)
 }
 
-func (m *Manager) emit(server string, level zerolog.Level, message string) {
+func (m *Servers) emit(server string, level zerolog.Level, message string) {
 	m.logf(level, "lsp[%s] %s", server, message)
 }
 
 // once reports true the first time key is seen for kind, and false on subsequent calls.
-func (m *Manager) once(kind int, key [2]string) bool {
+func (m *Servers) once(kind int, key [2]string) bool {
 	m.announce.mu.Lock()
 	defer m.announce.mu.Unlock()
 	bucket := m.announce.said[kind]
@@ -79,7 +79,7 @@ func (m *Manager) once(kind int, key [2]string) bool {
 }
 
 // emitOnce logs first at level on the initial occurrence and repeat at debug level afterward.
-func (m *Manager) emitOnce(kind int, key [2]string, server string, level zerolog.Level, first, repeat string) {
+func (m *Servers) emitOnce(kind int, key [2]string, server string, level zerolog.Level, first, repeat string) {
 	m.announce.mu.Lock()
 	bucket := m.announce.said[kind]
 	isFirst := !bucket[key]
@@ -96,43 +96,43 @@ func (m *Manager) emitOnce(kind int, key [2]string, server string, level zerolog
 	}
 }
 
-func (m *Manager) logClean(server, path string) {
+func (m *Servers) logClean(server, path string) {
 	m.emit(server, zerolog.DebugLevel, "clean ("+fsx.Tilde(path)+")")
 }
 
-func (m *Manager) logDisabled(server, path, reason string) {
+func (m *Servers) logDisabled(server, path, reason string) {
 	m.emit(server, zerolog.DebugLevel, "skipped: "+reason+" ("+fsx.Tilde(path)+")")
 }
 
-func (m *Manager) logActive(server, root string) {
+func (m *Servers) logActive(server, root string) {
 	m.emitOnce(announceActive, [2]string{server, root}, server, zerolog.InfoLevel, "active for "+root, "reused client for "+root)
 }
 
-func (m *Manager) logDiagnostics(server, path string, count int) {
+func (m *Servers) logDiagnostics(server, path string, count int) {
 	m.emit(server, zerolog.InfoLevel, fmt.Sprintf("%d diags (%s)", count, fsx.Tilde(path)))
 }
 
-func (m *Manager) logNoRoot(server, path string) {
+func (m *Servers) logNoRoot(server, path string) {
 	message := "no project root for " + fsx.Tilde(path)
 	m.emitOnce(announceNoRoot, [2]string{server, path}, server, zerolog.InfoLevel, message, message)
 }
 
-func (m *Manager) logUnavailable(server string) {
+func (m *Servers) logUnavailable(server string) {
 	m.emitOnce(announceUnavailable, [2]string{server, server}, server, zerolog.WarnLevel, "server unavailable: "+server+
 		" not found (install it with /lsp install "+server+", or set "+lspconfig.Servers+"."+server+"."+lspconfig.Command+")",
 		"server still unavailable: "+server)
 }
 
-func (m *Manager) logTimeout(server, path, kind string) {
+func (m *Servers) logTimeout(server, path, kind string) {
 	m.emit(server, zerolog.WarnLevel, kind+" timed out for "+fsx.Tilde(path))
 }
 
-func (m *Manager) logSpawnFailed(server, root string, err error) {
+func (m *Servers) logSpawnFailed(server, root string, err error) {
 	m.emit(server, zerolog.WarnLevel, "spawn/initialize failed for "+root+": "+err.Error())
 }
 
 // logSkippedBroken logs that checking was skipped for a root marked broken.
-func (m *Manager) logSkippedBroken(server, root, path string, retryIn float64, retries bool) {
+func (m *Servers) logSkippedBroken(server, root, path string, retryIn float64, retries bool) {
 	until := "no diagnostics for this root until restart"
 	if retries {
 		until = fmt.Sprintf("retry in %.0fs", retryIn)
@@ -141,7 +141,7 @@ func (m *Manager) logSkippedBroken(server, root, path string, retryIn float64, r
 		" marked broken after an earlier failure ("+until+")", "skipping "+fsx.Tilde(path)+": "+root+" marked broken")
 }
 
-func (m *Manager) logExcluded(server, root, path string, invalid bool) {
+func (m *Servers) logExcluded(server, root, path string, invalid bool) {
 	why := "matches " + lspconfig.ExcludeRoots
 	if invalid {
 		why = "because " + lspconfig.ExcludeRoots + " is not a list of folders"
@@ -150,13 +150,13 @@ func (m *Manager) logExcluded(server, root, path string, invalid bool) {
 		"skipping "+fsx.Tilde(path)+": "+root+" excluded")
 }
 
-func (m *Manager) logUntrusted(server, root, path string) {
+func (m *Servers) logUntrusted(server, root, path string) {
 	m.emitOnce(announceUntrusted, [2]string{server, root}, server, zerolog.InfoLevel, "skipped: untrusted workspace "+root+" ("+fsx.Tilde(path)+
 		"). /lsp trust lets this server run there", "skipped: untrusted workspace "+root)
 }
 
 // forget clears active announcements for removed clients and returns a formatted summary.
-func (m *Manager) forget(clients []*client) string {
+func (m *Servers) forget(clients []*client) string {
 	m.announce.mu.Lock()
 	defer m.announce.mu.Unlock()
 	parts := make([]string, len(clients))
@@ -167,10 +167,10 @@ func (m *Manager) forget(clients []*client) string {
 	return strings.Join(parts, ", ")
 }
 
-func (m *Manager) logReaped(clients []*client, idle time.Duration) {
+func (m *Servers) logReaped(clients []*client, idle time.Duration) {
 	m.emit("reaper", zerolog.InfoLevel, fmt.Sprintf("reaped %s after %s: %s", strs.Count(len(clients), "idle client"), strs.Span(idle), m.forget(clients)))
 }
 
-func (m *Manager) logReleased(clients []*client, reason string) {
+func (m *Servers) logReleased(clients []*client, reason string) {
 	m.emit("reaper", zerolog.InfoLevel, fmt.Sprintf("released %s (%s): %s", strs.Count(len(clients), "client"), reason, m.forget(clients)))
 }

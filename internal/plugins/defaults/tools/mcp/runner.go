@@ -6,6 +6,6 @@ import (
 )
 
 // registerRunner registers the MCP event subscription runner.
-func registerRunner(registry *runner.Registry, manager *tools.Manager) {
+func registerRunner(registry *runner.Registry, manager *tools.Servers) {
 	registry.Register(manager.Subscribing())
 }

@@ -56,13 +56,13 @@ func LogPath(cfg *config.Config) string {
 }
 
 // Status returns the current status of each configured server without connecting.
-func (m *Manager) Status(cfg *config.Config) []Status {
+func (m *Servers) Status(cfg *config.Config) []Status {
 	p := m.pool(cfg)
 	return p.status(keptValues(p.cfg))
 }
 
 // Listing returns the sorted variable names configured for the profile and the status of each server.
-func (m *Manager) Listing(cfg *config.Config) ([]string, []Status) {
+func (m *Servers) Listing(cfg *config.Config) ([]string, []Status) {
 	p := m.pool(cfg)
 	values := table(p.cfg.Get(mcpconfig.Values))
 	return keptNames(values), p.status(func() map[string]any { return values })
@@ -185,7 +185,7 @@ const reloadPasses = 3
 // Revision returns a short digest of the profile's MCP settings: its servers, its ${NAME} values, the servers its extensions bring as
 // their packages declare them, and the person's changes to those. It changes whenever a reload would load something different. The digest
 // is keyed with a secret of this process, so a revision a client holds says nothing about the values, which hold API keys.
-func (m *Manager) Revision(cfg *config.Config) string {
+func (m *Servers) Revision(cfg *config.Config) string {
 	p := m.pool(cfg)
 	bundled := map[string]any{}
 	for _, entry := range p.m.catalog.Bundled(p.cfg) {
@@ -201,7 +201,7 @@ func (m *Manager) Revision(cfg *config.Config) string {
 // Reload stops all servers in the profile, reconnects enabled servers, and notifies active sessions. Reloads of one profile run one at a
 // time. A request that waited while another reload finished, and asks for no revision or the one that reload loaded, is answered by it
 // instead of reconnecting everything again. rev is the settings revision the caller wants loaded, or empty for the current one.
-func (m *Manager) Reload(ctx context.Context, cfg *config.Config, rev string) Reload {
+func (m *Servers) Reload(ctx context.Context, cfg *config.Config, rev string) Reload {
 	p := m.pool(cfg)
 	if !p.reloadMu.TryLock() {
 		p.mu.Lock()
@@ -287,7 +287,7 @@ func (m *Manager) Reload(ctx context.Context, cfg *config.Config, rev string) Re
 }
 
 // settled reports the pool as it stands: the servers connected, their tools, and the enabled servers that failed or did not connect.
-func (m *Manager) settled(cfg *config.Config, p *pool) Reload {
+func (m *Servers) settled(cfg *config.Config, p *pool) Reload {
 	var r Reload
 	p.mu.Lock()
 	for name, srv := range p.servers {
@@ -308,7 +308,7 @@ func (m *Manager) settled(cfg *config.Config, p *pool) Reload {
 }
 
 // Reloads returns the number of full reloads completed for the profile.
-func (m *Manager) Reloads(profile string) uint64 {
+func (m *Servers) Reloads(profile string) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.reloads[profile]
@@ -337,17 +337,17 @@ type Probe struct {
 
 // Probe connects to a server once to inspect its tools, prompts, and resources without registering it. A server an extension brings
 // probes with the sign-in kept in that extension's token folder.
-func (m *Manager) Probe(ctx context.Context, cfg *config.Config, name string, raw map[string]any, connectTimeout time.Duration, values map[string]string) (Probe, error) {
+func (m *Servers) Probe(ctx context.Context, cfg *config.Config, name string, raw map[string]any, connectTimeout time.Duration, values map[string]string) (Probe, error) {
 	return m.probe(ctx, cfg, name, m.pool(cfg).bundler(name), raw, connectTimeout, values)
 }
 
 // probe runs Probe for the server name that extension brings, or for a server of the profile when extension is empty.
-func (m *Manager) probe(ctx context.Context, cfg *config.Config, name, extension string, raw map[string]any, connectTimeout time.Duration,
+func (m *Servers) probe(ctx context.Context, cfg *config.Config, name, extension string, raw map[string]any, connectTimeout time.Duration,
 	values map[string]string) (Probe, error) {
 	return m.probeWith(ctx, cfg, name, extension, raw, connectTimeout, 0, values)
 }
 
-func (m *Manager) probeWith(ctx context.Context, cfg *config.Config, name, extension string, raw map[string]any,
+func (m *Servers) probeWith(ctx context.Context, cfg *config.Config, name, extension string, raw map[string]any,
 	connectTimeout, loginTimeout time.Duration, values map[string]string) (Probe, error) {
 	// A profile marked as running elsewhere opens no connection and starts no command.
 	if refused := profile.RunsElsewhere(cfg); refused != "" {
@@ -395,7 +395,7 @@ func (m *Manager) probeWith(ctx context.Context, cfg *config.Config, name, exten
 	return result, nil
 }
 
-func (m *Manager) probeServer(p *pool, cfg *config.Config, name, extension string, raw map[string]any,
+func (m *Servers) probeServer(p *pool, cfg *config.Config, name, extension string, raw map[string]any,
 	connectTimeout, loginTimeout time.Duration, values map[string]string) *server {
 	s := parseSpecWith(p.cfg, name, raw, p.workspaceDir(), values)
 	s.Extension = extension
@@ -625,7 +625,7 @@ func (s *Signin) Prepared(ctx context.Context) (link, code string, err error) {
 // Login starts a new sign-in flow for a configured server and reconnects it on completion. Redirect, when set, is a loopback URL the
 // client receives the browser callback on. A remote server with no sign-in method set up signs in with OAuth and keeps that setting once
 // the sign-in succeeds.
-func (m *Manager) Login(cfg *config.Config, name, flow, redirect string) (*Signin, error) {
+func (m *Servers) Login(cfg *config.Config, name, flow, redirect string) (*Signin, error) {
 	s, ok := m.pool(cfg).spec(name)
 	if !ok {
 		return nil, fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
@@ -648,7 +648,7 @@ func (m *Manager) Login(cfg *config.Config, name, flow, redirect string) (*Signi
 // with no sign-in method set up adopts OAuth for the attempt, saved into the profile's own server once it succeeds; a server an extension
 // brings keeps its settings in the extension, where the tokens saved for it alone say that it signs in with OAuth. A server set up to sign
 // in another way keeps that method and is refused.
-func (m *Manager) adopted(cfg *config.Config, s *spec) (map[string]any, func() error, error) {
+func (m *Servers) adopted(cfg *config.Config, s *spec) (map[string]any, func() error, error) {
 	if s.Auth == "oauth" {
 		return s.Raw, nil, nil
 	}
@@ -672,7 +672,7 @@ func (m *Manager) adopted(cfg *config.Config, s *spec) (map[string]any, func() e
 
 // LoginWith starts a sign-in flow using the provided raw settings instead of stored configuration. A server an extension brings stays
 // that extension's: its sign-in keeps to the server's own site and lands in the extension's token folder.
-func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any, flow, redirect string) (*Signin, error) {
+func (m *Servers) LoginWith(cfg *config.Config, name string, raw map[string]any, flow, redirect string) (*Signin, error) {
 	if redirect != "" {
 		valid, err := mcp.ClientRedirect(redirect)
 		if err != nil {
@@ -686,7 +686,7 @@ func (m *Manager) LoginWith(cfg *config.Config, name string, raw map[string]any,
 // loginWith runs a sign-in flow and invokes the commit once tokens are obtained, restoring the previous tokens on failure. A newer
 // sign-in for the same server cancels an older one still waiting on the browser and inherits its backup, so a rollback returns to the
 // state from before either of them.
-func (m *Manager) loginWith(cfg *config.Config, name string, raw map[string]any, opts signing) (*Signin, error) {
+func (m *Servers) loginWith(cfg *config.Config, name string, raw map[string]any, opts signing) (*Signin, error) {
 	// A profile marked as running elsewhere clears no token and contacts no server.
 	if refused := profile.RunsElsewhere(cfg); refused != "" {
 		return nil, errors.New(refused)
@@ -776,7 +776,7 @@ func redirected(raw map[string]any, redirect string) (map[string]any, bool) {
 }
 
 // active reports whether signin is still the newest sign-in for its server, which alone may write the token files.
-func (m *Manager) active(signin *Signin) bool {
+func (m *Servers) active(signin *Signin) bool {
 	m.signingMu.Lock()
 	defer m.signingMu.Unlock()
 	return m.signing[[2]string{signin.Profile, signin.Server}] == signin
@@ -784,7 +784,7 @@ func (m *Manager) active(signin *Signin) bool {
 
 // reuse connects with the tokens already saved, with no browser step and no consent. Any failure falls through to the interactive flow,
 // which replaces the grant.
-func (m *Manager) reuse(ctx context.Context, p *pool, s *spec, raw map[string]any, signin *Signin, opts signing) bool {
+func (m *Servers) reuse(ctx context.Context, p *pool, s *spec, raw map[string]any, signin *Signin, opts signing) bool {
 	if !p.storeOf(s.Name, s.Extension).HasTokens() {
 		return false
 	}
@@ -803,7 +803,7 @@ func (m *Manager) reuse(ctx context.Context, p *pool, s *spec, raw map[string]an
 }
 
 // reconnect drops the cached provider and wakes the server, or starts discovery when the pool does not hold it.
-func (m *Manager) reconnect(p *pool, name string) {
+func (m *Servers) reconnect(p *pool, name string) {
 	p.forgetProvider(name)
 	p.mu.Lock()
 	srv := p.servers[name]
@@ -813,7 +813,7 @@ func (m *Manager) reconnect(p *pool, name string) {
 	}
 }
 
-func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]any, flow string, signin *Signin, opts signing) error {
+func (m *Servers) signIn(ctx context.Context, p *pool, s *spec, raw map[string]any, flow string, signin *Signin, opts signing) error {
 	if opts.reuse && m.reuse(ctx, p, s, raw, signin, opts) {
 		return nil
 	}
@@ -883,7 +883,7 @@ func (m *Manager) signIn(ctx context.Context, p *pool, s *spec, raw map[string]a
 
 // Signin returns an active sign-in by profile and ID. One that finished is not active, so a pasted address or a cancel for it finds no
 // sign-in, though it stays listed a while after it finished.
-func (m *Manager) Signin(profile, id string) (*Signin, bool) {
+func (m *Servers) Signin(profile, id string) (*Signin, bool) {
 	value, ok := m.logins.Load(id)
 	if !ok || value.(*Signin).Profile != profile {
 		return nil, false
@@ -904,7 +904,7 @@ type Offered struct {
 }
 
 // Offers returns the filtered tools currently offered by a connected server.
-func (m *Manager) Offers(cfg *config.Config, name string) []Offered {
+func (m *Servers) Offers(cfg *config.Config, name string) []Offered {
 	p := m.pool(cfg)
 	p.mu.Lock()
 	srv := p.servers[name]
@@ -925,7 +925,7 @@ func (m *Manager) Offers(cfg *config.Config, name string) []Offered {
 }
 
 // ServerTools returns the registered tool names for a server.
-func (m *Manager) ServerTools(cfg *config.Config, name string) []string {
+func (m *Servers) ServerTools(cfg *config.Config, name string) []string {
 	p := m.pool(cfg)
 	var out []string
 	for _, def := range p.definitions() {

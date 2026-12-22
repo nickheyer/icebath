@@ -30,8 +30,8 @@ func (b bundling) Catalog(*config.Config) []mcp.Entry {
 		Env: map[string]string{"KIT": "on"}}}}
 }
 
-// handOver initializes a test Manager with terminal environment support and a bundled server entry.
-func handOver(t *testing.T, text, shipped string) (*Manager, *config.Config) {
+// handOver initializes a test Servers with terminal environment support and a bundled server entry.
+func handOver(t *testing.T, text, shipped string) (*Servers, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -43,7 +43,7 @@ func handOver(t *testing.T, text, shipped string) (*Manager, *config.Config) {
 	shells := terminal.New(cfg, hooks.New(cfg))
 	catalog := &mcp.Registry{}
 	catalog.Register(bundling{command: shipped})
-	m := newManager(cfg, catalog, Helpers{Terminal: shells}, nil)
+	m := newServers(cfg, catalog, Helpers{Terminal: shells}, nil)
 	cfg.Register(sections{m: m})
 	guard(cfg, m)
 	t.Cleanup(func() {

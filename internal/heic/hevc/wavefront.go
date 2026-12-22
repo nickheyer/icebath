@@ -20,8 +20,8 @@ func (d *Decoder) waveThreads() int {
 }
 
 // waveWorkers reports how many goroutines 7.3.8.1 may be spread over. The
-// wavefront path takes whole rows of one tile, so anything else — tiles, a
-// segment starting mid-row, a single row — stays on the serial loop.
+// wavefront path takes whole rows of one tile, so tiles, a segment starting
+// mid-row and a single row all stay on the serial loop.
 func (d *ctuDecoder) waveWorkers(sh *sliceHeader, starts []int, wpp bool) int {
 	w := int(d.s.picWidthInCtbs)
 

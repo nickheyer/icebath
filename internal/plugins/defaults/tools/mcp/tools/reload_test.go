@@ -19,7 +19,7 @@ const reloadSettings = "tools:\n  mcp:\n    auto_reload: false\n    servers:\n" 
 	"      three:\n        command: run\n        args: --token ${MCP_RELOAD_UNSET}\n" +
 	"      shipped:\n        enabled: false\n"
 
-// toldLines records notifications sent via Manager.say in order.
+// toldLines records notifications sent via Servers.say in order.
 type toldLines struct {
 	mu    sync.Mutex
 	lines []string
@@ -37,8 +37,8 @@ func (l *toldLines) all() []string {
 	return slices.Clone(l.lines)
 }
 
-// reloading creates a test Manager with captured notifications and disables automatic config watching so tests invoke followed explicitly.
-func reloading(t *testing.T, text string) (*Manager, *config.Config, *pool, *toldLines) {
+// reloading creates a test Servers with captured notifications and disables automatic config watching so tests invoke followed explicitly.
+func reloading(t *testing.T, text string) (*Servers, *config.Config, *pool, *toldLines) {
 	t.Helper()
 	t.Setenv("MCP_RELOAD_UNSET", "")
 	m, cfg, _ := managed(t, text)
@@ -69,7 +69,7 @@ func writeSetting(t *testing.T, cfg *config.Config, key string, value any) {
 }
 
 // addTwo saves a test server named "two" referencing an unset variable.
-func addTwo(t *testing.T, m *Manager, cfg *config.Config) {
+func addTwo(t *testing.T, m *Servers, cfg *config.Config) {
 	t.Helper()
 	if issues, err := m.Save(cfg, "two", map[string]any{"command": "run", "args": "--token ${MCP_RELOAD_UNSET}"}); err != nil || len(issues) > 0 {
 		t.Fatalf("saving two: %v %v", issues, err)

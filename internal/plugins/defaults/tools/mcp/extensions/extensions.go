@@ -25,12 +25,12 @@ import (
 const word = "mcp"
 
 type answers struct {
-	manager *mcptools.Manager
+	manager *mcptools.Servers
 	toolset *tools.Registry
 }
 
 // Register wires mcp_call and mcp_list extension protocol handlers.
-func Register(registry *extensions.Registry, manager *mcptools.Manager, toolset *tools.Registry) {
+func Register(registry *extensions.Registry, manager *mcptools.Servers, toolset *tools.Registry) {
 	a := answers{manager: manager, toolset: toolset}
 	allow := []config.Setting{{Key: word, Title: "MCP servers", About: "MCP servers with tools it can call, or server/tool for a single tool.",
 		Help:    "An extension can only call the listed entries. The server's trust and spending limit still apply.",
@@ -48,7 +48,7 @@ func Register(registry *extensions.Registry, manager *mcptools.Manager, toolset 
 // linker connects the MCP servers an extension brings as soon as the extension goes live, so they are usable without a reload.
 type linker struct {
 	extensions.Parts
-	manager *mcptools.Manager
+	manager *mcptools.Servers
 }
 
 // LinkServers connects the named servers extension brings in cfg's profile now and reports each one.

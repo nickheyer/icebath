@@ -298,7 +298,7 @@ func Autonomous(text string) bool {
 // narration matches text that is only a model narrating its silence, such as "*(silent)*", "_no reply_", a muted speaker emoji, a bare
 // period or an ellipsis, with optional emphasis around it.
 var narration = lazyRegexp("(?i)^[\\s*_~`]*\\(?\\s*(silent|silence|no\\s+response|no\\s+reply)\\s*\\.?\\)?[\\s*_~`]*$" +
-	"|^[\\s*_~`]*[\U0001F507.…]+[\\s*_~`]*$")
+	"|^[\\s*_~`]*[\U0001F507.\u2026]+[\\s*_~`]*$")
 
 // Narration reports whether text is only a narration of silence. In chats where bots answer one another, such a reply bounces back and
 // forth until a model fails, so it is dropped before it reaches the chat app.

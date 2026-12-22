@@ -358,9 +358,9 @@ func (r *runner) TempDir() string {
 	return trimmed(fallback)
 }
 
-// prune triggers background temp file cleanup once per environment.
+// prune triggers background temp file cleanup once per environment, as work the terminal host waits for when it closes.
 func (r *runner) prune(dir string) {
-	r.pruned.Do(func() { go terminal.PruneTemp(dir, tempIdle) })
+	r.pruned.Do(func() { r.spec.Terminal.Background(func() { terminal.PruneTemp(dir, tempIdle) }) })
 }
 
 // QuoteCwd formats cwd for Git Bash on Windows.

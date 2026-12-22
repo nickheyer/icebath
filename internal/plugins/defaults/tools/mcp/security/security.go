@@ -16,11 +16,11 @@ import (
 )
 
 type checks struct {
-	manager *tools.Manager
+	manager *tools.Servers
 }
 
 // Register registers MCP server security checks and OSV component reporting.
-func Register(registry *security.Registry, manager *tools.Manager) {
+func Register(registry *security.Registry, manager *tools.Servers) {
 	registry.Register(checks{manager: manager})
 }
 

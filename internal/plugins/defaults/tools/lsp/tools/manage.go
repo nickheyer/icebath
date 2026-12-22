@@ -72,7 +72,7 @@ func added(id string, extensions any) bool {
 }
 
 // guard registers validation, write, and rename hooks on the servers config key.
-func guard(cfg *config.Config, m *Manager) {
+func guard(cfg *config.Config, m *Servers) {
 	cfg.Guard(lspconfig.Servers, config.Guard{Check: m.check, Write: m.write, Rename: m.rename})
 }
 
@@ -140,7 +140,7 @@ func put(entry map[string]any, path string, value any) map[string]any {
 }
 
 // check validates a proposed write to a servers config key.
-func (m *Manager) check(cfg *config.Config, key string, value any) error {
+func (m *Servers) check(cfg *config.Config, key string, value any) error {
 	id, path := placed(key)
 	switch {
 	case id == "":
@@ -167,7 +167,7 @@ func (m *Manager) check(cfg *config.Config, key string, value any) error {
 }
 
 // write applies a validated write to a servers config key.
-func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error) {
+func (m *Servers) write(cfg *config.Config, key string, value any) (bool, error) {
 	id, path := placed(key)
 	switch {
 	case id == "":
@@ -182,7 +182,7 @@ func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error)
 }
 
 // rename renames a custom server entry or a nested field in place, preserving comments and references.
-func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
+func (m *Servers) rename(cfg *config.Config, key, to string) (bool, error) {
 	id, path := placed(key)
 	if id == "" {
 		return true, errors.New("Only individual custom language servers can be renamed.")
@@ -218,7 +218,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 }
 
 // moved executes the in-place rename and resets cached state for the old server name.
-func (m *Manager) moved(cfg *config.Config, key, id, to string) error {
+func (m *Servers) moved(cfg *config.Config, key, id, to string) error {
 	if err := cfg.Move(key, to); err != nil {
 		return err
 	}
@@ -228,7 +228,7 @@ func (m *Manager) moved(cfg *config.Config, key, id, to string) error {
 }
 
 // settled invalidates cached binary lookups and rebuilds the profile's LSP service.
-func (m *Manager) settled(cfg *config.Config) {
+func (m *Servers) settled(cfg *config.Config) {
 	m.lookAgain(cfg.Profile())
 	m.service(cfg)
 }
@@ -282,7 +282,7 @@ func fieldWords(field string) string {
 }
 
 // keep validates and saves a server entry, removing it if empty.
-func (m *Manager) keep(cfg *config.Config, id string, entry, before map[string]any) error {
+func (m *Servers) keep(cfg *config.Config, id string, entry, before map[string]any) error {
 	if err := checkEntry(id, entry, before); err != nil {
 		return err
 	}
@@ -295,7 +295,7 @@ func (m *Manager) keep(cfg *config.Config, id string, entry, before map[string]a
 }
 
 // replace validates and saves the entire servers config table.
-func (m *Manager) replace(cfg *config.Config, value any) error {
+func (m *Servers) replace(cfg *config.Config, value any) error {
 	if err := m.check(cfg, lspconfig.Servers, value); err != nil {
 		return err
 	}
@@ -318,7 +318,7 @@ func fileTypes(typed string) []string {
 }
 
 // Add validates and saves a new custom language server.
-func (m *Manager) Add(cfg *config.Config, name, command, types string) error {
+func (m *Servers) Add(cfg *config.Config, name, command, types string) error {
 	name, command = strings.TrimSpace(name), strings.TrimSpace(command)
 	switch {
 	case name == "":
@@ -345,7 +345,7 @@ func (m *Manager) Add(cfg *config.Config, name, command, types string) error {
 }
 
 // Change updates or resets a single field of a server entry, removing the entry if empty.
-func (m *Manager) Change(cfg *config.Config, id, path string, value any) error {
+func (m *Servers) Change(cfg *config.Config, id, path string, value any) error {
 	if m.service(cfg).byID(id) == nil {
 		return fmt.Errorf("Unknown language server “%s”.", id)
 	}
@@ -365,7 +365,7 @@ func (m *Manager) Change(cfg *config.Config, id, path string, value any) error {
 }
 
 // Turn enables or disables a language server.
-func (m *Manager) Turn(cfg *config.Config, id string, on bool) error {
+func (m *Servers) Turn(cfg *config.Config, id string, on bool) error {
 	var off any
 	if !on {
 		off = true
@@ -374,7 +374,7 @@ func (m *Manager) Turn(cfg *config.Config, id string, on bool) error {
 }
 
 // Remove deletes a custom server or clears overrides for a built-in server.
-func (m *Manager) Remove(cfg *config.Config, id string) error {
+func (m *Servers) Remove(cfg *config.Config, id string) error {
 	if m.service(cfg).byID(id) == nil {
 		return fmt.Errorf("Unknown language server “%s”.", id)
 	}
@@ -384,7 +384,7 @@ func (m *Manager) Remove(cfg *config.Config, id string) error {
 }
 
 // StopRunning shuts down all running servers for the profile and returns the count stopped.
-func (m *Manager) StopRunning(cfg *config.Config) int {
+func (m *Servers) StopRunning(cfg *config.Config) int {
 	name := cfg.Profile()
 	m.mu.Lock()
 	s := m.services[name]
@@ -399,7 +399,7 @@ func (m *Manager) StopRunning(cfg *config.Config) int {
 }
 
 // Trust marks untrusted workspace folders that blocked servers as trusted and returns them.
-func (m *Manager) Trust(cfg *config.Config) ([]string, error) {
+func (m *Servers) Trust(cfg *config.Config) ([]string, error) {
 	_, _, untrusted := m.service(cfg).snapshot()
 	var roots []string
 	for _, pair := range untrusted {

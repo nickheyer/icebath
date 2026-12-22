@@ -48,7 +48,7 @@ func (p *pool) lends(cfg *config.Config, cwd string) bool {
 }
 
 // lentTo returns the active lent pool for cfg and cwd, or nil if none exists.
-func (m *Manager) lentTo(cfg *config.Config, cwd string) *pool {
+func (m *Servers) lentTo(cfg *config.Config, cwd string) *pool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p := m.lent[cfg.GetString(mcpconfig.Lent)]; p != nil && p.lends(cfg, cwd) {
@@ -58,7 +58,7 @@ func (m *Manager) lentTo(cfg *config.Config, cwd string) *pool {
 }
 
 // retire closes a removed lent pool asynchronously while Close waits for completion (caller holds m.mu).
-func (m *Manager) retire(p *pool) {
+func (m *Servers) retire(p *pool) {
 	m.retiring.Add(1)
 	go func() {
 		defer m.retiring.Done()
@@ -129,13 +129,13 @@ func (p *pool) unshadowed(name string, check func(env *tools.Env) bool) func(env
 
 // Loan represents a reference-counted handle to ephemeral lent MCP servers.
 type Loan struct {
-	m    *Manager
+	m    *Servers
 	p    *pool
 	once sync.Once
 }
 
 // Lend starts or increments a reference-counted pool of ephemeral servers for cfg and cwd, returning nil if empty or closing.
-func (m *Manager) Lend(cfg *config.Config, cwd string, servers map[string]any) *Loan {
+func (m *Servers) Lend(cfg *config.Config, cwd string, servers map[string]any) *Loan {
 	key := LentKey(cfg.Profile(), cwd, servers)
 	if key == "" || safe(cfg) {
 		return nil

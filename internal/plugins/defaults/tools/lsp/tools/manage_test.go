@@ -16,7 +16,7 @@ import (
 )
 
 // managed creates a temporary config and LSP manager with initial YAML config text.
-func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
+func managed(t *testing.T, text string) (*Servers, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -24,7 +24,7 @@ func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
 	cfg := config.New(dir)
 	toolsconfig.Register(cfg, func() []config.Option { return nil }, nil, nil)
 	lspconfig.Register(cfg)
-	m := newManager(nil, nil)
+	m := newServers(nil, nil)
 	t.Cleanup(func() { m.Close() })
 	cfg.Register(sections{})
 	guard(cfg, m)
@@ -57,7 +57,7 @@ func file(t *testing.T, path string) string {
 }
 
 // looked seeds an empty binary lookup cache for cfg's profile.
-func looked(m *Manager, cfg *config.Config) {
+func looked(m *Servers, cfg *config.Config) {
 	m.looksMu.Lock()
 	defer m.looksMu.Unlock()
 	m.looks[cfg.Profile()] = &look{m: m, cfg: cfg.In(cfg.Profile()), made: time.Now(), process: os.Getenv("PATH"), pathed: true,

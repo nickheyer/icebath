@@ -9,12 +9,12 @@ import (
 )
 
 // Register adds the profile's MCP servers to the session inventory.
-func Register(registry *prompt.Registry, manager *mcptools.Manager) {
+func Register(registry *prompt.Registry, manager *mcptools.Servers) {
 	registry.Register(inventory{manager: manager})
 }
 
 type inventory struct {
-	manager *mcptools.Manager
+	manager *mcptools.Servers
 }
 
 // Sections adds nothing to the system prompt: the servers' tools describe themselves, and this registrant only reports server states.

@@ -25,8 +25,8 @@ func Register(registry *tools.Registry, apps *gateway.Registry) {
 	registry.Register(registrant{apps: apps})
 }
 
-// manager returns the live Matrix connection of the call's profile.
-func (r registrant) manager(call *tools.Call) (matrix.Manager, string) {
+// account returns the live Matrix connection of the call's profile.
+func (r registrant) account(call *tools.Call) (matrix.Account, string) {
 	found := r.apps.Host()
 	if found == nil || call.Env == nil || call.Env.Config == nil {
 		return nil, "Error: Matrix is not connected."
@@ -35,11 +35,11 @@ func (r registrant) manager(call *tools.Call) (matrix.Manager, string) {
 	if err != nil {
 		return nil, "Error: Matrix is not connected."
 	}
-	manager, ok := conn.(matrix.Manager)
+	account, ok := conn.(matrix.Account)
 	if !ok {
 		return nil, "Error: Matrix is not connected."
 	}
-	return manager, ""
+	return account, ""
 }
 
 // offered reports whether a Matrix homeserver is configured for env.
@@ -75,13 +75,13 @@ func names(call *tools.Call, name string) []string {
 
 // create creates a room.
 func (r registrant) create(ctx context.Context, call *tools.Call) string {
-	manager, missing := r.manager(call)
-	if manager == nil {
+	account, missing := r.account(call)
+	if account == nil {
 		return missing
 	}
 	direct, _ := call.Args["direct"].(bool)
 	encrypted, _ := call.Args["encrypted"].(bool)
-	room, err := manager.CreateRoom(ctx, matrix.RoomSpec{Name: text(call, "name"), Topic: text(call, "topic"), Invite: names(call, "invite"),
+	room, err := account.CreateRoom(ctx, matrix.RoomSpec{Name: text(call, "name"), Topic: text(call, "topic"), Invite: names(call, "invite"),
 		Direct: direct, Encrypted: encrypted})
 	if err != nil {
 		return "Error: " + strs.Full(err.Error())
@@ -95,11 +95,11 @@ func (r registrant) invite(ctx context.Context, call *tools.Call) string {
 	if room == "" || user == "" {
 		return "Error: room_id and user_id are required."
 	}
-	manager, missing := r.manager(call)
-	if manager == nil {
+	account, missing := r.account(call)
+	if account == nil {
 		return missing
 	}
-	if err := manager.Invite(ctx, room, user); err != nil {
+	if err := account.Invite(ctx, room, user); err != nil {
 		return "Error: " + strs.Full(err.Error())
 	}
 	return "Invited " + user + " to " + room + "."
@@ -108,11 +108,11 @@ func (r registrant) invite(ctx context.Context, call *tools.Call) string {
 // presence sets the bot's presence.
 func (r registrant) presence(ctx context.Context, call *tools.Call) string {
 	state := strs.Filled(text(call, "state"), "online")
-	manager, missing := r.manager(call)
-	if manager == nil {
+	account, missing := r.account(call)
+	if account == nil {
 		return missing
 	}
-	if err := manager.Presence(ctx, state, text(call, "status")); err != nil {
+	if err := account.Presence(ctx, state, text(call, "status")); err != nil {
 		return "Error: " + strs.Full(err.Error())
 	}
 	return "Presence set to " + state + "."
@@ -120,11 +120,11 @@ func (r registrant) presence(ctx context.Context, call *tools.Call) string {
 
 // status reports the Matrix connection state without secrets.
 func (r registrant) status(ctx context.Context, call *tools.Call) string {
-	manager, missing := r.manager(call)
-	if manager == nil {
+	account, missing := r.account(call)
+	if account == nil {
 		return missing
 	}
-	d := manager.Diagnostics(ctx)
+	d := account.Diagnostics(ctx)
 	yes := func(on bool) string {
 		if on {
 			return "yes"

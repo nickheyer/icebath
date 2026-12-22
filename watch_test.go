@@ -309,6 +309,30 @@ func sameEntries(a, b []Entry) bool {
 	})
 }
 
+// unlike says where two lists of entries first differ, for the message of a comparison that failed: the first pair sameEntries tells
+// apart, written out, or how many entries each list has when one is longer.
+func unlike(a, b []Entry) string {
+	for i := range min(len(a), len(b)) {
+		if !sameEntries(a[i:i+1], b[i:i+1]) {
+			return fmt.Sprintf("entry %d is %s in the first and %s in the second", i, entryText(a[i]), entryText(b[i]))
+		}
+	}
+	if len(a) != len(b) {
+		return fmt.Sprintf("the first has %d entries and the second has %d", len(a), len(b))
+	}
+	return "no entry differs"
+}
+
+// entryText writes out the fields sameEntries compares in an entry.
+func entryText(e Entry) string {
+	posted := "none"
+	if e.Posted != nil {
+		posted = fmt.Sprintf("%+v", *e.Posted)
+	}
+	return fmt.Sprintf("{message %v, notice %q, reply %d, results %v, answered %t, posted %s}", e.Message, e.Notice, e.Reply, e.Results,
+		e.Answered, posted)
+}
+
 // shown returns the event of an extension's message: a post, or an edit when edited is set.
 func shown(t *testing.T, extension, id, text string, edited bool) *agentv1.WatchResponse {
 	t.Helper()
@@ -728,8 +752,8 @@ func transcriptAcrossABreak(t *testing.T, j *journey) {
 	brokenEvents.await(t, "the end of the broken follower's reply", idle)
 	want, got := calm.Transcript(), broken.Transcript()
 	if !sameEntries(sessionAt(want), sessionAt(got)) || got.Busy() || len(got.Entries()) < 2 {
-		t.Errorf("the transcript across the break holds %d entries, want the %d of the one without it, alike", len(got.Entries()),
-			len(want.Entries()))
+		t.Errorf("the transcript across the break holds %d entries, want the %d of the one without it, alike: %s", len(got.Entries()),
+			len(want.Entries()), unlike(sessionAt(want), sessionAt(got)))
 	}
 	if text, reasoning := got.Draft(); text != "" || reasoning != "" {
 		t.Errorf("the transcript across the break kept the draft %q after the reply", text)
@@ -750,9 +774,9 @@ func transcriptAcrossABreak(t *testing.T, j *journey) {
 		return e.Event.GetCursor() != nil && !e.Event.GetCursor().GetResumed()
 	})
 	brokenEvents.await(t, "the end of the snapshot on the new connection", settled)
-	if moved := broken.Transcript(); !sameEntries(sessionAt(calm.Transcript()), sessionAt(moved)) {
-		t.Errorf("the transcript after the move holds %d entries, want the %d it held, alike", len(moved.Entries()),
-			len(calm.Transcript().Entries()))
+	if steady, moved := sessionAt(calm.Transcript()), sessionAt(broken.Transcript()); !sameEntries(steady, moved) {
+		t.Errorf("the transcript after the move holds %d entries, want the %d it held, alike: %s", len(moved), len(steady),
+			unlike(steady, moved))
 	}
 	broken.Stop()
 	if !errors.Is(broken.Err(), context.Canceled) {

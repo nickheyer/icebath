@@ -12,12 +12,12 @@ import (
 )
 
 // Register wires editor-supplied MCP servers into the ACP registry.
-func Register(registry *acp.Registry, manager *tools.Manager) {
+func Register(registry *acp.Registry, manager *tools.Servers) {
 	registry.Register(servers{manager: manager})
 }
 
 type servers struct {
-	manager *tools.Manager
+	manager *tools.Servers
 }
 
 // Options returns nil because ACP-lent MCP servers expose no per-session options.

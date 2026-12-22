@@ -10,8 +10,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-var _ tools.Absentee = (*services)(nil)
-
 // liveServices stands for an extension running for the default profile that offers a memory service with one tool.
 type liveServices struct{}
 
@@ -39,6 +37,9 @@ func TestMemoryToolsOfAnExtensionAreAbsentUntilListed(t *testing.T) {
 	}
 	host.Register(liveServices{})
 	offered := &services{memory: &host.Registry, profiles: map[string]bool{}}
+	if _, ok := any(offered).(tools.Absentee); !ok {
+		t.Fatal("services is no tools.Absentee, so the tools host never asks it which names are absent")
+	}
 	cfg := root.In("default")
 	for _, probe := range []struct {
 		name       string

@@ -211,7 +211,7 @@ func markersRoot(markers, excludes []string) rootFunc {
 }
 
 // which finds the first matching executable on the profile's search path.
-func (m *Manager) which(cfg *config.Config, names ...string) string {
+func (m *Servers) which(cfg *config.Config, names ...string) string {
 	return m.fresh(cfg).which(names...)
 }
 
@@ -277,7 +277,7 @@ func spawnPyright(b *build) (*spec, error) {
 }
 
 // python locates the Python interpreter from VIRTUAL_ENV, project venvs, or the managed Python.
-func (m *Manager) python(cfg *config.Config, project string) string {
+func (m *Servers) python(cfg *config.Config, project string) string {
 	var venvs []string
 	if v := cfg.Getenv("VIRTUAL_ENV"); v != "" {
 		venvs = append(venvs, v)
@@ -800,7 +800,7 @@ func endings(v any) []string {
 }
 
 // customs builds server definitions from user-configured entries.
-func (m *Manager) customs(entries []serverEntry) []*server {
+func (m *Servers) customs(entries []serverEntry) []*server {
 	var out []*server
 	for _, e := range entries {
 		if builtin(e.id) {

@@ -115,7 +115,7 @@ func targetNames(raw any) ([]string, string) {
 }
 
 // validNames checks that target names match catalog entries (for install) or configured servers (for enable/authorize).
-func (m *Manager) validNames(cfg *config.Config, action string, names []string) string {
+func (m *Servers) validNames(cfg *config.Config, action string, names []string) string {
 	var catalog []string
 	for _, e := range m.catalog.Installable(m.config.In(cfg.Profile())) {
 		catalog = append(catalog, e.Name)
@@ -162,7 +162,7 @@ func (m *Manager) validNames(cfg *config.Config, action string, names []string) 
 
 // surface decides how this turn can reach the user: a side agent cannot run connections, a watched session gets a connection prompt,
 // and every other turn gets links in the result.
-func (m *Manager) surface(ctx context.Context, profile, session string) connections.Surface {
+func (m *Servers) surface(ctx context.Context, profile, session string) connections.Surface {
 	switch {
 	case hooks.TurnOf(ctx).Fork != "":
 		return connections.Side
@@ -174,7 +174,7 @@ func (m *Manager) surface(ctx context.Context, profile, session string) connecti
 
 // manage handles a manage_connections tool call, holding a connection prompt open when the session is watched or running at once
 // otherwise.
-func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
+func (m *Servers) manage(ctx context.Context, call *tools.Call) string {
 	action := cmp.Or(strings.ToLower(strings.TrimSpace(fmt.Sprint(orNil(call.Args["action"])))), "status")
 	names, problem := targetNames(call.Args["connectors"])
 	if problem != "" {
@@ -221,7 +221,7 @@ func (m *Manager) manage(ctx context.Context, call *tools.Call) string {
 }
 
 // launchFor describes what an MCP row will run or contact: the catalog manifest's transport for install, the saved settings otherwise.
-func (m *Manager) launchFor(cfg *config.Config, action, name string) *connections.Launch {
+func (m *Servers) launchFor(cfg *config.Config, action, name string) *connections.Launch {
 	if action == "install" {
 		if entry, ok := m.Entry(cfg, name); ok {
 			return launchTarget(entryConfig(entry, installDirRef))
@@ -243,7 +243,7 @@ func available(state string) bool {
 }
 
 // status lists the profile's MCP servers, or the named ones, with whether each is connected, and the catalog entries not yet installed.
-func (m *Manager) status(cfg *config.Config, names []string, note string) map[string]any {
+func (m *Servers) status(cfg *config.Config, names []string, note string) map[string]any {
 	servers := []map[string]any{}
 	installed := map[string]bool{}
 	for _, s := range m.Status(cfg) {
@@ -274,7 +274,7 @@ func (m *Manager) status(cfg *config.Config, names []string, note string) map[st
 }
 
 // connectedNames returns the servers whose tools are callable now.
-func (m *Manager) connectedNames(cfg *config.Config) []string {
+func (m *Servers) connectedNames(cfg *config.Config) []string {
 	var out []string
 	for _, s := range m.Status(cfg) {
 		if available(s.State) {
@@ -287,7 +287,7 @@ func (m *Manager) connectedNames(cfg *config.Config) []string {
 // display offers the user the servers to browse, with names suggested first, and holds the call until the user continues, types an
 // answer, the deadline passes or the turn ends. Connecting happens through the user's own /mcp commands and McpService calls, never
 // through this operation.
-func (m *Manager) display(ctx context.Context, call *tools.Call, suggested []string) string {
+func (m *Servers) display(ctx context.Context, call *tools.Call, suggested []string) string {
 	cfg := call.Env.Config
 	before := m.connectedNames(cfg)
 	op := connections.New(call.SessionID, cfg.Profile(), call.ToolCallID, "display", nil)
@@ -337,7 +337,7 @@ func (displayRunner) Close(*connections.Operation) {}
 
 // serverRunner is the MCP work behind one operation: sign-ins, enables and catalog installs in flight, and the values the user approved.
 type serverRunner struct {
-	m      *Manager
+	m      *Servers
 	action string
 	cfg    *config.Config
 	env    *tools.Env
@@ -844,7 +844,7 @@ func (r *serverRunner) install(ctx context.Context, op *connections.Operation, e
 }
 
 // detached runs every target at once without a prompt and returns any sign-in links in the result for the user to open.
-func (m *Manager) detached(ctx context.Context, r *serverRunner, op *connections.Operation) string {
+func (m *Servers) detached(ctx context.Context, r *serverRunner, op *connections.Operation) string {
 	for _, t := range op.Snapshot().Targets {
 		switch r.action {
 		case "authorize":
@@ -899,14 +899,14 @@ func (m *Manager) detached(ctx context.Context, r *serverRunner, op *connections
 }
 
 // result formats the operation outcome for the model, with each connected target's tools listed within a token budget.
-func (m *Manager) result(env *tools.Env, op *connections.Operation, links bool, note, status string) string {
+func (m *Servers) result(env *tools.Env, op *connections.Operation, links bool, note, status string) string {
 	out := op.Result(links, func(names []string) string { return m.listing(env, names) })
 	out["status"], out["note"] = status, note
 	return tools.JSON(out)
 }
 
 // listing renders the named tools grouped by server, degrading from summaries to names to counts to fit listingBudget tokens.
-func (m *Manager) listing(env *tools.Env, names []string) string {
+func (m *Servers) listing(env *tools.Env, names []string) string {
 	groups := map[string]*toolsearch.Group{}
 	var order []string
 	for _, def := range m.pool(env.Config).definitions() {
@@ -936,6 +936,6 @@ func (m *Manager) listing(env *tools.Env, names []string) string {
 }
 
 // Operations returns the registry of open connection operations.
-func (m *Manager) Operations() *connections.Live {
+func (m *Servers) Operations() *connections.Live {
 	return m.ops
 }

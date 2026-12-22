@@ -11,12 +11,12 @@ import (
 
 type measures struct {
 	config  *config.Config
-	manager *tools.Manager
+	manager *tools.Servers
 }
 
 // Register registers MCP server, tool, and event subscription metrics per profile.
 // Server names are user-defined strings and are omitted from metric labels.
-func Register(registry *monitoring.Registry, cfg *config.Config, manager *tools.Manager) {
+func Register(registry *monitoring.Registry, cfg *config.Config, manager *tools.Servers) {
 	registry.Register(measures{config: cfg, manager: manager})
 }
 

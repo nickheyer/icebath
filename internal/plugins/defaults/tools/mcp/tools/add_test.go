@@ -53,8 +53,8 @@ func (l listing) Catalog(*config.Config) []mcp.Entry {
 			{Name: "NOTES_REGION", Required: true}}}}}
 }
 
-// cataloged initializes a test Manager whose catalog holds the notes entry run by command, as managed does.
-func cataloged(t *testing.T, command string) (*Manager, *config.Config) {
+// cataloged initializes a test Servers whose catalog holds the notes entry run by command, as managed does.
+func cataloged(t *testing.T, command string) (*Servers, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -66,7 +66,7 @@ func cataloged(t *testing.T, command string) (*Manager, *config.Config) {
 	mcpconfig.Register(cfg)
 	catalog := &mcp.Registry{}
 	catalog.Register(listing{command: command})
-	m := newManager(cfg, catalog, Helpers{}, nil)
+	m := newServers(cfg, catalog, Helpers{}, nil)
 	t.Cleanup(func() { m.Close() })
 	cfg.Register(sections{m: m})
 	guard(cfg, m)

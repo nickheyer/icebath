@@ -20,11 +20,11 @@ import (
 )
 
 type landers struct {
-	manager *tools.Manager
+	manager *tools.Servers
 }
 
 // Register registers migration landers for MCP servers, validating names, commands, packages, and ${NAME} secret placeholders.
-func Register(registry *migrate.Registry, manager *tools.Manager) {
+func Register(registry *migrate.Registry, manager *tools.Servers) {
 	l := landers{manager: manager}
 	registry.Register(migrate.Landers{{Kind: migrate.Server{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }

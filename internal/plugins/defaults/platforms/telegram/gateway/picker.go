@@ -422,7 +422,7 @@ func shortLabel(id, prefix, note string) string {
 	chars, room := []rune(short), max(labelRoom(note), labelRoomLeast)
 	if len(chars) > room {
 		head := max(room/3, 4)
-		chars = append(append(append([]rune{}, chars[:head]...), '…'), chars[len(chars)-(room-head-1):]...)
+		chars = append(append(append([]rune{}, chars[:head]...), '\u2026'), chars[len(chars)-(room-head-1):]...)
 	}
 	return withNote(string(chars), note)
 }
@@ -441,15 +441,15 @@ func aroundDifference(name string, others []string, room int) string {
 		diff = max(diff, shared)
 	}
 	if diff < room-4 {
-		return string(chars[:room-1]) + "…"
+		return string(chars[:room-1]) + "\u2026"
 	}
 	head := max(room/4, 4)
 	start := max(diff-4, head+1)
 	body := chars[start:min(start+room-head-1, len(chars))]
 	if start+len(body) < len(chars) {
-		body = append(append([]rune{}, body[:len(body)-1]...), '…')
+		body = append(append([]rune{}, body[:len(body)-1]...), '\u2026')
 	}
-	return string(chars[:head]) + "…" + string(body)
+	return string(chars[:head]) + "\u2026" + string(body)
 }
 
 // clashes returns the groups of indexes whose labels read the same.

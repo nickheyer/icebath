@@ -25,7 +25,7 @@ type wakers struct {
 }
 
 // wake signals any active refresh loops for the given profile and server.
-func (m *Manager) wake(profile, server string) {
+func (m *Servers) wake(profile, server string) {
 	m.wakers.mu.Lock()
 	defer m.wakers.mu.Unlock()
 	for wake := range m.wakers.held[[2]string{profile, server}] {
@@ -42,7 +42,7 @@ func (p *pool) warnEvents(server, what string, err error) {
 }
 
 // logEvents logs an event subscription error with credentials redacted.
-func (m *Manager) logEvents(server, what string, err error) {
+func (m *Servers) logEvents(server, what string, err error) {
 	log.Warn().Str("server", server).Str("error", mcp.Redact(err.Error())).Msg("MCP events: " + what)
 }
 
@@ -225,7 +225,7 @@ func (p *pool) releaseAt(ctx context.Context, srv *server, session *mcp.Session,
 }
 
 // tell logs a subscription notice and dispatches it to the subscription's delivery target if non-local.
-func (m *Manager) tell(cfg *config.Config, sub *events.Subscription, words string) {
+func (m *Servers) tell(cfg *config.Config, sub *events.Subscription, words string) {
 	log.Info().Str("server", sub.Server).Str("event", sub.Event).Msg(words)
 	if m.helpers.Runner == nil || sub.Deliver == "" || sub.Deliver == runner.Local {
 		return
@@ -242,11 +242,11 @@ func (m *Manager) tell(cfg *config.Config, sub *events.Subscription, words strin
 
 // Subscribing handles incoming MCP event webhook payloads and run completion callbacks.
 type Subscribing struct {
-	m *Manager
+	m *Servers
 }
 
 // Subscribing returns the runner registrant for MCP event subscriptions.
-func (m *Manager) Subscribing() *Subscribing {
+func (m *Servers) Subscribing() *Subscribing {
 	return &Subscribing{m: m}
 }
 
@@ -319,7 +319,7 @@ func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner
 }
 
 // arrived updates the subscription's stored cursor and delivery count on event arrival.
-func (m *Manager) arrived(ctx context.Context, cfg *config.Config, route string, body map[string]any, occurrence bool) {
+func (m *Servers) arrived(ctx context.Context, cfg *config.Config, route string, body map[string]any, occurrence bool) {
 	if err := m.changeEvents(ctx, cfg, func(state *events.State) error {
 		held := state.Subscriptions[route]
 		switch {

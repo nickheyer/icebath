@@ -12,7 +12,7 @@ import (
 
 // ToolsOf lists the tools the server name offers, each with whether its tool filter lets the agent use it: from the running connection
 // when the server is connected, from a new one otherwise.
-func (m *Manager) ToolsOf(ctx context.Context, cfg *config.Config, name string) ([]Summary, error) {
+func (m *Servers) ToolsOf(ctx context.Context, cfg *config.Config, name string) ([]Summary, error) {
 	settings := m.Settings(cfg, name)
 	if settings == nil {
 		return nil, fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
@@ -33,7 +33,7 @@ func (m *Manager) ToolsOf(ctx context.Context, cfg *config.Config, name string) 
 // server keeps its include mode (or takes it when it has no exclude list) or its exclude mode, the glob patterns of the list that catch
 // no tool of the other side stay, and plain names are added for the tools no kept pattern catches. A server an extension brings keeps
 // the filter with the person's other changes to it.
-func (m *Manager) SetTools(ctx context.Context, cfg *config.Config, name string, tools map[string]bool) ([]Summary, error) {
+func (m *Servers) SetTools(ctx context.Context, cfg *config.Config, name string, tools map[string]bool) ([]Summary, error) {
 	listed, err := m.ToolsOf(ctx, cfg, name)
 	if err != nil {
 		return nil, err

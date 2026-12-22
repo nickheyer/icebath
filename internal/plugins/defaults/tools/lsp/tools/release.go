@@ -14,7 +14,7 @@ import (
 // nil when the hold is off or the installer has no such option. npm takes a --before date, and when a release age exception lists one
 // of specs at a version younger than the hold, it also returns the NodeHold the install is checked with afterwards; pnpm takes the age
 // in minutes and the exempt specs as exclusions, which cover only those exact versions.
-func (m *Manager) releaseHold(ctx context.Context, cfg *config.Config, runner *packages.Runner, pm, tool, dir string,
+func (m *Servers) releaseHold(ctx context.Context, cfg *config.Config, runner *packages.Runner, pm, tool, dir string,
 	specs []string) ([]string, *packages.NodeHold) {
 	switch pm {
 	case "npm":

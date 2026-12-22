@@ -306,6 +306,8 @@ func (e *Embedded) start(boot profile.Boot, picked, by string) error {
 	p.sh.Start()
 	p.di.Activate()
 	p.lg.Upkeep()
+	// The terminal host prunes the scratch folder of every profile while the server runs.
+	p.tm.Upkeep()
 	p.nw.Follow()
 	// Updates tell this program what they need of it, and none ends the process.
 	p.up.Attend(e.here)

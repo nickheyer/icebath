@@ -19,8 +19,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-var _ mcp.Sleeper = servers{}
-
 // TestDormantNamesTheServersOfExtensionsThatAreNotActive verifies that the MCP servers an installed extension brings are dormant while
 // the extension is turned off or cannot load, and are not while it is active, when Catalog sets them up: their tools come back under
 // their names once the extension is active, so /doctor must not take those names for mistakes in the meantime.

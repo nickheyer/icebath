@@ -17,7 +17,7 @@ import (
 
 // elicitorFor creates a test elicitor bound to an active call environment.
 func elicitorFor(env *tools.Env) *elicitor {
-	srv := &server{name: "srv", pool: &pool{m: &Manager{}}, pending: env, pendingCtx: context.Background()}
+	srv := &server{name: "srv", pool: &pool{m: &Servers{}}, pending: env, pendingCtx: context.Background()}
 	return &elicitor{server: srv, config: elicitConfig{Timeout: time.Minute}, pending: map[string]chan struct{}{}, metrics: map[string]int{}}
 }
 

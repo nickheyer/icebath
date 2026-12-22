@@ -17,7 +17,7 @@ import (
 // Logout clears the saved OAuth sign-in of the named server, or of every configured server when all is set, keeping their settings. It
 // returns the servers that had a sign-in to clear. Those servers are stopped and connected again, so a running connection stops using
 // the cleared tokens and the server shows that it needs a new sign-in.
-func (m *Manager) Logout(cfg *config.Config, name string, all bool) ([]string, error) {
+func (m *Servers) Logout(cfg *config.Config, name string, all bool) ([]string, error) {
 	if refused := profile.RunsElsewhere(cfg); refused != "" {
 		return nil, errors.New(refused)
 	}
@@ -60,7 +60,7 @@ func (m *Manager) Logout(cfg *config.Config, name string, all bool) ([]string, e
 // SaveKey stores an API key for the named server in the profile variable variable (mcp.ExtensionKeyEnv when empty) and points the
 // server's settings at it, so they hold only the ${NAME} reference: a remote server sends it as a bearer token in its Authorization
 // header, and a local server gets it as an environment variable of the same name. It returns the variable used.
-func (m *Manager) SaveKey(cfg *config.Config, name, value, variable string) (string, error) {
+func (m *Servers) SaveKey(cfg *config.Config, name, value, variable string) (string, error) {
 	raw := m.base(cfg, name)
 	if raw == nil {
 		return "", fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
@@ -128,7 +128,7 @@ type Linked struct {
 // runs one connection pass and never retries a server that fails: the failure is reported, and the server waits for the next reload or
 // reconnect like any other that failed. A name that the profile's own server or another extension's holds is reported as taken, never
 // with the state of that other server.
-func (m *Manager) Link(ctx context.Context, cfg *config.Config, extension string, names []string) []Linked {
+func (m *Servers) Link(ctx context.Context, cfg *config.Config, extension string, names []string) []Linked {
 	select {
 	case <-m.pool(cfg).discover("").done:
 	case <-ctx.Done():
@@ -167,7 +167,7 @@ func (m *Manager) Link(ctx context.Context, cfg *config.Config, extension string
 }
 
 // SignedIn reports whether OAuth tokens are saved for the named server.
-func (m *Manager) SignedIn(cfg *config.Config, name string) bool {
+func (m *Servers) SignedIn(cfg *config.Config, name string) bool {
 	return m.pool(cfg).store(name).HasTokens()
 }
 
@@ -177,7 +177,7 @@ const ReloadWarning = "Reconnecting MCP servers applies config changes, but inva
 
 // Live returns the tools of the named server's running connection, unfiltered like a probe, and reports false when the server is not
 // connected.
-func (m *Manager) Live(cfg *config.Config, name string) (Probe, bool) {
+func (m *Servers) Live(cfg *config.Config, name string) (Probe, bool) {
 	p := m.pool(cfg)
 	p.mu.Lock()
 	srv := p.servers[name]
@@ -195,7 +195,7 @@ func (m *Manager) Live(cfg *config.Config, name string) (Probe, bool) {
 // MCP server cfg's profile has that does not list it now (away), or a tool a server that lists its tools leaves out through its tool
 // filter. Letter case is not told apart: a name written in another case is still the person's, written as the tool once it is listed,
 // and so is one written with space around it. Any other name of a server that lists its tools is no tool of it.
-func (m *Manager) Absent(cfg *config.Config, name string, sets bool) bool {
+func (m *Servers) Absent(cfg *config.Config, name string, sets bool) bool {
 	if name = strings.TrimSpace(name); cfg == nil || name == "" {
 		return false
 	}
@@ -207,7 +207,7 @@ func (m *Manager) Absent(cfg *config.Config, name string, sets bool) bool {
 
 // Asleep returns the toolsets of the MCP servers cfg's profile has that do not list their tools now, each once, which a place that takes
 // in every loose toolset gains once they do. Every such server is known by name, so none is left unnamed.
-func (m *Manager) Asleep(cfg *config.Config) ([]string, bool) {
+func (m *Servers) Asleep(cfg *config.Config) ([]string, bool) {
 	if cfg == nil {
 		return nil, false
 	}
@@ -223,7 +223,7 @@ func (m *Manager) Asleep(cfg *config.Config) ([]string, bool) {
 // brings that is not set up because its settings were refused or another extension holds its name; one an extension brings while that
 // extension is turned off or cannot load, or icebath runs in safe mode; and one lent to a session of the profile that is not connected.
 // Each lists its tools under its name once it runs.
-func (m *Manager) away(cfg *config.Config) []string {
+func (m *Servers) away(cfg *config.Config) []string {
 	var out []string
 	add := func(name string) {
 		if !slices.Contains(out, name) {
@@ -276,7 +276,7 @@ func (m *Manager) away(cfg *config.Config) []string {
 
 // filtered reports whether name, in any letter case, is a tool that a server of cfg's profile listing its tools has but leaves out through
 // its tool filter: the server offers it once the filter lets it through, so it is no mistake to keep it turned off.
-func (m *Manager) filtered(cfg *config.Config, name string) bool {
+func (m *Servers) filtered(cfg *config.Config, name string) bool {
 	p := m.pool(cfg)
 	p.mu.Lock()
 	servers := maps.Clone(p.servers)
@@ -315,7 +315,7 @@ func Names(server, name string, sets bool) bool {
 // Target turns one "<server>:<tool>" word on or off in that server's tool filter, for a tool that is not listed right now, such as one
 // on a server that is not connected. It reports false when word is not of that form or names no configured server. A tool that a glob
 // pattern covers cannot be singled out of it, so the user is told which pattern to change.
-func (m *Manager) Target(cfg *config.Config, word string, on bool) (bool, error) {
+func (m *Servers) Target(cfg *config.Config, word string, on bool) (bool, error) {
 	server, tool, ok := strings.Cut(strings.TrimSpace(word), ":")
 	if !ok || server == "" || tool == "" {
 		return false, nil

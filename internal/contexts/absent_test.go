@@ -9,8 +9,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-var _ tools.Absentee = (*engineTools)(nil)
-
 // liveEngines stands for an extension running for the default profile that offers a context engine with one tool.
 type liveEngines struct{}
 
@@ -38,6 +36,9 @@ func TestEngineToolsOfAnExtensionAreAbsentUntilListed(t *testing.T) {
 	}
 	c.Register(liveEngines{})
 	engines := &engineTools{host: c, profiles: map[string]bool{}}
+	if _, ok := any(engines).(tools.Absentee); !ok {
+		t.Fatal("engineTools is no tools.Absentee, so the tools host never asks it which names are absent")
+	}
 	cfg := root.In("default")
 	for _, probe := range []struct {
 		name       string

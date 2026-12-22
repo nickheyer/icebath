@@ -18,7 +18,7 @@ import (
 
 type service struct {
 	config  *config.Config
-	manager *lsptools.Manager
+	manager *lsptools.Servers
 	// Answers of the requests that carried a request ID, one Receipts for each call that takes one
 	stopped server.Receipts[*lspv1.StopResponse]
 	added   server.Receipts[*lspv1.AddResponse]
@@ -26,7 +26,7 @@ type service struct {
 	trusted server.Receipts[*lspv1.TrustResponse]
 }
 
-func Register(registry *server.Registry, cfg *config.Config, manager *lsptools.Manager) {
+func Register(registry *server.Registry, cfg *config.Config, manager *lsptools.Servers) {
 	registry.Register(&service{config: cfg, manager: manager})
 }
 

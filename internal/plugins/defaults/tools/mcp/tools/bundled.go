@@ -149,7 +149,7 @@ func number(value any) (float64, bool) {
 
 // bundled returns the catalog entry of the server name an extension brings in cfg's profile, when the profile does not configure a server
 // of that name itself.
-func (m *Manager) bundled(cfg *config.Config, name string) (mcp.Entry, bool) {
+func (m *Servers) bundled(cfg *config.Config, name string) (mcp.Entry, bool) {
 	if m.Stored(cfg, name) != nil {
 		return mcp.Entry{}, false
 	}
@@ -163,7 +163,7 @@ func (m *Manager) bundled(cfg *config.Config, name string) (mcp.Entry, bool) {
 
 // Settings returns the settings the server name connects with in cfg's profile, or nil when no server has that name: the profile's own
 // entry, or for a server an extension brings the package's settings with the person's changes laid over them.
-func (m *Manager) Settings(cfg *config.Config, name string) map[string]any {
+func (m *Servers) Settings(cfg *config.Config, name string) map[string]any {
 	if stored := m.Stored(cfg, name); stored != nil {
 		return cloneDeep(stored)
 	}
@@ -215,7 +215,7 @@ func foreignKey(entry mcp.Entry) string {
 
 // keepOverlay sets fields, by dotted path, in the profile's changes to the server name that extension brings (nil returns a field to
 // the package's value), so the server stays the extension's: it follows the extension's updates and goes when the extension goes.
-func (m *Manager) keepOverlay(cfg *config.Config, extension, name string, fields map[string]any) error {
+func (m *Servers) keepOverlay(cfg *config.Config, extension, name string, fields map[string]any) error {
 	changes := cloneDeep(overlay(cfg, extension, name))
 	for _, path := range slices.Sorted(maps.Keys(fields)) {
 		changes = put(changes, path, fieldValue(path, fields[path]))
@@ -224,7 +224,7 @@ func (m *Manager) keepOverlay(cfg *config.Config, extension, name string, fields
 }
 
 // writeOverlay replaces the profile's changes to the server name that extension brings, removing the record when nothing is left.
-func (m *Manager) writeOverlay(cfg *config.Config, extension, name string, changes map[string]any) error {
+func (m *Servers) writeOverlay(cfg *config.Config, extension, name string, changes map[string]any) error {
 	own := cfg.In(cfg.Profile())
 	all := cloneDeep(table(own.Get(mcpconfig.Bundled)))
 	servers := table(all[extension])
@@ -251,7 +251,7 @@ func (m *Manager) writeOverlay(cfg *config.Config, extension, name string, chang
 // API keys saved for them, the person's changes to their settings, and the approvals given to their tools, and it stops any of them still
 // connected. A server of that name that the profile sets up itself or another extension brings was never this extension's, so it keeps
 // running with everything it has.
-func (m *Manager) ForgetExtension(cfg *config.Config, extension string, servers []string) error {
+func (m *Servers) ForgetExtension(cfg *config.Config, extension string, servers []string) error {
 	p := m.pool(cfg)
 	var errs []error
 	// The servers the person changed count too, so an extension whose manifest could not be read still leaves nothing behind.

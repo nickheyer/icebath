@@ -58,8 +58,12 @@ func stocked(t *testing.T) (*extensions.Extensions, *config.Config, func(name, m
 func TestAbsentWhileAnExtensionWithCodeIsStopped(t *testing.T) {
 	host, cfg, install := stocked(t)
 	shelf := &toolset{host: host, profiles: map[string]bool{}}
-	var _ tools.Absentee = shelf
-	var _ tools.PlaceAbsentee = shelf
+	if _, ok := any(shelf).(tools.Absentee); !ok {
+		t.Fatal("toolset is no tools.Absentee, so the tools host never asks it which names are absent")
+	}
+	if _, ok := any(shelf).(tools.PlaceAbsentee); !ok {
+		t.Fatal("toolset is no tools.PlaceAbsentee, so the tools host never asks it which places are absent")
+	}
 
 	if shelf.Absent(cfg, "sample_tool", true) || shelf.PlaceAbsent(cfg, "sample_chat") {
 		t.Error("Absent or PlaceAbsent with no extension installed = true, want false")

@@ -77,7 +77,7 @@ type Added struct {
 
 // adding is what one Add did so far, which a failure undoes.
 type adding struct {
-	m    *Manager
+	m    *Servers
 	cfg  *config.Config
 	name string
 	// Values Add saved, with the value each one had before, empty for one that had none.
@@ -127,7 +127,7 @@ func (a *adding) failed(out Added, why string) Added {
 // and saves. Any failure, and the end of ctx, undoes everything Add did. signing hears the sign-in Add starts as soon as it has its link,
 // and Add waits for it to end. With signing nil, Add returns once the sign-in started, with Pending set, and saves the server when it
 // succeeds, or undoes what it did when it fails or expires.
-func (m *Manager) Add(ctx context.Context, cfg *config.Config, a Adding, signing func(*Signin)) Added {
+func (m *Servers) Add(ctx context.Context, cfg *config.Config, a Adding, signing func(*Signin)) Added {
 	var entry mcp.Entry
 	if a.Entry != "" {
 		found, ok := m.Entry(cfg, a.Entry)
@@ -268,7 +268,7 @@ func (a *adding) bearer(token string) error {
 
 // install adds the catalog entry as the server name: its required values, a clone for an entry built from source, its settings, the
 // sign-in of an entry that signs in with its own OAuth, and the tools asked for.
-func (m *Manager) install(ctx context.Context, cfg *config.Config, a Adding, entry mcp.Entry, name string, existed bool,
+func (m *Servers) install(ctx context.Context, cfg *config.Config, a Adding, entry mcp.Entry, name string, existed bool,
 	signing func(*Signin)) Added {
 	out := Added{Name: name, Notice: strings.TrimSpace(entry.PostInstall)}
 	values := map[string]string{}
@@ -336,7 +336,7 @@ func (m *Manager) install(ctx context.Context, cfg *config.Config, a Adding, ent
 
 // signFirst signs in to the server with its unsaved settings and saves it once the sign-in succeeded. With signing, it tells signing
 // about the sign-in and waits for it; without, it returns at once with Pending set and finishes when the sign-in ends.
-func (m *Manager) signFirst(ctx context.Context, job *adding, a Adding, settings map[string]any, out Added, notice string,
+func (m *Servers) signFirst(ctx context.Context, job *adding, a Adding, settings map[string]any, out Added, notice string,
 	signing func(*Signin)) Added {
 	settings[mcpconfig.Enabled] = true
 	signin, err := m.LoginWith(job.cfg, job.name, settings, a.Flow, a.ClientRedirect)
@@ -363,7 +363,7 @@ func (m *Manager) signFirst(ctx context.Context, job *adding, a Adding, settings
 }
 
 // signed finishes an add after its sign-in ended: it saves the server when the sign-in succeeded, and undoes the add otherwise.
-func (m *Manager) signed(job *adding, signin *Signin, settings map[string]any, include []string, out Added) Added {
+func (m *Servers) signed(job *adding, signin *Signin, settings map[string]any, include []string, out Added) Added {
 	switch {
 	case signin.NoToken:
 		return job.failed(out, fmt.Sprintf("The sign-in to %s did not finish, so it was not added. Try again.", job.name))
@@ -376,7 +376,7 @@ func (m *Manager) signed(job *adding, signin *Signin, settings map[string]any, i
 
 // finish turns on the tools include names, the others off, and saves the server, undoing the add when the save is refused. listed is
 // what the server offered when it was probed or signed in, nil when it was not reached.
-func (m *Manager) finish(job *adding, settings map[string]any, include []string, listed []Summary, out Added) Added {
+func (m *Servers) finish(job *adding, settings map[string]any, include []string, listed []Summary, out Added) Added {
 	out.Tools = len(listed)
 	if len(include) > 0 {
 		if listed != nil {

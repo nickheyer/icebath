@@ -90,7 +90,7 @@ func appliedText(gone, fresh, again, updated []string) string {
 }
 
 // signal queues a non-blocking config reload notification for the watcher loop.
-func (m *Manager) signal() {
+func (m *Servers) signal() {
 	select {
 	case m.changed <- struct{}{}:
 	default:
@@ -98,7 +98,7 @@ func (m *Manager) signal() {
 }
 
 // follow starts watching global and active profile configuration changes on first pool creation.
-func (m *Manager) follow() {
+func (m *Servers) follow() {
 	unfollow := m.config.Follow(m.signal)
 	m.mu.Lock()
 	if m.closed {
@@ -113,7 +113,7 @@ func (m *Manager) follow() {
 }
 
 // following applies config changes across all profile pools until the manager closes.
-func (m *Manager) following() {
+func (m *Servers) following() {
 	defer m.watching.Done()
 	for range m.changed {
 		m.mu.Lock()

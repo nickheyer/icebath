@@ -14,7 +14,7 @@ import (
 )
 
 // guard registers config write guards for MCP servers and variables so all write paths share the same validation and persistence rules.
-func guard(cfg *config.Config, m *Manager) {
+func guard(cfg *config.Config, m *Servers) {
 	cfg.Guard(mcpconfig.Servers, config.Guard{Check: m.checkWrite, Write: m.write, Rename: m.rename})
 	cfg.Guard(mcpconfig.Values, config.Guard{Check: m.checkValue, Write: m.writeValue})
 }
@@ -56,7 +56,7 @@ func put(settings map[string]any, path string, value any) map[string]any {
 }
 
 // merged returns a server's base configuration updated with a pending field write.
-func (m *Manager) merged(cfg *config.Config, name, path string, value any) (map[string]any, error) {
+func (m *Servers) merged(cfg *config.Config, name, path string, value any) (map[string]any, error) {
 	entry := m.base(cfg, name)
 	if entry == nil {
 		return nil, fmt.Errorf("No MCP server named %q exists.", name)
@@ -65,7 +65,7 @@ func (m *Manager) merged(cfg *config.Config, name, path string, value any) (map[
 }
 
 // refused validates a server configuration both as written and after variable expansion, returning any error.
-func (m *Manager) refused(cfg *config.Config, name string, settings map[string]any) error {
+func (m *Servers) refused(cfg *config.Config, name string, settings map[string]any) error {
 	issues := m.Check(name, normal(settings, nil))
 	if len(issues) == 0 {
 		issues = m.Attacks(cfg, name, settings, nil)
@@ -82,7 +82,7 @@ func (m *Manager) refused(cfg *config.Config, name string, settings map[string]a
 }
 
 // Attacks checks a server configuration for security issues before and after variable expansion, preserving original ${NAME} references in messages.
-func (m *Manager) Attacks(cfg *config.Config, name string, settings map[string]any, values map[string]string) []string {
+func (m *Servers) Attacks(cfg *config.Config, name string, settings map[string]any, values map[string]string) []string {
 	if issues := validate(name, settings); len(issues) > 0 {
 		return issues
 	}
@@ -97,13 +97,13 @@ func (m *Manager) Attacks(cfg *config.Config, name string, settings map[string]a
 }
 
 // rendered expands ${NAME} variable references in settings using the profile's values.
-func (m *Manager) rendered(cfg *config.Config, settings map[string]any) map[string]any {
+func (m *Servers) rendered(cfg *config.Config, settings map[string]any) map[string]any {
 	out, _ := renderWith(cfg, "", table(cfg.Get(mcpconfig.Values)), nil).render(settings, "").(map[string]any)
 	return out
 }
 
 // checkWrite validates a pending write to tools.mcp.servers or any nested server key.
-func (m *Manager) checkWrite(cfg *config.Config, key string, value any) error {
+func (m *Servers) checkWrite(cfg *config.Config, key string, value any) error {
 	name, path := placed(mcpconfig.Servers, key)
 	switch {
 	case name == "":
@@ -138,7 +138,7 @@ func fieldValue(path string, value any) any {
 }
 
 // write handles config writes under tools.mcp.servers, supporting single fields, whole servers, removals, and table replacements.
-func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error) {
+func (m *Servers) write(cfg *config.Config, key string, value any) (bool, error) {
 	name, path := placed(mcpconfig.Servers, key)
 	switch {
 	case name == "":
@@ -178,7 +178,7 @@ func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error)
 }
 
 // keepFields updates specific dotted fields for a server while preserving unrelated fields, comments, and key ordering.
-func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]any) error {
+func (m *Servers) keepFields(cfg *config.Config, name string, fields map[string]any) error {
 	entry := m.base(cfg, name)
 	if entry == nil {
 		return fmt.Errorf("No MCP server named %q exists. Send /mcp to list this profile's servers.", name)
@@ -222,7 +222,7 @@ func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]
 }
 
 // rename renames a profile-configured MCP server or validates an inner field rename, moving its stored OAuth credentials and stopping the old connection.
-func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
+func (m *Servers) rename(cfg *config.Config, key, to string) (bool, error) {
 	name, path := placed(mcpconfig.Servers, key)
 	if name == "" {
 		return false, nil
@@ -278,7 +278,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 }
 
 // saved persists a server configuration and converts validation issues into an error.
-func (m *Manager) saved(cfg *config.Config, name string, settings map[string]any) error {
+func (m *Servers) saved(cfg *config.Config, name string, settings map[string]any) error {
 	issues, err := m.Save(cfg, name, settings)
 	if err == nil && len(issues) > 0 {
 		err = errors.New(strings.Join(issues, " "))
@@ -287,7 +287,7 @@ func (m *Manager) saved(cfg *config.Config, name string, settings map[string]any
 }
 
 // checkValue validates variable names written under tools.mcp.values.
-func (m *Manager) checkValue(_ *config.Config, key string, value any) error {
+func (m *Servers) checkValue(_ *config.Config, key string, value any) error {
 	name, _ := placed(mcpconfig.Values, key)
 	if name != "" {
 		return checkName(name)
@@ -309,7 +309,7 @@ func checkName(name string) error {
 }
 
 // writeValue applies writes under tools.mcp.values via SetValue.
-func (m *Manager) writeValue(cfg *config.Config, key string, value any) (bool, error) {
+func (m *Servers) writeValue(cfg *config.Config, key string, value any) (bool, error) {
 	name, _ := placed(mcpconfig.Values, key)
 	if name != "" {
 		text := ""
@@ -339,7 +339,7 @@ func (m *Manager) writeValue(cfg *config.Config, key string, value any) (bool, e
 }
 
 // sections dynamically generates config sections and field schemas for each configured or extension-bundled MCP server.
-type sections struct{ m *Manager }
+type sections struct{ m *Servers }
 
 func (sections) Prefixes() []string {
 	return []string{mcpconfig.Servers}

@@ -21,8 +21,8 @@ func (shipping) Catalog(*config.Config) []mcp.Entry {
 		Env: map[string]string{"A": "b"}}}}
 }
 
-// managed initializes a test Manager, config store, and config file path, closing the Manager on cleanup.
-func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
+// managed initializes a test Servers, config store, and config file path, closing the Servers on cleanup.
+func managed(t *testing.T, text string) (*Servers, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -32,7 +32,7 @@ func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
 	mcpconfig.Register(cfg)
 	catalog := &mcp.Registry{}
 	catalog.Register(shipping{})
-	m := newManager(cfg, catalog, Helpers{}, nil)
+	m := newServers(cfg, catalog, Helpers{}, nil)
 	t.Cleanup(func() { m.Close() })
 	cfg.Register(sections{m: m})
 	guard(cfg, m)

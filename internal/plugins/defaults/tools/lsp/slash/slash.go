@@ -40,11 +40,11 @@ const guide = "**/lsp** manages the language servers that check the code the age
 const tail = 20
 
 type commands struct {
-	manager *lsptools.Manager
+	manager *lsptools.Servers
 }
 
 // Register adds /lsp to registry. manager is the language server manager LspService runs on, which /lsp runs on too.
-func Register(registry *slash.Registry, manager *lsptools.Manager) {
+func Register(registry *slash.Registry, manager *lsptools.Servers) {
 	c := commands{manager: manager}
 	registry.Register(slash.Commands{{Name: "lsp", Usage: usage, Help: "Check the code the agent writes with language servers",
 		LocalOnly: true, Sessionless: true, ReadOnly: true, UiAction: slash.OpenView("lsp"), Run: c.run}})

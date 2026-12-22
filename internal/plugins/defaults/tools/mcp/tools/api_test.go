@@ -158,7 +158,7 @@ func TestSigninPrepared(t *testing.T) {
 // address pasted for it is answered as for a sign-in that is gone rather than handed to a login nobody waits on, while one still under
 // way is found, for its own profile only.
 func TestAFinishedSigninIsNotActive(t *testing.T) {
-	m := &Manager{}
+	m := &Servers{}
 	running := &Signin{ID: "running", Profile: "default", Login: mcp.NewLogin(), Done: make(chan struct{})}
 	finished := &Signin{ID: "finished", Profile: "default", Login: mcp.NewLogin(), Done: make(chan struct{})}
 	close(finished.Done)

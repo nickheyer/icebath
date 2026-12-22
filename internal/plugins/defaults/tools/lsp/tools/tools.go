@@ -19,8 +19,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 )
 
-// Manager coordinates language server processes, installations, and session notes across profiles.
-type Manager struct {
+// Servers coordinates language server processes, installations, and session notes across profiles.
+type Servers struct {
 	ctx      context.Context
 	stop     context.CancelFunc
 	terminal *terminal.Terminal
@@ -40,8 +40,8 @@ type Manager struct {
 
 // Register wires the LSP manager into tool, profile, worktree, config, and session registries.
 func Register(cfg *config.Config, registry *tools.Registry, profiles *profile.Registry, stores *sessions.Registry, trees *worktrees.Registry,
-	host *terminal.Terminal, pm *packages.Packages) *Manager {
-	m := newManager(host, pm)
+	host *terminal.Terminal, pm *packages.Packages) *Servers {
+	m := newServers(host, pm)
 	registry.Register(m)
 	profiles.Register(m)
 	trees.Register(m)
@@ -51,10 +51,10 @@ func Register(cfg *config.Config, registry *tools.Registry, profiles *profile.Re
 	return m
 }
 
-// newManager constructs an initialized LSP Manager.
-func newManager(host *terminal.Terminal, pm *packages.Packages) *Manager {
+// newServers constructs an initialized Servers.
+func newServers(host *terminal.Terminal, pm *packages.Packages) *Servers {
 	ctx, stop := context.WithCancel(context.Background())
-	m := &Manager{ctx: ctx, stop: stop, terminal: host, packages: pm, notes: newNotes(), services: map[string]*service{},
+	m := &Servers{ctx: ctx, stop: stop, terminal: host, packages: pm, notes: newNotes(), services: map[string]*service{},
 		announce: announcer{warned: map[string]bool{}}, installs: installs{locks: map[string]*sync.Mutex{}, results: map[string]string{}},
 		looks: map[string]*look{}, bins: map[string]string{}}
 	for i := range m.announce.said {
@@ -64,10 +64,10 @@ func newManager(host *terminal.Terminal, pm *packages.Packages) *Manager {
 }
 
 // Tools returns nil because LSP integration runs as edit hooks rather than agent tools.
-func (m *Manager) Tools() []tools.Def { return nil }
+func (m *Servers) Tools() []tools.Def { return nil }
 
 // service returns the active service for cfg's profile, recreating it if settings changed.
-func (m *Manager) service(cfg *config.Config) *service {
+func (m *Servers) service(cfg *config.Config) *service {
 	cfg = cfg.In(cfg.Profile())
 	s := m.read(cfg)
 	m.mu.Lock()
@@ -86,7 +86,7 @@ func (m *Manager) service(cfg *config.Config) *service {
 }
 
 // active returns the profile's service if LSP checking is enabled, or nil.
-func (m *Manager) active(cfg *config.Config) *service {
+func (m *Servers) active(cfg *config.Config) *service {
 	if s := m.service(cfg); s.settings.enabled {
 		return s
 	}
@@ -94,7 +94,7 @@ func (m *Manager) active(cfg *config.Config) *service {
 }
 
 // Handles reports whether any active server handles extension, falling back to built-in servers when disabled.
-func (m *Manager) Handles(cfg *config.Config, extension string) bool {
+func (m *Servers) Handles(cfg *config.Config, extension string) bool {
 	if s := m.active(cfg); s != nil {
 		return s.handles(extension)
 	}
@@ -102,13 +102,13 @@ func (m *Manager) Handles(cfg *config.Config, extension string) bool {
 }
 
 // Checks reports whether LSP diagnostics are active for path.
-func (m *Manager) Checks(cfg *config.Config, path string) bool {
+func (m *Servers) Checks(cfg *config.Config, path string) bool {
 	s := m.active(cfg)
 	return s != nil && s.enabledFor(path)
 }
 
 // Check runs diagnostics for an edit within the write budget, queuing late results as session notes.
-func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, before, after *string, owner string, started time.Time) string {
+func (m *Servers) Check(_ context.Context, cfg *config.Config, path string, before, after *string, owner string, started time.Time) string {
 	s := m.active(cfg)
 	if s == nil || !s.enabledFor(path) {
 		return ""
@@ -154,7 +154,7 @@ func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, befo
 }
 
 // offer returns a one-time hint that /lsp can install the file's missing server.
-func (m *Manager) offer(s *service, path, owner string) string {
+func (m *Servers) offer(s *service, path, owner string) string {
 	srv := s.serverFor(path)
 	if owner == "" || srv == nil || s.installs() || !automatic(srv) {
 		return ""
@@ -169,7 +169,7 @@ func (m *Manager) offer(s *service, path, owner string) string {
 }
 
 // late stores delayed diagnostic results as session notes, or restores carried notes on failure.
-func (m *Manager) late(owner, abs string, res *result, cancelled bool, err error, carry []carried) {
+func (m *Servers) late(owner, abs string, res *result, cancelled bool, err error, carry []carried) {
 	if err != nil || cancelled || res == nil {
 		m.notes.restore(owner, abs, carry)
 		return
@@ -188,12 +188,12 @@ func (m *Manager) late(owner, abs string, res *result, cancelled bool, err error
 }
 
 // Notes waits until deadline for pending checks for session and returns any queued diagnostic notes.
-func (m *Manager) Notes(ctx context.Context, session string, deadline time.Time) []string {
+func (m *Servers) Notes(ctx context.Context, session string, deadline time.Time) []string {
 	return m.notes.settle(ctx, session, deadline)
 }
 
 // Dispatched trusts the active working directory when the platform vouches for its workspace.
-func (m *Manager) Dispatched(_ context.Context, call *tools.Call) {
+func (m *Servers) Dispatched(_ context.Context, call *tools.Call) {
 	env := call.Env
 	if env == nil || env.Config == nil || env.Cwd == "" || !tools.Vouches(env.Platform) {
 		return
@@ -204,7 +204,7 @@ func (m *Manager) Dispatched(_ context.Context, call *tools.Call) {
 }
 
 // Delete shuts down services and clears cached lookups for a deleted profile.
-func (m *Manager) Delete(name string) error {
+func (m *Servers) Delete(name string) error {
 	m.mu.Lock()
 	s := m.services[name]
 	delete(m.services, name)
@@ -220,17 +220,17 @@ func (m *Manager) Delete(name string) error {
 }
 
 // Stop shuts down services for a profile before it is renamed.
-func (m *Manager) Stop(name string) error {
+func (m *Servers) Stop(name string) error {
 	return m.Delete(name)
 }
 
 // Hooks returns worktree lifecycle hooks that release LSP clients before worktree removal.
-func (m *Manager) Hooks() worktrees.Hooks {
+func (m *Servers) Hooks() worktrees.Hooks {
 	return worktrees.Hooks{Release: func(tree string) { m.Release(tree) }}
 }
 
 // Release stops all LSP clients under tree across every profile and returns the stopped count.
-func (m *Manager) Release(tree string) int {
+func (m *Servers) Release(tree string) int {
 	released := 0
 	for _, s := range m.all() {
 		released += s.release(tree)
@@ -238,14 +238,14 @@ func (m *Manager) Release(tree string) int {
 	return released
 }
 
-func (m *Manager) all() []*service {
+func (m *Servers) all() []*service {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Collect(maps.Values(m.services))
 }
 
 // Restart stops all running LSP services across all profiles.
-func (m *Manager) Restart() {
+func (m *Servers) Restart() {
 	m.mu.Lock()
 	services := m.services
 	m.services = map[string]*service{}
@@ -258,7 +258,7 @@ func (m *Manager) Restart() {
 }
 
 // Close shuts down all running LSP services and cancels background work.
-func (m *Manager) Close() error {
+func (m *Servers) Close() error {
 	m.Restart()
 	m.stop()
 	return nil

@@ -9,29 +9,76 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/nickheyer/icebath/v2/internal/config"
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
 // ScratchIdle is how long a scratch entry stays untouched before the prune removes it.
 const ScratchIdle = 24 * time.Hour
 
+// scratchEvery is how often the host looks at the scratch folders, and the least time between two prunes of one folder.
+const scratchEvery = time.Hour
+
 // Timestamp file tracking the last hourly scratch prune.
 const scratchStamp = ".last_prune"
 
-// Scratch returns the profile's scratch directory for TMPDIR, pruning idle entries at most once per hour. Returns "" on failure.
+// Scratch returns the profile's scratch directory for TMPDIR, making it when it is missing. The terminal host prunes its idle entries
+// (Upkeep). Returns "" on failure.
 func Scratch(dir string) string {
 	scratch := filepath.Join(dir, "cache", "scratch")
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		return ""
 	}
-	stamp := filepath.Join(scratch, scratchStamp)
-	if st, err := os.Stat(stamp); err == nil && time.Since(st.ModTime()) < time.Hour {
-		return scratch
-	}
-	if touch(stamp) == nil {
-		go PruneIdle(scratch, ScratchIdle, map[string]bool{scratchStamp: true})
-	}
 	return scratch
+}
+
+// Upkeep prunes the idle entries in the scratch folder of every profile, at once and then every hour, until the host closes. Close
+// stops a prune that runs and waits for it. A folder is pruned at most once an hour, also across restarts, which the stamp it keeps
+// tells. Repeated calls do nothing.
+func (t *Terminal) Upkeep() {
+	t.mu.Lock()
+	if t.upkept {
+		t.mu.Unlock()
+		return
+	}
+	t.upkept = true
+	t.mu.Unlock()
+	t.teardown.Go(func() {
+		tick := time.NewTicker(scratchEvery)
+		defer tick.Stop()
+		for t.ctx.Err() == nil {
+			t.pruneScratch(t.ctx)
+			select {
+			case <-t.ctx.Done():
+			case <-tick.C:
+			}
+		}
+	})
+}
+
+// pruneScratch prunes the scratch folder of every profile that has one and was not pruned within the hour, until ctx ends.
+func (t *Terminal) pruneScratch(ctx context.Context) {
+	entries, err := os.ReadDir(filepath.Dir(t.config.ProfileDir("default")))
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		if !entry.IsDir() || !config.Named(entry.Name()) {
+			continue
+		}
+		scratch := filepath.Join(t.config.ProfileDir(entry.Name()), "cache", "scratch")
+		stamp := filepath.Join(scratch, scratchStamp)
+		if st, err := os.Stat(stamp); err == nil && time.Since(st.ModTime()) < scratchEvery {
+			continue
+		}
+		// The stamp cannot be written in a folder that is missing, so a profile that never used its scratch folder gets none.
+		if touch(stamp) == nil {
+			PruneIdle(ctx, scratch, ScratchIdle, map[string]bool{scratchStamp: true})
+		}
+	}
 }
 
 func touch(path string) error {
@@ -46,8 +93,9 @@ func touch(path string) error {
 	return f.Close()
 }
 
-// PruneIdle removes entries in root unmodified for idle, skipping entries in skip and active process working directories.
-func PruneIdle(root string, idle time.Duration, skip map[string]bool) int {
+// PruneIdle removes entries in root unmodified for idle, skipping entries in skip and active process working directories. It stops
+// before the next entry once ctx ends, and returns how many entries it removed.
+func PruneIdle(ctx context.Context, root string, idle time.Duration, skip map[string]bool) int {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return 0
@@ -56,6 +104,9 @@ func PruneIdle(root string, idle time.Duration, skip map[string]bool) int {
 	busy := workingDirs()
 	removed := 0
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			break
+		}
 		path := filepath.Join(root, entry.Name())
 		if skip[entry.Name()] || touchedSince(path, cutoff) || inside(busy, path) {
 			continue

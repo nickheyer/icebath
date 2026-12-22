@@ -10,8 +10,6 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-var _ tools.Absentee = (*Manager)(nil)
-
 // sleeping stands for the extensions of a profile: one turned off brings a server called dormant, and an active one brings a server called
 // twin whose name another extension already holds, so it is listed with a problem and never set up.
 type sleeping struct{}
@@ -33,6 +31,9 @@ func TestAbsentNamesOnlyTheToolsOfAServerThatIsAway(t *testing.T) {
 		"        tools:\n          exclude: [secret_*]\n      lazy:\n        command: run-lazy\n      off:\n        command: run-off\n        enabled: false\n"+
 		"      broken:\n        command: run-broken\n      dialing:\n        command: run-dialing\n      starting:\n        command: run-starting\n")
 	m.catalog.Register(sleeping{})
+	if _, ok := any(m).(tools.Absentee); !ok {
+		t.Fatal("Servers is no tools.Absentee, so the tools host never asks it which names are absent")
+	}
 	p := m.pool(cfg)
 	specs := p.specs()
 	live := &server{name: "live", spec: specs["live"], state: stateRecycled, tools: []*mcp.Tool{{Name: "read"}, {Name: "secret_dump"}}}

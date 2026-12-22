@@ -66,15 +66,15 @@ func linked(err error) error {
 	return &LinkError{Code: LinkRefused, Message: strings.TrimSuffix(reason, ".") + ".", Status: answer.Status}
 }
 
-// Manager reaches the connector's account management routes as this agent. Codes are minted with the per-gateway secret, which only
+// Links reaches the connector's account management routes as this agent. Codes are minted with the per-gateway secret, which only
 // the link holds, and the connector reads the instance from its stored secret record, never from a request body.
-type Manager struct {
+type Links struct {
 	Connector   Connector
 	Credentials Credentials
 }
 
 // call posts body to path and returns the answer object.
-func (m Manager) call(ctx context.Context, path string, body any) (object, error) {
+func (m Links) call(ctx context.Context, path string, body any) (object, error) {
 	var answer object
 	if _, err := m.Connector.post(ctx, path, m.Credentials.Bearer(), body, &answer); err != nil {
 		return nil, linked(err)
@@ -84,7 +84,7 @@ func (m Manager) call(ctx context.Context, path string, body any) (object, error
 
 // ManagedBy reports who governs account linking for this agent: "connector" unless the connector names another service, which then
 // is the only place accounts can be linked. A connector without the access route has no such service either.
-func (m Manager) ManagedBy(ctx context.Context) (string, error) {
+func (m Links) ManagedBy(ctx context.Context) (string, error) {
 	var answer object
 	if err := m.Connector.get(ctx, "/manage/access/list", m.Credentials.Bearer(), &answer); err != nil {
 		var missing *HTTPError
@@ -105,7 +105,7 @@ type Code struct {
 }
 
 // RequestLink mints a code that binds the chat account which sends it to the shared bot to this agent.
-func (m Manager) RequestLink(ctx context.Context, platform string) (Code, error) {
+func (m Links) RequestLink(ctx context.Context, platform string) (Code, error) {
 	by, err := m.ManagedBy(ctx)
 	if err != nil {
 		return Code{}, err
@@ -128,7 +128,7 @@ func (m Manager) RequestLink(ctx context.Context, platform string) (Code, error)
 }
 
 // LinkState reports "pending" until code is redeemed, "inactive" once used or expired, or "refused" with the connector's reason.
-func (m Manager) LinkState(ctx context.Context, code string) (state, reason string, err error) {
+func (m Links) LinkState(ctx context.Context, code string) (state, reason string, err error) {
 	answer, err := m.call(ctx, "/manage/link/state", struct {
 		Code string `json:"code"`
 	}{code})
@@ -144,7 +144,7 @@ type Account struct {
 }
 
 // Accounts lists the accounts linked to this agent on each of platforms.
-func (m Manager) Accounts(ctx context.Context, platforms []string) (map[string][]Account, error) {
+func (m Links) Accounts(ctx context.Context, platforms []string) (map[string][]Account, error) {
 	out := map[string][]Account{}
 	if len(platforms) == 0 {
 		return out, nil
@@ -182,7 +182,7 @@ func (m Manager) Accounts(ctx context.Context, platforms []string) (map[string][
 }
 
 // Unlink removes a linked account from this agent.
-func (m Manager) Unlink(ctx context.Context, platform, user string) error {
+func (m Links) Unlink(ctx context.Context, platform, user string) error {
 	_, err := m.call(ctx, "/manage/unlink", struct {
 		Platform string `json:"platform"`
 		User     string `json:"platformUserId"`

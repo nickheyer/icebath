@@ -115,17 +115,17 @@ func StripBearer(token string) string {
 }
 
 // Stored returns the raw stored configuration map for a server, preserving unexpanded ${NAME} references, or nil if absent.
-func (m *Manager) Stored(cfg *config.Config, name string) map[string]any {
+func (m *Servers) Stored(cfg *config.Config, name string) map[string]any {
 	return table(table(m.config.In(cfg.Profile()).Written(mcpconfig.Servers))[name])
 }
 
 // StoredNames returns the sorted names of all profile-configured MCP servers.
-func (m *Manager) StoredNames(cfg *config.Config) []string {
+func (m *Servers) StoredNames(cfg *config.Config) []string {
 	return slices.Sorted(maps.Keys(table(m.config.In(cfg.Profile()).Written(mcpconfig.Servers))))
 }
 
 // Check validates a server name, security constraints, and cost configuration, returning any issues found.
-func (m *Manager) Check(name string, settings map[string]any) []string {
+func (m *Servers) Check(name string, settings map[string]any) []string {
 	if !config.Named(name) {
 		return []string{fmt.Sprintf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", name)}
 	}
@@ -137,7 +137,7 @@ func (m *Manager) Check(name string, settings map[string]any) []string {
 }
 
 // Save validates and persists a server configuration while preserving untouched fields, comments, and masked secrets.
-func (m *Manager) Save(cfg *config.Config, name string, settings map[string]any) ([]string, error) {
+func (m *Servers) Save(cfg *config.Config, name string, settings map[string]any) ([]string, error) {
 	if !config.Named(name) {
 		return nil, fmt.Errorf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", name)
 	}
@@ -196,7 +196,7 @@ func normal(settings, listed map[string]any) map[string]any {
 }
 
 // base returns a deep copy of the server's stored config or bundled extension defaults, or nil if neither exists.
-func (m *Manager) base(cfg *config.Config, name string) map[string]any {
+func (m *Servers) base(cfg *config.Config, name string) map[string]any {
 	if stored := m.Stored(cfg, name); stored != nil {
 		return cloneDeep(stored)
 	}
@@ -220,7 +220,7 @@ func cloneDeep(table map[string]any) map[string]any {
 }
 
 // Remove stops a server, clears its credentials and event subscriptions, and deletes its configuration.
-func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
+func (m *Servers) Remove(cfg *config.Config, name string) (bool, error) {
 	if !config.Named(name) {
 		return false, nil
 	}
@@ -248,12 +248,12 @@ func (m *Manager) Remove(cfg *config.Config, name string) (bool, error) {
 }
 
 // Enable updates a server's enabled state, kept with the person's other changes for a server an extension brings.
-func (m *Manager) Enable(cfg *config.Config, name string, enabled bool) error {
+func (m *Servers) Enable(cfg *config.Config, name string, enabled bool) error {
 	return m.keepFields(cfg, name, map[string]any{mcpconfig.Enabled: enabled})
 }
 
 // SetFilter updates the server's include or exclude tool filter, or clears both when values is nil.
-func (m *Manager) SetFilter(cfg *config.Config, name, mode string, values []string) error {
+func (m *Servers) SetFilter(cfg *config.Config, name, mode string, values []string) error {
 	include, exclude := mcpconfig.Filter+"."+mcpconfig.Include, mcpconfig.Filter+"."+mcpconfig.Exclude
 	fields := map[string]any{include: nil, exclude: nil}
 	if values != nil {
@@ -266,7 +266,7 @@ func (m *Manager) SetFilter(cfg *config.Config, name, mode string, values []stri
 var envName = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // SetValue stores or removes (when empty) a profile variable referenced as ${NAME} in server configurations.
-func (m *Manager) SetValue(cfg *config.Config, name, value string) error {
+func (m *Servers) SetValue(cfg *config.Config, name, value string) error {
 	if !envName().MatchString(name) {
 		return fmt.Errorf("“%s” is not a valid variable name. Use letters, digits, and underscores, and do not start with a digit.", name)
 	}
@@ -290,7 +290,7 @@ func keptNames(values map[string]any) []string {
 }
 
 // Value returns the value for ${NAME} from the environment or profile MCP values, or empty if unset.
-func (m *Manager) Value(cfg *config.Config, name string) string {
+func (m *Servers) Value(cfg *config.Config, name string) string {
 	if v := cfg.Getenv(name); v != "" {
 		return v
 	}
@@ -313,7 +313,7 @@ type Holding struct {
 }
 
 // Holding snapshots the current servers and variable values for cfg's profile.
-func (m *Manager) Holding(cfg *config.Config) *Holding {
+func (m *Servers) Holding(cfg *config.Config) *Holding {
 	own := m.config.In(cfg.Profile())
 	return &Holding{cfg: cfg, servers: table(own.Get(mcpconfig.Servers)), values: table(own.Get(mcpconfig.Values))}
 }
@@ -335,7 +335,7 @@ func (h *Holding) Missing(entry mcp.Entry) []mcp.EnvSpec {
 }
 
 // SaveBearer stores an API bearer token for a server and returns the corresponding Authorization header map.
-func (m *Manager) SaveBearer(cfg *config.Config, name, token string) (map[string]any, error) {
+func (m *Servers) SaveBearer(cfg *config.Config, name, token string) (map[string]any, error) {
 	normalized := StripBearer(token)
 	if normalized == "" || strings.EqualFold(normalized, "bearer") {
 		return nil, errors.New("Enter the API key or token required by the server.")
@@ -347,19 +347,19 @@ func (m *Manager) SaveBearer(cfg *config.Config, name, token string) (map[string
 }
 
 // Catalog returns sorted catalog entries for cfg's profile.
-func (m *Manager) Catalog(cfg *config.Config) []mcp.Entry {
+func (m *Servers) Catalog(cfg *config.Config) []mcp.Entry {
 	entries := m.catalog.Catalog(m.config.In(cfg.Profile()))
 	slices.SortFunc(entries, func(a, b mcp.Entry) int { return strings.Compare(a.Name, b.Name) })
 	return entries
 }
 
 // Entry returns an installable catalog entry by name.
-func (m *Manager) Entry(cfg *config.Config, name string) (mcp.Entry, bool) {
+func (m *Servers) Entry(cfg *config.Config, name string) (mcp.Entry, bool) {
 	return m.catalog.Entry(m.config.In(cfg.Profile()), name)
 }
 
 // Missing returns environment variable specs for entry that currently have no value.
-func (m *Manager) Missing(cfg *config.Config, entry mcp.Entry) []mcp.EnvSpec {
+func (m *Servers) Missing(cfg *config.Config, entry mcp.Entry) []mcp.EnvSpec {
 	var out []mcp.EnvSpec
 	for _, spec := range entry.Auth.Env {
 		if m.Value(cfg, spec.Name) == "" {
@@ -370,7 +370,7 @@ func (m *Manager) Missing(cfg *config.Config, entry mcp.Entry) []mcp.EnvSpec {
 }
 
 // InstallConfig builds the server config for a catalog entry, inlining non-secret values and preserving any prior tool filter.
-func (m *Manager) InstallConfig(cfg *config.Config, entry mcp.Entry, installDir string, values map[string]string) map[string]any {
+func (m *Servers) InstallConfig(cfg *config.Config, entry mcp.Entry, installDir string, values map[string]string) map[string]any {
 	out := entryConfig(entry, installDir)
 	for _, spec := range entry.Auth.Env {
 		if v, ok := values[spec.Name]; ok && !spec.Secret && v != "" {
@@ -425,7 +425,7 @@ func replaceRef(v any, name, value string) any {
 var shaRef = lazyRegexp(`^[0-9a-f]{7,40}$`)
 
 // GitInstall clones a catalog entry's repository at its pinned ref and runs bootstrap steps, streaming output to out.
-func (m *Manager) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.Entry, out *bytes.Buffer) (string, error) {
+func (m *Servers) GitInstall(ctx context.Context, cfg *config.Config, entry mcp.Entry, out *bytes.Buffer) (string, error) {
 	install := entry.Install
 	if install == nil {
 		return "", nil
@@ -540,7 +540,7 @@ type InstallError struct {
 func (e *InstallError) Error() string { return e.Msg }
 
 // Uninstall removes a catalog-installed server configuration and its cloned directory.
-func (m *Manager) Uninstall(cfg *config.Config, name string) (bool, error) {
+func (m *Servers) Uninstall(cfg *config.Config, name string) (bool, error) {
 	if !config.Named(name) {
 		return false, fmt.Errorf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", name)
 	}

@@ -25,7 +25,7 @@ import (
 
 // Hand returns the MCP server configurations for the current workspace that can be handed off to an external runtime, sorted by name.
 // Servers requiring icebath-only features or failing local resolution remain managed by icebath with Kept explaining why.
-func (m *Manager) Hand(ctx context.Context, cfg *config.Config, cwd string) []tools.Handed {
+func (m *Servers) Hand(ctx context.Context, cfg *config.Config, cwd string) []tools.Handed {
 	if cfg == nil || safe(cfg) {
 		return nil
 	}

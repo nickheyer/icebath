@@ -48,13 +48,13 @@ func eventsFile(cfg *config.Config) string {
 }
 
 // Subscriptions loads the current event subscriptions and grants for the active profile.
-func (m *Manager) Subscriptions(cfg *config.Config) *events.State {
+func (m *Servers) Subscriptions(cfg *config.Config) *events.State {
 	data, _ := os.ReadFile(eventsFile(cfg))
 	return events.Read(data)
 }
 
 // changeEvents updates the profile's event subscriptions under an exclusive file lock.
-func (m *Manager) changeEvents(ctx context.Context, cfg *config.Config, change func(state *events.State) error) error {
+func (m *Servers) changeEvents(ctx context.Context, cfg *config.Config, change func(state *events.State) error) error {
 	path := eventsFile(cfg)
 	release, err := fsx.Lock(ctx, path+".lock", eventsWait)
 	if err != nil {
@@ -70,7 +70,7 @@ func (m *Manager) changeEvents(ctx context.Context, cfg *config.Config, change f
 }
 
 // router returns the runner router used to manage event webhook routes.
-func (m *Manager) router() (runner.Router, error) {
+func (m *Servers) router() (runner.Router, error) {
 	if m.helpers.Runner == nil {
 		return nil, runner.ErrNoRoutes
 	}
@@ -448,7 +448,7 @@ func (p *pool) unsubscribe(ctx context.Context, session *mcp.Session, server str
 }
 
 // forget deletes a subscription from state and drops its webhook route.
-func (m *Manager) forget(ctx context.Context, cfg *config.Config, route string) error {
+func (m *Servers) forget(ctx context.Context, cfg *config.Config, route string) error {
 	err := m.changeEvents(ctx, cfg, func(state *events.State) error {
 		delete(state.Subscriptions, route)
 		return nil
@@ -461,7 +461,7 @@ func (m *Manager) forget(ctx context.Context, cfg *config.Config, route string) 
 }
 
 // vanished removes all subscriptions, grants, and routes for a server removed from configuration.
-func (m *Manager) vanished(cfg *config.Config, server string) {
+func (m *Servers) vanished(cfg *config.Config, server string) {
 	var routes []string
 	if err := m.changeEvents(context.Background(), cfg, func(state *events.State) error {
 		routes = state.Vanished(server)
@@ -482,7 +482,7 @@ func (m *Manager) vanished(cfg *config.Config, server string) {
 }
 
 // EventAction pauses, resumes, removes, or revokes approval for an event subscription and returns a summary sentence.
-func (m *Manager) EventAction(ctx context.Context, cfg *config.Config, route, action string) (string, error) {
+func (m *Servers) EventAction(ctx context.Context, cfg *config.Config, route, action string) (string, error) {
 	sub := m.Subscriptions(cfg).Subscriptions[route]
 	if sub == nil {
 		return "", fmt.Errorf("No event subscription %q exists. Run /mcp-events to list subscriptions.", route)
@@ -522,7 +522,7 @@ func (m *Manager) EventAction(ctx context.Context, cfg *config.Config, route, ac
 }
 
 // release sends an unsubscribe request to the server if currently connected.
-func (m *Manager) release(ctx context.Context, cfg *config.Config, sub *events.Subscription) {
+func (m *Servers) release(ctx context.Context, cfg *config.Config, sub *events.Subscription) {
 	p := m.pool(cfg)
 	p.mu.Lock()
 	srv := p.servers[sub.Server]
@@ -548,7 +548,7 @@ func (m *Manager) release(ctx context.Context, cfg *config.Config, sub *events.S
 }
 
 // Revoke clears stored standing approvals for a server event so future subscriptions ask for consent again.
-func (m *Manager) Revoke(ctx context.Context, cfg *config.Config, server, event string) (string, error) {
+func (m *Servers) Revoke(ctx context.Context, cfg *config.Config, server, event string) (string, error) {
 	if server == "" || event == "" {
 		return "", errors.New("Specify both the MCP server and event name to revoke approval.")
 	}
@@ -568,7 +568,7 @@ func (m *Manager) Revoke(ctx context.Context, cfg *config.Config, server, event 
 }
 
 // Unreachable returns an error string if the event webhook listener cannot be reached, or empty if reachable.
-func (m *Manager) Unreachable(cfg *config.Config) string {
+func (m *Servers) Unreachable(cfg *config.Config) string {
 	router, err := m.router()
 	if err != nil {
 		return err.Error()
@@ -593,7 +593,7 @@ func EventState(sub *events.Subscription) string {
 }
 
 // EventsOf returns all event subscriptions for cfg's profile sorted by server, event, and route.
-func (m *Manager) EventsOf(cfg *config.Config) []*events.Subscription {
+func (m *Servers) EventsOf(cfg *config.Config) []*events.Subscription {
 	subs := m.Subscriptions(cfg).Of("")
 	slices.SortStableFunc(subs, func(a, b *events.Subscription) int {
 		return cmp.Or(strings.Compare(a.Server, b.Server), strings.Compare(a.Event, b.Event), strings.Compare(a.Route, b.Route))

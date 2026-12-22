@@ -563,7 +563,7 @@ func (s search) shape(m *sessionsv1.Message, anchor int64, limit int, how shapin
 			arguments = s.derive(arguments)
 		}
 		if most > 0 && utf8.RuneCountInString(arguments) > most {
-			arguments = string([]rune(arguments)[:most]) + "…"
+			arguments = string([]rune(arguments)[:most]) + "..."
 		}
 		entry.Function.Name, entry.Function.Arguments = c.GetName(), arguments
 		out.ToolCalls = append(out.ToolCalls, entry)

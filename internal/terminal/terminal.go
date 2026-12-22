@@ -391,6 +391,8 @@ type Terminal struct {
 	live     foreground
 	ports    forwards
 	teardown sync.WaitGroup
+	// Set once the scratch upkeep started (see Upkeep).
+	upkept bool
 	// Backends already warned that a sudo password reaches programs running in them.
 	sudoNoted sync.Map
 	// Transient systemd scopes foreground commands run in.

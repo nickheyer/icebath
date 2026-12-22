@@ -23,13 +23,13 @@ import (
 
 type commands struct {
 	config   *config.Config
-	manager  *mcptools.Manager
+	manager  *mcptools.Servers
 	sessions *sessions.Registry
 	// What McpService does that /mcp does too.
 	verbs *mcpserver.Verbs
 }
 
-func Register(registry *slash.Registry, cfg *config.Config, manager *mcptools.Manager, stores *sessions.Registry, verbs *mcpserver.Verbs) {
+func Register(registry *slash.Registry, cfg *config.Config, manager *mcptools.Servers, stores *sessions.Registry, verbs *mcpserver.Verbs) {
 	registry.Register(commands{config: cfg, manager: manager, sessions: stores, verbs: verbs})
 }
 

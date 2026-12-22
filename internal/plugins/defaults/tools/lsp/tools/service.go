@@ -61,7 +61,7 @@ func (d decline) holds() bool {
 
 // service manages active LSP clients and diagnostic checks for a single profile.
 type service struct {
-	m        *Manager
+	m        *Servers
 	cfg      *config.Config
 	settings settings
 	customs  []*server
@@ -85,7 +85,7 @@ type service struct {
 	verdicts map[key]decline
 }
 
-func newService(m *Manager, cfg *config.Config, s settings) *service {
+func newService(m *Servers, cfg *config.Config, s settings) *service {
 	ctx, stop := context.WithCancel(m.ctx)
 	sv := &service{m: m, cfg: cfg, settings: s, customs: m.customs(s.entries), ctx: ctx, stop: stop, clients: map[key]*client{},
 		broken: map[key]failure{}, spawns: map[key]*spawning{}, used: map[key]time.Time{}, untrusted: map[key]bool{}, working: map[string]bool{},

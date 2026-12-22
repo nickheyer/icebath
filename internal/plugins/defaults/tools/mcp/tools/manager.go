@@ -60,8 +60,8 @@ type Helpers struct {
 	Approvals *approvals.Approvals
 }
 
-// Manager coordinates MCP server pools, tool registrations, OAuth logins, and connection operations across profiles.
-type Manager struct {
+// Servers coordinates MCP server pools, tool registrations, OAuth logins, and connection operations across profiles.
+type Servers struct {
 	// Canceled when the manager closes.
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -108,9 +108,9 @@ type Manager struct {
 	sealing sync.Once
 }
 
-func newManager(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
+func newServers(cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Servers {
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{ctx: ctx, cancel: cancel, config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
+	m := &Servers{ctx: ctx, cancel: cancel, config: cfg, catalog: catalog, helpers: helpers, owner: owner, pools: map[string]*pool{},
 		lent: map[string]*pool{}, reloads: map[string]uint64{}, wakers: wakers{held: map[[2]string]map[chan struct{}]bool{}},
 		changed: make(chan struct{}, 1), signing: map[[2]string]*Signin{}, ops: connections.NewLive()}
 	// Fall back to logging notifications when no runner host is attached.
@@ -136,7 +136,7 @@ func (p *pool) retired() string {
 
 // pool manages the MCP server instances and tool definitions for a single profile.
 type pool struct {
-	m       *Manager
+	m       *Servers
 	profile string
 	cfg     *config.Config
 
@@ -217,7 +217,7 @@ func (d *discovery) alive() bool {
 }
 
 // pool returns or creates the server pool for cfg's profile and starts watching its config files.
-func (m *Manager) pool(cfg *config.Config) *pool {
+func (m *Servers) pool(cfg *config.Config) *pool {
 	profile := cfg.Profile()
 	if p := m.existing(profile); p != nil {
 		return p
@@ -249,13 +249,13 @@ func (m *Manager) pool(cfg *config.Config) *pool {
 }
 
 // makeSeal makes the secret of this process that keys settings revisions.
-func (m *Manager) makeSeal() {
+func (m *Servers) makeSeal() {
 	m.seal = make([]byte, 32)
 	rand.Read(m.seal)
 }
 
 // existing returns the pool for profile if already created, or nil.
-func (m *Manager) existing(profile string) *pool {
+func (m *Servers) existing(profile string) *pool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.pools[profile]
@@ -990,7 +990,7 @@ func (p *pool) forgetProvider(name string) {
 }
 
 // Close stops config watchers, closes all server pools (including lent pools), and waits for shutdown.
-func (m *Manager) Close() error {
+func (m *Servers) Close() error {
 	m.mu.Lock()
 	m.closed = true
 	pools := slices.AppendSeq(slices.Collect(maps.Values(m.pools)), maps.Values(m.lent))
@@ -1019,7 +1019,7 @@ func (m *Manager) Close() error {
 }
 
 // Delete stops config watching and shuts down all servers for a deleted profile.
-func (m *Manager) Delete(profile string) error {
+func (m *Servers) Delete(profile string) error {
 	m.mu.Lock()
 	p := m.pools[profile]
 	delete(m.pools, profile)
@@ -1044,6 +1044,6 @@ func (m *Manager) Delete(profile string) error {
 }
 
 // Stop shuts down all servers for a profile before renaming its directory.
-func (m *Manager) Stop(profile string) error {
+func (m *Servers) Stop(profile string) error {
 	return m.Delete(profile)
 }

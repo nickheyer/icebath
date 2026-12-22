@@ -133,9 +133,13 @@ func TestVoiceChannels(t *testing.T) {
 	ctx := context.Background()
 	chat := gateway.Chat{ID: "c", Kind: gateway.Channel, Title: "#general", Scope: "g"}
 	ada := gateway.Person{ID: "7", Name: "Countess"}
-	var _ gateway.Caller = b
-	var _ gateway.Talker = b
-	var _ gateway.Worker = b
+	_, asCaller := any(b).(gateway.Caller)
+	_, asTalker := any(b).(gateway.Talker)
+	_, asWorker := any(b).(gateway.Worker)
+	if !asCaller || !asTalker || !asWorker {
+		t.Fatalf("the chat app is a gateway.Caller %t, a gateway.Talker %t and a gateway.Worker %t, want all three", asCaller, asTalker,
+			asWorker)
+	}
 	// Join requires a guild chat, a user in a voice channel, and Connect/Speak permissions.
 	for person, where := range map[string]gateway.Chat{"7": {ID: "d", Kind: gateway.Direct}, "9": chat} {
 		if _, err := b.Join(ctx, where, gateway.Person{ID: person}); err == nil || !strings.Contains(err.Error(), "/voice join") {

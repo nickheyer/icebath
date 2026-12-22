@@ -31,7 +31,7 @@ import (
 
 type service struct {
 	config   *config.Config
-	manager  *mcptools.Manager
+	manager  *mcptools.Servers
 	sessions *sessions.Registry
 	tools    *tools.Registry
 	// Pending approval prompts exposed by the bridge.
@@ -74,7 +74,7 @@ func detached(ctx context.Context, id string) context.Context {
 
 // Register mounts McpService and the MCP endpoint at /v1/mcp on registry, and returns what the service does for /mcp to do the same. hk
 // approves a profile's hooks for a session that asks, chats sends the chat app tools' messages, and mc says where the server listens.
-func Register(registry *server.Registry, cfg *config.Config, manager *mcptools.Manager, stores *sessions.Registry, toolset *tools.Registry,
+func Register(registry *server.Registry, cfg *config.Config, manager *mcptools.Servers, stores *sessions.Registry, toolset *tools.Registry,
 	checks *approvals.Approvals, hk *hooks.Hooks, chats *gateway.Registry, mc *mcp.MCP) *Verbs {
 	s := &service{config: cfg, manager: manager, sessions: stores, tools: toolset, approvals: checks, hooks: hk, chats: chats, host: mc,
 		bridges: map[string]*bridge{}}

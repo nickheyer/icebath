@@ -91,12 +91,12 @@ func binOf(key string) string {
 }
 
 // dir returns the profile's LSP installation directory.
-func (m *Manager) dir(cfg *config.Config) string {
+func (m *Servers) dir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "lsp")
 }
 
 // binDir returns the profile's LSP bin directory, creating it if needed.
-func (m *Manager) binDir(cfg *config.Config) (string, error) {
+func (m *Servers) binDir(cfg *config.Config) (string, error) {
 	dir := filepath.Join(m.dir(cfg), "bin")
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return dir, err
@@ -108,7 +108,7 @@ func (m *Manager) binDir(cfg *config.Config) (string, error) {
 }
 
 // madeBinDir returns the profile's LSP bin directory, creating it once per profile.
-func (m *Manager) madeBinDir(cfg *config.Config) (string, error) {
+func (m *Servers) madeBinDir(cfg *config.Config) (string, error) {
 	dir := filepath.Join(m.dir(cfg), "bin")
 	m.looksMu.Lock()
 	made := m.bins[cfg.Profile()] == dir
@@ -128,7 +128,7 @@ func candidates(base string) []string {
 }
 
 // existing locates an already-installed binary for name.
-func (m *Manager) existing(cfg *config.Config, name string) (string, error) {
+func (m *Servers) existing(cfg *config.Config, name string) (string, error) {
 	return m.fresh(cfg).existing(name)
 }
 
@@ -137,7 +137,7 @@ const lookFresh = 2 * time.Second
 
 // look caches PATH and binary lookup results for a profile.
 type look struct {
-	m   *Manager
+	m   *Servers
 	cfg *config.Config
 	// Creation time and process PATH when the cache was created.
 	made    time.Time
@@ -152,12 +152,12 @@ type look struct {
 }
 
 // fresh creates an unshared binary lookup cache.
-func (m *Manager) fresh(cfg *config.Config) *look {
+func (m *Servers) fresh(cfg *config.Config) *look {
 	return &look{m: m, cfg: cfg, made: time.Now(), process: os.Getenv("PATH"), found: map[string]string{}, staged: map[string]string{}}
 }
 
 // recent returns a cached lookup if it is still within lookFresh and PATH has not changed.
-func (m *Manager) recent(cfg *config.Config) *look {
+func (m *Servers) recent(cfg *config.Config) *look {
 	profile, process := cfg.Profile(), os.Getenv("PATH")
 	m.looksMu.Lock()
 	defer m.looksMu.Unlock()
@@ -170,7 +170,7 @@ func (m *Manager) recent(cfg *config.Config) *look {
 }
 
 // lookAgain invalidates the cached binary lookup for profile.
-func (m *Manager) lookAgain(profile string) {
+func (m *Servers) lookAgain(profile string) {
 	m.looksMu.Lock()
 	defer m.looksMu.Unlock()
 	delete(m.looks, profile)
@@ -287,7 +287,7 @@ type installs struct {
 }
 
 // install returns the binary path for key, installing it if auto is true.
-func (m *Manager) install(ctx context.Context, cfg *config.Config, key string, auto, explicit bool) (string, error) {
+func (m *Servers) install(ctx context.Context, cfg *config.Config, key string, auto, explicit bool) (string, error) {
 	if !auto {
 		return m.existing(cfg, binOf(key))
 	}
@@ -323,7 +323,7 @@ func (m *Manager) install(ctx context.Context, cfg *config.Config, key string, a
 }
 
 // installRecipe locates or installs a server according to its recipe.
-func (m *Manager) installRecipe(ctx context.Context, cfg *config.Config, key string, explicit bool) (string, error) {
+func (m *Servers) installRecipe(ctx context.Context, cfg *config.Config, key string, explicit bool) (string, error) {
 	r, ok := recipes()[key]
 	if !ok {
 		return m.which(cfg, key), nil
@@ -388,7 +388,7 @@ func withLack(ctx context.Context, tell func(lack)) context.Context {
 type lackKey struct{}
 
 // lacking reports an installation blocker via the context callback or logs a warning.
-func (m *Manager) lacking(ctx context.Context, pkg string, l lack) {
+func (m *Servers) lacking(ctx context.Context, pkg string, l lack) {
 	if tell, ok := ctx.Value(lackKey{}).(func(lack)); ok {
 		tell(l)
 		return
@@ -414,7 +414,7 @@ func withSay(ctx context.Context, say func(text string)) context.Context {
 type sayKey struct{}
 
 // installf sends an info-level message to the caller's progress callback or logs it.
-func (m *Manager) installf(ctx context.Context, level zerolog.Level, format string, args ...any) {
+func (m *Servers) installf(ctx context.Context, level zerolog.Level, format string, args ...any) {
 	if say, ok := ctx.Value(sayKey{}).(func(text string)); ok && level >= zerolog.InfoLevel {
 		say(fmt.Sprintf(format, args...))
 		return
@@ -423,7 +423,7 @@ func (m *Manager) installf(ctx context.Context, level zerolog.Level, format stri
 }
 
 // run executes an installer command with timeout, saving output on failure.
-func (m *Manager) run(ctx context.Context, cfg *config.Config, runner *packages.Runner, pkg string, timeout time.Duration, name string,
+func (m *Servers) run(ctx context.Context, cfg *config.Config, runner *packages.Runner, pkg string, timeout time.Duration, name string,
 	args ...string) bool {
 	limited, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -465,7 +465,7 @@ func (m *Manager) run(ctx context.Context, cfg *config.Config, runner *packages.
 }
 
 // managedBinary returns the installed managed program's executable, or "" when it is not installed.
-func (m *Manager) managedBinary(name string) string {
+func (m *Servers) managedBinary(name string) string {
 	if got, err := m.packages.Installed(name, false); err == nil && got != nil {
 		return got.Binary
 	}
@@ -473,7 +473,7 @@ func (m *Manager) managedBinary(name string) string {
 }
 
 // link symlinks or copies target into the profile's bin directory.
-func (m *Manager) link(cfg *config.Config, target string) (string, error) {
+func (m *Servers) link(cfg *config.Config, target string) (string, error) {
 	bin, err := m.binDir(cfg)
 	if err != nil {
 		return "", err
@@ -502,7 +502,7 @@ var nodeArgs = sync.OnceValue(func() map[string]func(dir string) []string {
 })
 
 // nodeManager validates and returns the configured Node package manager, or empty if unknown.
-func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg string) string {
+func (m *Servers) nodeManager(ctx context.Context, cfg *config.Config, pkg string) string {
 	raw := cfg.GetString(lspconfig.PackageManager)
 	pm := strings.ToLower(strings.TrimSpace(raw))
 	if raw == "" {
@@ -518,7 +518,7 @@ func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg strin
 }
 
 // nodeTool resolves a Node toolchain executable or falls back to PATH.
-func (m *Manager) nodeTool(cfg *config.Config, command string) (string, error) {
+func (m *Servers) nodeTool(cfg *config.Config, command string) (string, error) {
 	if strings.ContainsAny(command, `/\`) {
 		if runtime.GOOS == "windows" {
 			if fsx.IsFile(command) {
@@ -556,7 +556,7 @@ func (m *Manager) nodeTool(cfg *config.Config, command string) (string, error) {
 }
 
 // installNode installs an npm package into the profile's LSP directory and links its binary.
-func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name string, extra []string, explicit bool) (string, error) {
+func (m *Servers) installNode(ctx context.Context, cfg *config.Config, pkg, name string, extra []string, explicit bool) (string, error) {
 	pm := m.nodeManager(ctx, cfg, pkg)
 	if pm == "" {
 		return "", nil
@@ -635,7 +635,7 @@ func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name
 }
 
 // installGo installs a Go module into the profile's LSP bin directory.
-func (m *Manager) installGo(ctx context.Context, cfg *config.Config, pkg, name string) (string, error) {
+func (m *Servers) installGo(ctx context.Context, cfg *config.Config, pkg, name string) (string, error) {
 	goBin := m.which(cfg, "go")
 	if goBin == "" {
 		m.lacking(ctx, pkg, lack{what: "Go", say: "Install Go and ensure it is on your PATH."})
@@ -663,7 +663,7 @@ func (m *Manager) installGo(ctx context.Context, cfg *config.Config, pkg, name s
 }
 
 // installPython installs a Python server in a dedicated managed environment.
-func (m *Manager) installPython(ctx context.Context, cfg *config.Config, pkg, name string, explicit bool) (string, error) {
+func (m *Servers) installPython(ctx context.Context, cfg *config.Config, pkg, name string, explicit bool) (string, error) {
 	if _, err := m.packages.Environment(ctx, cfg, packages.EnvironmentOptions{Name: "lsp-" + name, Requirements: []string{pkg}, Explicit: explicit,
 		Timeout: 300 * time.Second, Executable: name}); err != nil {
 		m.lacking(ctx, pkg, lack{say: "icebath could not set up a Python environment. " + strs.Full(err.Error())})

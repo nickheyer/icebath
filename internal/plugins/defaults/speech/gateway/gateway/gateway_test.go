@@ -152,7 +152,9 @@ func speaking(t *testing.T) (*speech.Speech, *config.Config, string) {
 func TestSpeechOfTheChats(t *testing.T) {
 	sp, cfg, dir := speaking(t)
 	bridge := chats{speech: sp}
-	var _ gateway.Speech = bridge
+	if _, ok := any(bridge).(gateway.Speech); !ok {
+		t.Fatal("chats is no gateway.Speech, so the gateway cannot take it as the speech of the chat apps")
+	}
 	ctx := context.Background()
 	recording := func(name, says string) string {
 		t.Helper()

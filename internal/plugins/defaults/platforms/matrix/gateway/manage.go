@@ -16,8 +16,8 @@ import (
 	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
 )
 
-// Manager is the room and presence management a live Matrix connection offers to the Matrix tools.
-type Manager interface {
+// Account is the room and presence management a live Matrix connection offers to the Matrix tools.
+type Account interface {
 	// CreateRoom creates a room, optionally a direct chat, encrypted, and with invitees, and returns its ID.
 	CreateRoom(ctx context.Context, spec RoomSpec) (string, error)
 	// Invite invites a user to a room.

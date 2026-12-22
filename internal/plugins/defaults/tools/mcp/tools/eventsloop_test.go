@@ -61,7 +61,7 @@ func (r *routes) names() []string {
 }
 
 // routing attaches an in-memory test router to the manager.
-func routing(t *testing.T, m *Manager, cfg *config.Config) *routes {
+func routing(t *testing.T, m *Servers, cfg *config.Config) *routes {
 	t.Helper()
 	r := &routes{}
 	host := runner.New(cfg, nil, &sessions.Registry{}, nil)
@@ -97,7 +97,7 @@ func refusedWith(t *testing.T, method string, code int, message string) *mcp.Ses
 }
 
 // subscribed seeds a subscription in the profile's event state for testing.
-func subscribed(t *testing.T, m *Manager, cfg *config.Config, sub *events.Subscription) {
+func subscribed(t *testing.T, m *Servers, cfg *config.Config, sub *events.Subscription) {
 	t.Helper()
 	if err := m.changeEvents(t.Context(), cfg, func(state *events.State) error {
 		state.Subscriptions[sub.Route] = sub

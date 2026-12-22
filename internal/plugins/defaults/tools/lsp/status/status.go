@@ -9,10 +9,10 @@ import (
 )
 
 type report struct {
-	manager *tools.Manager
+	manager *tools.Servers
 }
 
-func Register(registry *status.Registry, manager *tools.Manager) {
+func Register(registry *status.Registry, manager *tools.Servers) {
 	registry.Register(report{manager: manager})
 }
 

@@ -255,6 +255,8 @@ func (p *Program) Start(opts Options) (err error) {
 	p.Server.Limit()
 	p.di.Activate()
 	p.lg.Upkeep()
+	// The terminal host prunes the scratch folder of every profile while the server runs.
+	p.tm.Upkeep()
 	p.nw.Follow()
 	p.up.Attend(here)
 	p.fr.Unattended(ctx)

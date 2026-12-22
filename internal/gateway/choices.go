@@ -141,7 +141,7 @@ func shortenChoice(text []rune, each, anchor int) []rune {
 				piece = strings.TrimSpace(piece)
 			}
 			if i > 0 {
-				out = append(out, '…')
+				out = append(out, '\u2026')
 			}
 			out = append(out, []rune(piece)...)
 		}
@@ -160,17 +160,23 @@ func shortenChoice(text []rune, each, anchor int) []rune {
 	return trimmed(text[:head], text[start:start+window], text[len(text)-tail:])
 }
 
-// clipText returns text within limit units of measure, marking a cut with an ellipsis.
+// clipText returns text within limit units of measure, marking a cut with an ellipsis, which takes the room measure counts for it.
+// It returns nothing when limit has no room for the ellipsis.
 func clipText(text string, limit int, measure func(string) int) string {
 	if measure(text) <= limit {
 		return text
 	}
+	const mark = "\u2026"
+	room := limit - measure(mark)
+	if room < 0 {
+		return ""
+	}
 	runes := []rune(text)
-	cut := runes[:min(len(runes), max(0, limit-1))]
-	for len(cut) > 0 && measure(string(cut)) > limit-1 {
+	cut := runes[:min(len(runes), room)]
+	for len(cut) > 0 && measure(string(cut)) > room {
 		cut = cut[:len(cut)-1]
 	}
-	return string(cut) + "…"
+	return string(cut) + mark
 }
 
 // choiceText returns head followed by the numbered list of choices within limit (0 means no bound). The list is reserved first, at

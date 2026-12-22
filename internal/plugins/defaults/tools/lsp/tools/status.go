@@ -194,7 +194,7 @@ func installer(strategy string) string {
 }
 
 // Builds the ServerState summary for srv.
-func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus, broken, untrusted [][2]string,
+func (m *Servers) stand(l *look, s *service, srv *server, clients []ClientStatus, broken, untrusted [][2]string,
 	declined map[string][]string) (ServerState, error) {
 	path, err := l.locate(s, srv)
 	if err != nil {
@@ -255,7 +255,7 @@ func (m *Manager) stand(l *look, s *service, srv *server, clients []ClientStatus
 }
 
 // Report builds the full LSP status report for cfg's profile.
-func (m *Manager) Report(cfg *config.Config) (Report, error) {
+func (m *Servers) Report(cfg *config.Config) (Report, error) {
 	s := m.service(cfg)
 	l := m.recent(s.cfg)
 	excludes, _ := foldersOf(s.cfg.Written(lspconfig.ExcludeRoots))
@@ -292,7 +292,7 @@ func (s *service) byID(id string) *server {
 }
 
 // Which returns the resolved executable path for a server or recipe ID.
-func (m *Manager) Which(cfg *config.Config, id string) (string, error) {
+func (m *Servers) Which(cfg *config.Config, id string) (string, error) {
 	s := m.service(cfg)
 	if srv := s.byID(id); srv != nil {
 		return m.fresh(s.cfg).locate(s, srv)
@@ -304,7 +304,7 @@ func (m *Manager) Which(cfg *config.Config, id string) (string, error) {
 }
 
 // Install installs a single server by ID, streaming progress lines to out.
-func (m *Manager) Install(ctx context.Context, cfg *config.Config, id string, out func(text string)) (Outcome, error) {
+func (m *Servers) Install(ctx context.Context, cfg *config.Config, id string, out func(text string)) (Outcome, error) {
 	s := m.service(cfg)
 	srv := s.byID(id)
 	if srv == nil {
@@ -314,7 +314,7 @@ func (m *Manager) Install(ctx context.Context, cfg *config.Config, id string, ou
 }
 
 // InstallAll installs all missing auto-installable servers, streaming progress lines to out.
-func (m *Manager) InstallAll(ctx context.Context, cfg *config.Config, out func(text string)) Outcome {
+func (m *Servers) InstallAll(ctx context.Context, cfg *config.Config, out func(text string)) Outcome {
 	s := m.service(cfg)
 	l := m.fresh(s.cfg)
 	var results []attempt
@@ -411,7 +411,7 @@ func gather(results []attempt) Outcome {
 }
 
 // installOne attempts to locate or install srv, streaming output to out.
-func (m *Manager) installOne(ctx context.Context, l *look, s *service, srv *server, out func(text string)) attempt {
+func (m *Servers) installOne(ctx context.Context, l *look, s *service, srv *server, out func(text string)) attempt {
 	done := attempt{server: srv.id}
 	path, err := l.locate(s, srv)
 	switch {

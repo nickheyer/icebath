@@ -34,7 +34,7 @@ type Reconnecting struct {
 // fields only the other way uses go (mcpconfig.Only): a server that moves to a command keeps no address, headers or sign-in settings, and
 // one that moves to an address keeps no command, arguments, variables or folder. An address with no OAuth sign-in drops the sign-in
 // method and its settings, and one with OAuth sign-in signs in with OAuth.
-func (m *Manager) Reconnect(cfg *config.Config, name string, r Reconnecting) ([]string, error) {
+func (m *Servers) Reconnect(cfg *config.Config, name string, r Reconnecting) ([]string, error) {
 	stored := m.Stored(cfg, name)
 	if stored == nil {
 		if _, bundled := m.bundled(cfg, name); bundled {

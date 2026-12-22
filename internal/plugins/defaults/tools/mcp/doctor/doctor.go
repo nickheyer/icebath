@@ -14,10 +14,10 @@ import (
 )
 
 type checks struct {
-	manager *tools.Manager
+	manager *tools.Servers
 }
 
-func Register(registry *doctor.Registry, manager *tools.Manager) {
+func Register(registry *doctor.Registry, manager *tools.Servers) {
 	registry.Register(checks{manager: manager})
 }
 

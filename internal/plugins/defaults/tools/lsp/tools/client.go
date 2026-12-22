@@ -98,7 +98,7 @@ type launch struct {
 // client manages a single language server process for one or more workspace roots.
 type client struct {
 	launch
-	m   *Manager
+	m   *Servers
 	cfg *config.Config
 
 	mu       sync.Mutex
@@ -168,7 +168,7 @@ func (p *process) status() *int {
 	}
 }
 
-func newClient(m *Manager, cfg *config.Config, l launch) *client {
+func newClient(m *Servers, cfg *config.Config, l launch) *client {
 	if l.cwd == "" {
 		l.cwd = l.root
 	}

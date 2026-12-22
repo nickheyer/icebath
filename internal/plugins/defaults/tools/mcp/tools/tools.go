@@ -20,8 +20,8 @@ import (
 const Manage = "manage_connections"
 
 // Register registers MCP server tools, manage_connections, dynamic server config sections, and config write guards.
-func Register(registry *tools.Registry, profiles *profile.Registry, cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Manager {
-	m := newManager(cfg, catalog, helpers, owner)
+func Register(registry *tools.Registry, profiles *profile.Registry, cfg *config.Config, catalog *mcp.Registry, helpers Helpers, owner mcp.Owner) *Servers {
+	m := newServers(cfg, catalog, helpers, owner)
 	m.tools = registry
 	registry.Register(m)
 	profiles.Register(m)
@@ -32,10 +32,10 @@ func Register(registry *tools.Registry, profiles *profile.Registry, cfg *config.
 
 // SavedFolders names the profile folder the media an MCP server returns is saved in (content.go, save), whose files a result's content
 // blocks point to and ToolService.Saved reads.
-func (m *Manager) SavedFolders() []string { return []string{"cache/mcp"} }
+func (m *Servers) SavedFolders() []string { return []string{"cache/mcp"} }
 
 // Tools returns manage_connections followed by all profile and lent server tool definitions.
-func (m *Manager) Tools() []tools.Def {
+func (m *Servers) Tools() []tools.Def {
 	defs := []tools.Def{m.manageDef()}
 	m.mu.Lock()
 	pools := make([]*pool, 0, len(m.pools)+len(m.lent))
@@ -54,7 +54,7 @@ func (m *Manager) Tools() []tools.Def {
 }
 
 // Prepare starts connecting profile and lent servers and waits up to the configured discovery timeout.
-func (m *Manager) Prepare(env *tools.Env) {
+func (m *Servers) Prepare(env *tools.Env) {
 	if env == nil || env.Config == nil || safe(env.Config) {
 		return
 	}
@@ -88,7 +88,7 @@ func safe(cfg *config.Config) bool {
 }
 
 // Start begins asynchronous MCP server discovery for cfg's profile.
-func (m *Manager) Start(cfg *config.Config) {
+func (m *Servers) Start(cfg *config.Config) {
 	m.pool(cfg).discover("")
 }
 
@@ -98,7 +98,7 @@ var Exposed = []string{"web_search", "web_extract", "browser_navigate", "browser
 	"browser_scroll", "browser_back", "browser_get_images", "browser_console", "browser_vision", "vision_analyze", "image_generate",
 	"image_upscale", "skill_view", "skills_list", "text_to_speech"}
 
-func (m *Manager) manageDef() tools.Def {
+func (m *Servers) manageDef() tools.Def {
 	return tools.Def{
 		Name:     Manage,
 		Toolset:  "connections",
@@ -213,7 +213,7 @@ func connectionsReturns() map[string]any {
 }
 
 // Groups returns the MCP settings tool group and per-server tool groups for each active pool.
-func (m *Manager) Groups() []tools.Group {
+func (m *Servers) Groups() []tools.Group {
 	groups := []tools.Group{{
 		Title: "MCP servers",
 		Order: 80,

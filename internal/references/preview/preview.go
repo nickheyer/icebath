@@ -382,13 +382,15 @@ func Excerpt(body string) string {
 	if utf8.RuneCountInString(text) <= excerptMost {
 		return text
 	}
-	cut := head(text, excerptMost)
+	// The three dots that mark the cut count toward the longest excerpt.
+	const mark = "..."
+	cut := head(text, excerptMost-len(mark))
 	if space := strings.LastIndexByte(cut, ' '); space > 0 {
 		if trimmed := strings.TrimRight(cut[:space], " ,;:.-"); trimmed != "" {
 			cut = trimmed
 		}
 	}
-	return cut + "…"
+	return cut + mark
 }
 
 // head returns the first n runes of s.
