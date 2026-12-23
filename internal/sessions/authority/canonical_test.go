@@ -10,8 +10,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // replacement is U+FFFD, written by StoredText for lone surrogates and invalid UTF-8 bytes.

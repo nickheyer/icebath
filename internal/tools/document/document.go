@@ -13,7 +13,7 @@ import (
 
 	"github.com/tetratelabs/wazero"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // MaxBytes is the maximum supported document size in bytes.

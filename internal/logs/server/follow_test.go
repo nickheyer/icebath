@@ -13,14 +13,14 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/logs"
-	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	logsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1/logsv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/logs"
+	logsconfig "github.com/lotekrelay/icebath/v2/internal/logs/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	logsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/logs/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/logs/v1/logsv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/logx"
 )
 
 // served returns the settings and the logs of a server on a settings folder of its own, with the profile default active, and a client

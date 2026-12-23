@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // Seat validates and normalizes a new room roster of 2 to 6 members, defaulting ID and handle from profile.

@@ -3,18 +3,18 @@
   <metadata>
     <id>icebath</id>
     <version>@VERSION@</version>
-    <packageSourceUrl>https://github.com/nickheyer/icebath/tree/@SOURCE@/packaging/chocolatey</packageSourceUrl>
-    <owners>nickheyer</owners>
+    <packageSourceUrl>https://github.com/lotekrelay/icebath/tree/@SOURCE@/packaging/chocolatey</packageSourceUrl>
+    <owners>lotekrelay</owners>
     <title>icebath (Portable)</title>
     <authors>Nicholas W. Heyer</authors>
     <projectUrl>https://icebath.app</projectUrl>
-    <iconUrl>https://cdn.jsdelivr.net/gh/nickheyer/icebath@@TAG@/assets/ICE_BATH_SQUARE_LOGO.png</iconUrl>
+    <iconUrl>https://cdn.jsdelivr.net/gh/lotekrelay/icebath@@TAG@/assets/ICE_BATH_SQUARE_LOGO.png</iconUrl>
     <copyright>@COPYRIGHT@</copyright>
-    <licenseUrl>https://github.com/nickheyer/icebath/blob/@TAG@/LICENSE</licenseUrl>
+    <licenseUrl>https://github.com/lotekrelay/icebath/blob/@TAG@/LICENSE</licenseUrl>
     <requireLicenseAcceptance>false</requireLicenseAcceptance>
-    <projectSourceUrl>https://github.com/nickheyer/icebath</projectSourceUrl>
+    <projectSourceUrl>https://github.com/lotekrelay/icebath</projectSourceUrl>
     <docsUrl>https://icebath.app</docsUrl>
-    <bugTrackerUrl>https://github.com/nickheyer/icebath/issues</bugTrackerUrl>
+    <bugTrackerUrl>https://github.com/lotekrelay/icebath/issues</bugTrackerUrl>
     <tags>agent ai coding-agent llm server foss cross-platform</tags>
     <summary>A headless agentic harness and netrunner toolkit</summary>
     <description><![CDATA[A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
@@ -38,7 +38,7 @@ Upgrading and uninstalling stop the icebath server that runs from this package, 
 also removes the background service that starts this package's program. Settings, sessions, and keys stay after Chocolatey uninstalls
 the package. To remove them too, send `/uninstall data` from your icebath client before uninstalling.
 ]]></description>
-    <releaseNotes>https://github.com/nickheyer/icebath/releases/tag/@TAG@</releaseNotes>
+    <releaseNotes>https://github.com/lotekrelay/icebath/releases/tag/@TAG@</releaseNotes>
   </metadata>
   <files>
     <file src="tools\**" target="tools" />

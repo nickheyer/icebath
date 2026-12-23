@@ -5,11 +5,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
-	llamacpppackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	llamacppconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	llamacpppackages "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/packages"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Held describes a model currently loaded or loading in the managed server.

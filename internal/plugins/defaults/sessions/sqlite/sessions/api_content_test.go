@@ -3,8 +3,8 @@ package sessions
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Model-facing text updates only an active user row in the session if its stored text matches, and increments the transcript revision.

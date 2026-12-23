@@ -8,10 +8,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	mcpv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	mcpv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
 )
 
 // TestAcceptingHooksAndAnsweringApprovalsNeedTheirStanding verifies that the two parts of the MCP bridge that act for the user hold the

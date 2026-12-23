@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Auto selects the sole peer capable of joining Meet calls.

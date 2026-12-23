@@ -16,7 +16,7 @@ import (
 
 	"github.com/HugoSmits86/nativewebp"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // recorder returns an admit callback that logs every frame size passed to it.

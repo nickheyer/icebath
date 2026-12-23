@@ -4,11 +4,11 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	promptconfig "github.com/lotekrelay/icebath/v2/internal/prompt/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // Verify that a request with no instructions gets icebath's persona, except on a route that goes without the identity part of the

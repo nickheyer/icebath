@@ -18,12 +18,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/launch"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // runtimeTables lists tables excluded from the new database and inspected directly,

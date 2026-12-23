@@ -20,7 +20,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // socketPathMost is the longest socket path used: sun_path holds 104 bytes on macOS and BSD and 108 on Linux, less the NUL.

@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // Settings the sample service reads in these tests.

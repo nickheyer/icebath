@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestLooksAreBoundedAndCropped verifies that a look image with a header that declares more pixels than MaxPixels, with image data a

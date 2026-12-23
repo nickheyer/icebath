@@ -4,7 +4,7 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
 )
 
 // Draft streams the in-progress reply as a Telegram message draft with a stop button.

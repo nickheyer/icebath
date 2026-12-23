@@ -10,13 +10,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/languages"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	languagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
-	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/languages"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	languagesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
+	profilev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // fallbackLanguage is the language a window speaks when the server picks none.

@@ -10,8 +10,8 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // pySpace and pyWord mirror Python's \s and \w classes for regexp2 (including U+001C..U+001F in spaces and excluding combining marks from word chars).

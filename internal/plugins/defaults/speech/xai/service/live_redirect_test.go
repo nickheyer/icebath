@@ -11,7 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Synthetic credential values used in redirect tests.

@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // acme stubs HTTP/transport error classification for refusal tests.

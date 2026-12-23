@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	lspconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/lsp/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // managed creates a temporary config and LSP manager with initial YAML config text.

@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Written returns the trimmed raw config string for key, preserving ${NAME} placeholders for logs and messages.

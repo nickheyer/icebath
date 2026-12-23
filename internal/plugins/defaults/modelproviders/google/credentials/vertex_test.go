@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	googleconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
 )
 
 // TestAServiceAccountKeyIsTakenAsItsContentsOrItsPath verifies that the Vertex AI service account key sign-in asks for a file, keeps a

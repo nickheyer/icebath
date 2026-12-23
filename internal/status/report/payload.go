@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/status"
 )
 
 // Version is the status report contract version.

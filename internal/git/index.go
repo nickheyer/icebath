@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Index is a git index as a copy of it has to carry it: its bytes, and the time it was last written. Git takes a file for unchanged

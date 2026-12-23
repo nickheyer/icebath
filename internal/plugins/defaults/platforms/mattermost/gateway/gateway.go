@@ -15,12 +15,12 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	mattermostconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/mattermost/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	mattermostconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/mattermost/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Default post length limit, max attachments per post, and max inline buttons before switching to a select menu.

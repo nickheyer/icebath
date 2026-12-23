@@ -12,8 +12,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Extra metadata keys populated from Vertex AI Model Garden listing entries.

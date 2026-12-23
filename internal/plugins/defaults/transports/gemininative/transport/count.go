@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // vertexCountFields lists generateContent fields accepted by Vertex countTokens.

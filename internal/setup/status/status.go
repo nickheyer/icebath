@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/setup"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/firstrun"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/setup"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/pkg/firstrun"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type report struct {

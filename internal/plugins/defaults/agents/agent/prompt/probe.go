@@ -13,11 +13,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 const (

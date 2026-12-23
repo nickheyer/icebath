@@ -21,12 +21,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	osvconfig "github.com/nickheyer/icebath/v2/internal/osv/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	osvconfig "github.com/lotekrelay/icebath/v2/internal/osv/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Package identifies an installed package using its ecosystem naming (Go, npm, PyPI, crates.io).

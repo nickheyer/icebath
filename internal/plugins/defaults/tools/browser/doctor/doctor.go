@@ -7,15 +7,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/browser"
-	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/browser"
+	browserconfig "github.com/lotekrelay/icebath/v2/internal/browser/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/tools"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type checks struct {

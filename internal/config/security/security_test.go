@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/config/credential"
-	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config/credential"
+	"github.com/lotekrelay/icebath/v2/internal/security"
 )
 
 // serviceSettings creates an isolated test Config with an HTTP/HTTPS address setting and a secret key setting.

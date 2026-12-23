@@ -17,13 +17,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	kanbanconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // Toolset identifier and settings group heading for kanban tools.

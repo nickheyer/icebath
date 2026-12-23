@@ -5,8 +5,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Info summarizes a profile's configuration, state, and distribution metadata.

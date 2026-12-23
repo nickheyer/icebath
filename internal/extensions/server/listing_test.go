@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions/manifests"
-	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions/manifests"
+	extensionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/v1"
 )
 
 // seedCatalog writes entries as the fresh cached catalog of cfg's profile, so nothing is fetched while a test runs.

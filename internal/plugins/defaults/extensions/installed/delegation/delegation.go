@@ -14,14 +14,14 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/delegation"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/delegation"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // kind identifies the DelegationProvider extension spec.

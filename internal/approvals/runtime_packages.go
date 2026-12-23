@@ -23,9 +23,9 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/ulikunitz/xz"
 
-	installer "github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	installer "github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Package specifier suffixes across pip/uv/pipx (PEP 508), npm/cargo/brew/scoop (@), apt/dnf/pacman/apk (=/-/:), globs, fragments, and archive extensions.

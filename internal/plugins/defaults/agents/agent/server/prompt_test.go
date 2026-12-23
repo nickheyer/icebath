@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	runs "github.com/nickheyer/icebath/v2/internal/runner"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	promptconfig "github.com/lotekrelay/icebath/v2/internal/prompt/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	runs "github.com/lotekrelay/icebath/v2/internal/runner"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // partsKey is the System prompt setting of the rig's provider.

@@ -1,10 +1,10 @@
 package api
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/api"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	mcpserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/server"
+	"github.com/lotekrelay/icebath/v2/internal/api"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	mcpserver "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/server"
 )
 
 // Register tells the HTTP API about the MCP endpoint the server facet serves on the server's listener, so /v1/capabilities lists it.

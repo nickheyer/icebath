@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // ReasonWords returns sentences in the caller's language for a reason that a bot message records. A known reason code gets its own

@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1/roomsv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/rooms/v1/roomsv1connect"
 )
 
 // TestAnsweringARoomMembersApprovalIsGuarded verifies that answering a room member's approval prompt needs CanApprove, as

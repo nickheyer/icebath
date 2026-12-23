@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	securityguidanceconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestASenderWhoMayNotLowerAProtectionDoesNotWeakenSecurityGuidance verifies that each /security-guidance change that weakens it

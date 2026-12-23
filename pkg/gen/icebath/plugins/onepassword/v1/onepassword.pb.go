@@ -7,7 +7,7 @@
 package onepasswordv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -922,8 +922,8 @@ const file_icebath_plugins_onepassword_v1_onepassword_proto_rawDesc = "" +
 	"\x05State\x12,.icebath.plugins.onepassword.v1.StateRequest\x1a-.icebath.plugins.onepassword.v1.StateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12v\n" +
 	"\bAccounts\x12/.icebath.plugins.onepassword.v1.AccountsRequest\x1a0.icebath.plugins.onepassword.v1.AccountsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12m\n" +
 	"\x05Setup\x12,.icebath.plugins.onepassword.v1.SetupRequest\x1a-.icebath.plugins.onepassword.v1.SetupResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
-	"\x05Token\x12,.icebath.plugins.onepassword.v1.TokenRequest\x1a-.icebath.plugins.onepassword.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa7\x02\n" +
-	"\"com.icebath.plugins.onepassword.v1B\x10OnepasswordProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1;onepasswordv1\xa2\x02\x03IPO\xaa\x02\x1eIcebath.Plugins.Onepassword.V1\xca\x02\x1eIcebath\\Plugins\\Onepassword\\V1\xe2\x02*Icebath\\Plugins\\Onepassword\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Onepassword::V1b\x06proto3"
+	"\x05Token\x12,.icebath.plugins.onepassword.v1.TokenRequest\x1a-.icebath.plugins.onepassword.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa8\x02\n" +
+	"\"com.icebath.plugins.onepassword.v1B\x10OnepasswordProtoP\x01ZUgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1;onepasswordv1\xa2\x02\x03IPO\xaa\x02\x1eIcebath.Plugins.Onepassword.V1\xca\x02\x1eIcebath\\Plugins\\Onepassword\\V1\xe2\x02*Icebath\\Plugins\\Onepassword\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Onepassword::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_onepassword_v1_onepassword_proto_rawDescOnce sync.Once

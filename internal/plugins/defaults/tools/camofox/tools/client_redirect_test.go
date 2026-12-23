@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
+	browserconfig "github.com/lotekrelay/icebath/v2/internal/browser/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	camofoxconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/config"
 )
 
 // TestRequestsKeepTheKeyOnTheCamofoxOrigin checks that same-origin redirects preserve the API key

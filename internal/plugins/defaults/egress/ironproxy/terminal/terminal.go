@@ -7,15 +7,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	ironconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/terminal/sandbox"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Bitwarden identifies the Bitwarden secret source.

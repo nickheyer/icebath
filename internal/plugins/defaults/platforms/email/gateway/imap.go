@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	emailconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	emailconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/email/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Standard IMAPS port using implicit TLS.

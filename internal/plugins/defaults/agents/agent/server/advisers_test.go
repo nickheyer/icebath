@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // advWire simulates adviser calls: deaf* blocks until released, hears* cancels on ctx.Done, and all others reply immediately.

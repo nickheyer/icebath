@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Undo reverts an import by ID, or the latest import for source and place, preserving items modified locally since import.

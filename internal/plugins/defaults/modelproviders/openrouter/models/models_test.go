@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // listing is a synthetic OpenRouter model listing response for tests.

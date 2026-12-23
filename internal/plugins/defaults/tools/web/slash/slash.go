@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/slash/views"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash/views"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type commands struct {

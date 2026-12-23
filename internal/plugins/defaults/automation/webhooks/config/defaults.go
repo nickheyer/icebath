@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/hooksig"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/hooksig"
 )
 
 func Register(cfg *config.Config) {

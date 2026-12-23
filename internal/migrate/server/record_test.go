@@ -11,11 +11,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	migratev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	migratev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/migrate/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
 )
 
 // recorded sets up a profile whose import record holds two imports from the other app's folder, the newest of them undone, and one

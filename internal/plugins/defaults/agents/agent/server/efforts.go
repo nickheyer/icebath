@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Precedence sources for a session's reasoning effort, from highest to lowest.

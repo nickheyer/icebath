@@ -11,10 +11,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/generation/shape"
-	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/generation/shape"
+	falconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/fal/config"
 )
 
 // videoModels returns FAL's video endpoints in FAL order, with cached schema facts populated for the active model.

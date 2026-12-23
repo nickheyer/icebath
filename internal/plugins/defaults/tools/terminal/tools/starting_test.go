@@ -7,15 +7,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals"
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/approvals"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // still is a sandbox that runs nothing and reports every command as finished.

@@ -12,13 +12,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Chat kind identifiers recorded on sessions.

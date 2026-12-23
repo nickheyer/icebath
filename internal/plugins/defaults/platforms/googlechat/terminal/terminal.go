@@ -1,9 +1,9 @@
 package terminal
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	chatconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/googlechat/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	chatconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/googlechat/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // Terminal facet for Google Chat; registers no backends and withholds the Chat-specific project env var.

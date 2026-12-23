@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // ToolsOf lists the tools the server name offers, each with whether its tool filter lets the agent use it: from the running connection

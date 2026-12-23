@@ -3,7 +3,7 @@ package access
 import (
 	"testing"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
 )
 
 // Text that turns into a command after the sender was admitted, as a transcribed room recording or a claimed voice note does, meets

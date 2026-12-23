@@ -14,13 +14,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Hand returns the MCP server configurations for the current workspace that can be handed off to an external runtime, sorted by name.

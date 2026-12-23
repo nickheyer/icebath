@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 func TestTheModelsAPIStatesEveryFactItCarries(t *testing.T) {

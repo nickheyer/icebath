@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	coreserver "github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	approvalsconfig "github.com/lotekrelay/icebath/v2/internal/approvals/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	coreserver "github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Only the verbs that apply, drop or re-gate pending skill changes are settling ones.

@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
 )
 
 // TestAStopFromThisComputerIsRecordedAsTheUsers verifies that a stop names a client with a local ticket as the user.

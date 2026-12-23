@@ -14,10 +14,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // A message a client sent is recorded in the session store's admission ledger before it queues, so a restart runs it. When the store

@@ -14,12 +14,12 @@ import (
 	"time"
 	"unicode"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	photonconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/photon/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	photonconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/photon/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // OAuth device flow client ID, scope, and default project location.

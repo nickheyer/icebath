@@ -8,9 +8,9 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Sessions match a workspace by git_repo_root or cwd subtree (handling / and \ separators, disk roots, and escaped LIKE wildcards)

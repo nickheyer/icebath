@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // stopSignals lists the signals a stop context can carry.

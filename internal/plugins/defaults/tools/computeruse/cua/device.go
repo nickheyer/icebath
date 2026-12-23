@@ -13,10 +13,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	cuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Shell runs commands on the user's own computer, which has its own cua-driver. Each command carries the grant of the tool call

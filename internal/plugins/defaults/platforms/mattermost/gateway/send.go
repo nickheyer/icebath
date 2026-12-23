@@ -12,9 +12,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum deleted thread root IDs cached before clearing.

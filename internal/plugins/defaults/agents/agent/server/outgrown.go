@@ -11,12 +11,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // outgrowth tracks pending handoff and goal-retry state after context-overflow failures (r.mu held).

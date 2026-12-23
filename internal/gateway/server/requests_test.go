@@ -6,8 +6,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	gatewayv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/gateway/v1"
 )
 
 // pausing is a gateway host whose chat controls pause and resume the reconnection of a failed app, answering a pause of a paused app

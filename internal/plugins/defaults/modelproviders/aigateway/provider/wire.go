@@ -1,8 +1,8 @@
 package provider
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Vercel AI Gateway host, which accepts the nested reasoning object for all models.

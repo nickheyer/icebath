@@ -15,14 +15,14 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/images"
-	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/approvals"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/images"
+	agentfailure "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/failure"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // Notices for a chat message saved before a restart that is not answered after it.

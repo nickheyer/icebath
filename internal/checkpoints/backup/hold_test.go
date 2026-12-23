@@ -13,12 +13,12 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/internal/checkpoints"
-	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/checkpoints"
+	checkpointsconfig "github.com/lotekrelay/icebath/v2/internal/checkpoints/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // profiles is the backup's view of the profiles of cfg; it runs the work of a profile hold at once.

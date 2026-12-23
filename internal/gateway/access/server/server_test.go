@@ -9,11 +9,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	accessv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/access/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/access"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	accessv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/gateway/access/v1"
 )
 
 func setup(t *testing.T) (*service, *config.Config) {

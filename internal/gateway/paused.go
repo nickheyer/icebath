@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Hold reports whether profile is paused, returning a notice and pause timestamp (empty notice when active).

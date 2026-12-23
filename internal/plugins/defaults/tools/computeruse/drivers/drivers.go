@@ -9,11 +9,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	cuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	computerusev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
 )
 
 // Backend drives one screen for one icebath session. Input actions go to the sticky target chosen by the last capture or focus_app.

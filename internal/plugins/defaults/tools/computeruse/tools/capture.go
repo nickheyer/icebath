@@ -25,16 +25,16 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/image/draw"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/images"
-	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	auxiliaryconfig "github.com/lotekrelay/icebath/v2/internal/auxiliary/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/images"
+	cuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (

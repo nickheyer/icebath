@@ -3,8 +3,8 @@ package api
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // Failure reason recorded for API runs interrupted by process exit.

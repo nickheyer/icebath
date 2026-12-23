@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	backupconfig "github.com/lotekrelay/icebath/v2/internal/backup/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 func TestKeptScrubRefusesUnparsedConfig(t *testing.T) {

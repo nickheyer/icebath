@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	ddgsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/ddgs/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	ddgsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/ddgs/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 // timeout is the maximum duration for a complete search.

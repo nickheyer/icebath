@@ -14,7 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Cached DevTools HTTP transports keyed by base httpx transport.

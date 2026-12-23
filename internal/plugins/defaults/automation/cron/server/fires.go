@@ -1,6 +1,6 @@
 package server
 
-import "github.com/nickheyer/icebath/v2/internal/hooks"
+import "github.com/lotekrelay/icebath/v2/internal/hooks"
 
 // Fires describes the hook events emitted by scheduled jobs.
 var Fires = []hooks.Site{

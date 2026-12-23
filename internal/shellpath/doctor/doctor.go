@@ -5,10 +5,10 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/shellpath"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/shellpath"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // fix is the way to fix a finding that setting up the shell path repairs.

@@ -7,14 +7,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs implements /peers commands and RPC command execution, sanitizing all remote text with safetext.SanitizeDisplay.

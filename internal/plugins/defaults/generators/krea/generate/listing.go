@@ -16,12 +16,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/generation/shape"
-	kreaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/generation/shape"
+	kreaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/krea/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // OpenAPI tags used to categorize Krea endpoints.

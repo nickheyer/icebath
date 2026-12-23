@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // steered rejects behavior edits or one-time run context on jobs with unattended writable folders when steers is true and the

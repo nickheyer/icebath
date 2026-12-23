@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // ImageExtensions lists lowercase file extensions recognized as images, built on first use.

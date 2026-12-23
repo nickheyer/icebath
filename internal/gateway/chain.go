@@ -1,8 +1,8 @@
 package gateway
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // intake returns the config of the profile whose connection received the link's messages: the parent's for a link lent to another

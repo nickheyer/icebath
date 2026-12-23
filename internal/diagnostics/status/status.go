@@ -7,11 +7,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/diagnostics"
-	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/diagnostics"
+	diagnosticsconfig "github.com/lotekrelay/icebath/v2/internal/diagnostics/config"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type report struct {

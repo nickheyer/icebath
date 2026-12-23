@@ -16,11 +16,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
-	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	"github.com/lotekrelay/icebath/v2/pkg/extensionsdk/wire"
+	extensionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/v1"
 )
 
 // sourced writes an extension folder named name outside every profile, which Inspect reads as a local folder source, and returns its path.

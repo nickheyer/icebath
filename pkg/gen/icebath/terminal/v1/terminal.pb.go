@@ -7,7 +7,7 @@
 package terminalv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1991,8 +1991,8 @@ const file_icebath_terminal_v1_terminal_proto_rawDesc = "" +
 	"\x03Use\x12\x1f.icebath.terminal.v1.UseRequest\x1a .icebath.terminal.v1.UseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x022\xc4\x01\n" +
 	"\vSudoService\x12U\n" +
 	"\x04Asks\x12$.icebath.terminal.v1.SudoAsksRequest\x1a%.icebath.terminal.v1.SudoAsksResponse0\x01\x12^\n" +
-	"\x06Answer\x12&.icebath.terminal.v1.AnswerSudoRequest\x1a'.icebath.terminal.v1.AnswerSudoResponse\"\x03\x90\x02\x02B\xde\x01\n" +
-	"\x17com.icebath.terminal.v1B\rTerminalProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1;terminalv1\xa2\x02\x03ITX\xaa\x02\x13Icebath.Terminal.V1\xca\x02\x13Icebath\\Terminal\\V1\xe2\x02\x1fIcebath\\Terminal\\V1\\GPBMetadata\xea\x02\x15Icebath::Terminal::V1b\x06proto3"
+	"\x06Answer\x12&.icebath.terminal.v1.AnswerSudoRequest\x1a'.icebath.terminal.v1.AnswerSudoResponse\"\x03\x90\x02\x02B\xdf\x01\n" +
+	"\x17com.icebath.terminal.v1B\rTerminalProtoP\x01ZGgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/terminal/v1;terminalv1\xa2\x02\x03ITX\xaa\x02\x13Icebath.Terminal.V1\xca\x02\x13Icebath\\Terminal\\V1\xe2\x02\x1fIcebath\\Terminal\\V1\\GPBMetadata\xea\x02\x15Icebath::Terminal::V1b\x06proto3"
 
 var (
 	file_icebath_terminal_v1_terminal_proto_rawDescOnce sync.Once

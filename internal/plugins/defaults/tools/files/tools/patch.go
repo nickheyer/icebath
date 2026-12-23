@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools/fuzzy"
 )
 
 // patchCall stores parameters for a single-file replace or multi-file V4A patch call.

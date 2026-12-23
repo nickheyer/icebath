@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	sqlitesessions "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
-	"github.com/nickheyer/icebath/v2/internal/running"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sqlitesessions "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/running"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // TestRestoredBeginsANewEpoch verifies that restoring a database snapshot holding an older live epoch for this process

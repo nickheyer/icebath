@@ -22,17 +22,17 @@ import (
 	"connectrpc.com/connect/v2"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/config/credential"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/diff"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config/credential"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/diff"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // envShape matches the uppercase variable names Put and Set accept as variables of the profile .env file.

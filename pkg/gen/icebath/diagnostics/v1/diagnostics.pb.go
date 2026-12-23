@@ -7,7 +7,7 @@
 package diagnosticsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -615,8 +615,8 @@ const file_icebath_diagnostics_v1_diagnostics_proto_rawDesc = "" +
 	"\bHeapDump\x12'.icebath.diagnostics.v1.HeapDumpRequest\x1a(.icebath.diagnostics.v1.HeapDumpResponse\"\x03\x90\x02\x02\x12Y\n" +
 	"\x05Dumps\x12$.icebath.diagnostics.v1.DumpsRequest\x1a%.icebath.diagnostics.v1.DumpsResponse\"\x03\x90\x02\x01\x12l\n" +
 	"\n" +
-	"CpuProfile\x12).icebath.diagnostics.v1.CpuProfileRequest\x1a*.icebath.diagnostics.v1.CpuProfileResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf6\x01\n" +
-	"\x1acom.icebath.diagnostics.v1B\x10DiagnosticsProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/diagnostics/v1;diagnosticsv1\xa2\x02\x03IDX\xaa\x02\x16Icebath.Diagnostics.V1\xca\x02\x16Icebath\\Diagnostics\\V1\xe2\x02\"Icebath\\Diagnostics\\V1\\GPBMetadata\xea\x02\x18Icebath::Diagnostics::V1b\x06proto3"
+	"CpuProfile\x12).icebath.diagnostics.v1.CpuProfileRequest\x1a*.icebath.diagnostics.v1.CpuProfileResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf7\x01\n" +
+	"\x1acom.icebath.diagnostics.v1B\x10DiagnosticsProtoP\x01ZMgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/diagnostics/v1;diagnosticsv1\xa2\x02\x03IDX\xaa\x02\x16Icebath.Diagnostics.V1\xca\x02\x16Icebath\\Diagnostics\\V1\xe2\x02\"Icebath\\Diagnostics\\V1\\GPBMetadata\xea\x02\x18Icebath::Diagnostics::V1b\x06proto3"
 
 var (
 	file_icebath_diagnostics_v1_diagnostics_proto_rawDescOnce sync.Once

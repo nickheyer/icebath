@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
 )
 
 // poster delivers extension messages for sessions linked to a chat through the chat gateway.

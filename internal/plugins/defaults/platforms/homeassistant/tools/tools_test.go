@@ -11,9 +11,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	homeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	homeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Mock Home Assistant REST and WebSocket server for tool tests.

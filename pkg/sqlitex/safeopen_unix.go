@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // parked is one descriptor OpenRegular keeps open after the reader that opened it is done.

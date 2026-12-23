@@ -15,8 +15,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // walSizeLimit caps the write-ahead log byte size after a checkpoint.

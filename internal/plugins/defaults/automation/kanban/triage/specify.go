@@ -7,9 +7,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	kanbanconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
 )
 
 // Specify uses the helper model to rewrite a triage task into an actionable spec and promotes it to todo (or ready if unblocked).

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/logs"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/logs"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // osUsage stores OS-reported process resource metrics (-1 when unavailable).

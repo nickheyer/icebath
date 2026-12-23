@@ -18,10 +18,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	pauseconfig "github.com/lotekrelay/icebath/v2/internal/pause/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // file stores an active stop in the shared config directory (global) or a profile directory (per-profile)

@@ -18,7 +18,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // syncedFormat names the layout of the synced record, so a record laid out any other way is never read as one.

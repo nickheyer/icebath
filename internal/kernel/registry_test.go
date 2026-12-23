@@ -11,8 +11,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	optionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	optionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 )
 
 // sessionOpens are the RPCs a client sends again, unchanged, to the server that takes a settings folder over after the server it went

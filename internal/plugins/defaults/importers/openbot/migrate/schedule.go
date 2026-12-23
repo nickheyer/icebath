@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
 )
 
 // Matches bare N/S cron fields, which fire once at N in OpenBot rather than every S steps. It is compiled on first use.

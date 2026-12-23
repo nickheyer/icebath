@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 type blueprintSource struct {

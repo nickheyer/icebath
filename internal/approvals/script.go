@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // ScriptBytes is the maximum script size read by the lifecycle guard. Readers return one extra byte when a script exceeds this limit

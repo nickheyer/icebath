@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import "github.com/lotekrelay/icebath/v2/internal/provider"
 
 // shape maps requested reasoning effort to top-level reasoning_effort via ChatReasoning.
 func shape(call *provider.Call) (map[string]any, map[string]any) {

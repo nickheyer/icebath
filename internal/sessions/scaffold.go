@@ -6,7 +6,7 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Synthetic message prefixes injected by icebath for compaction summaries and expanded skill prompts.

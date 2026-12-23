@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	ntfyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/ntfy/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	ntfyconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/ntfy/config"
 )
 
 // fake is a test ntfy server that streams published messages to subscribers.

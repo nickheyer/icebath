@@ -7,10 +7,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Peers returns configured peers for the profile, active shares for room id (if non-empty), and the local public URL.

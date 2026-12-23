@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // testAt is the fixed timestamp used by log formatting tests.

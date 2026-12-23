@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
 )
 
 // lost is the monitoring event name when an extension stops responding during a command.

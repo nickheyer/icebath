@@ -10,7 +10,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"github.com/nickheyer/icebath/v2/internal/speech/native"
+	"github.com/lotekrelay/icebath/v2/internal/speech/native"
 )
 
 // errShape indicates an incompatible TFLite model tensor shape.

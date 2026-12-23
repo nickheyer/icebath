@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // wslKernel reports whether the kernel is the WSL kernel, read once.

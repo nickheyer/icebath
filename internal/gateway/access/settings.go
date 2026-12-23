@@ -1,9 +1,9 @@
 package access
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // Settings returns access control settings for a chat app section, tailored to its Shape.

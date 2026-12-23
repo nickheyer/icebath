@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/toolsearch"
 )
 
 // batch builds a tool_call ToolCall with raw JSON entry payloads.

@@ -11,7 +11,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // failedWith invokes fail on err and returns the resulting HTTP status, headers, and JSON error object.

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Google Chat user.

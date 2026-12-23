@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 type checks struct {

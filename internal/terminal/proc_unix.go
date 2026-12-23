@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/v2/pkg/fence"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/fence"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Unix processes can be signaled via process groups.

@@ -19,17 +19,17 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	sessionsserver "github.com/lotekrelay/icebath/v2/internal/sessions/server"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // sessionRoutes returns session CRUD, transcript, chat, model-lock, and analytics routes.

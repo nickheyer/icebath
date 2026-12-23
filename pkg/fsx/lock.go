@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // lockPoll is the polling interval when waiting on a contended lock file.

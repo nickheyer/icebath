@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	review "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	review "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/notes/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 type commands struct {

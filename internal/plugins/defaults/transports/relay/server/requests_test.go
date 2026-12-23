@@ -7,7 +7,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	relayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/relay/v1"
+	relayv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/relay/v1"
 )
 
 // TestClientRequestsActOncePerRequestID verifies that AddClient, RenewClient and RemoveClient sent again with the same request ID get

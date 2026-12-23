@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // keptBox is a persistent sandbox whose home is known or, when home is empty, cannot be found by asking the sandbox either.

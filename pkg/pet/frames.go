@@ -3,7 +3,7 @@ package pet
 import (
 	"image"
 
-	"github.com/nickheyer/icebath/v2/pkg/pictures"
+	"github.com/lotekrelay/icebath/v2/pkg/pictures"
 )
 
 // ReadLook decodes a picture of a pet, such as a hatch's candidate look, through the guarded pictures reader, which refuses one past

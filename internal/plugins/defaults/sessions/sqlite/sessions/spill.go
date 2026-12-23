@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Spillover retirement candidate tracking. Deletions record referenced saved tool results inside the delete transaction while rows

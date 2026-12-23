@@ -8,9 +8,9 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // Sample phone number and its expected masked form (first and last four characters around four asterisks).

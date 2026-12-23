@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 const dialogAbout = "Accept or dismiss a native JS dialog (alert/confirm/prompt) blocking the page.\n\n" +

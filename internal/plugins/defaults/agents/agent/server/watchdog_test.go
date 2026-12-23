@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	auxiliaryconfig "github.com/lotekrelay/icebath/v2/internal/auxiliary/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // watchWait bounds blocking test channel waits so hung tests fail promptly.

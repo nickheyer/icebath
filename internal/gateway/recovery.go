@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // A chat app that drops is connected again by a new Link, built by the connection pass once the retry is due. What the dropped link

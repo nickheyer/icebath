@@ -8,7 +8,7 @@ import (
 
 	"github.com/gen2brain/avif"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestSheetsRefuseImagesTheyCannotRead feeds Decode and Thumb AVIF files with boxes that make the AVIF reader panic and a PNG header

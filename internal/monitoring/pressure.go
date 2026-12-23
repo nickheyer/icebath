@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Host memory pressure levels derived from available memory; PressureUnknown indicates a failed read.

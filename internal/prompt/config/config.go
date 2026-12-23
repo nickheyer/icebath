@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Parts of the system prompt in the order they are assembled, from least to most volatile.

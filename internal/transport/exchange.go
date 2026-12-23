@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // Exchange describes an outgoing HTTP model request and its mutable body.

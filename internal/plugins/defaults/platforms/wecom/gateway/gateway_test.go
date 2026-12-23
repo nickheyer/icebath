@@ -20,9 +20,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	wecomconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	wecomconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
 )
 
 // named finds the registered WeCom gateway platform matching name.

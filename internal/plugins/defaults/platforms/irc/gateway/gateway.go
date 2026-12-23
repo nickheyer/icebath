@@ -14,13 +14,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	ircconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/irc/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	ircconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/irc/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Default maximum payload bytes per IRC line, leaving headroom for the 512-byte RFC limit and prefix.

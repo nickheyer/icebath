@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
 )
 
 // Unstated is reported for reference counts when no listing or learned constraint specifies a limit.

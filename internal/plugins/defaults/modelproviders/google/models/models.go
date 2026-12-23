@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	googleconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // lister fetches models for the active Google account type (AI Studio, Code Assist, Antigravity, or Vertex AI).

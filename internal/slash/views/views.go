@@ -7,11 +7,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/status"
 )
 
 // Said gives the text a view command answers with: the feature's own account of what its view shows for cfg's profile. rest is what

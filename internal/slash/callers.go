@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
-	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	slashv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/slash/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/slashmatch"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Callers is a set of the kinds of caller a command tells apart when it says who may run it.

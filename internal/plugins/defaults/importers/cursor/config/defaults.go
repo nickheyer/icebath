@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Register declares where Cursor keeps its sign-in and the MCP servers it runs with their secrets in a person's home folder, so commands,
 // sandboxes, file tools, chats, exports and backups never get them.

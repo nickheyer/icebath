@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // settingsStore records model config patches applied via PatchAtTip.

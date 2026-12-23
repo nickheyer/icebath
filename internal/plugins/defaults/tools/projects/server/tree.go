@@ -11,15 +11,15 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/tree"
-	"github.com/nickheyer/icebath/v2/internal/projects"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/worktrees"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	projectsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/projects/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/projects/tree"
+	"github.com/lotekrelay/icebath/v2/internal/projects"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/worktrees"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	projectsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/projects/v1"
 )
 
 // Default session windows: an overview tree reads the newest 2000 sessions and a project drill-in the newest 5000.

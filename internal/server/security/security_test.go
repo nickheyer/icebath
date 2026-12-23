@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // settingsOf loads a new settings folder for the test on its default profile, with the server's variables gone from the environment.

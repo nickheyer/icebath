@@ -8,8 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 // Prompt injection encoded in invisible Unicode TAG characters.

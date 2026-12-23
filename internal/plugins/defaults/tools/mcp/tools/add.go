@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // AddressWait is how long Add waits for an address to answer when the caller names no limit.

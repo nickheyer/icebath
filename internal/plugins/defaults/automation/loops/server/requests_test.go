@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	loopsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/loops/v1"
+	loopsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/loops/v1"
 )
 
 // TestSetLoopAndSetHeartbeatAnswerARepeatOnce verifies that SetLoop and SetHeartbeat, sent again with the same request ID, answer as the

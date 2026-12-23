@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/outages"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Schedule defines when a job runs: via cron expression, fixed interval, or a single timestamp.

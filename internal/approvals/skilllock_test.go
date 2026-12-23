@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
 )
 
 // skillsProfile returns a Scope using default settings and no installed skills.

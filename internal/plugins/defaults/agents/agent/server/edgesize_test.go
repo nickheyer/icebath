@@ -6,10 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/promptcache"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/promptcache"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // edgeHistory builds a transcript with two user images, a compaction summary with one image, and a follow-up user message with one image.

@@ -16,10 +16,10 @@ import (
 
 	"github.com/spf13/cast"
 
-	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	diagnosticsconfig "github.com/lotekrelay/icebath/v2/internal/diagnostics/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Trigger identifies what initiated a memory dump.

@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Verifies gateway platform hints respect dynamic config values and user replace/append overrides.

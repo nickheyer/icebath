@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
 )
 
 type profileHost struct {

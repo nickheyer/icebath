@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 type kept struct {

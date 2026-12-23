@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/workers"
 )
 
 // retiredReceipt replaces read receipt payloads once their execution finishes while retaining the input digest for duplicate detection.

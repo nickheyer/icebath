@@ -1,7 +1,7 @@
 package provider
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // shape maps requested reasoning effort to top-level chat parameters when supported by the model.

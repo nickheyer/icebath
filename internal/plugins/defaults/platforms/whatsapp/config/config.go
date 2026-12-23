@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 )
 
 // Name is the platform identifier recorded on WhatsApp sessions.

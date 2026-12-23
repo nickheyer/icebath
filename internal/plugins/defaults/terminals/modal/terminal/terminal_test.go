@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	modalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/modal/config"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	modalconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/modal/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal/sandbox"
 )
 
 // Verify that imageShown preserves unexpanded variable references in the Modal image setting.

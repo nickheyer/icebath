@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	a2aconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
 )
 
 type checks struct{}

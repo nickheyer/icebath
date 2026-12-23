@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/install"
 )
 
 // backend is the PEP 517 build backend embedded in the sdist.
@@ -47,9 +47,9 @@ func pyproject(version string) string {
 		"",
 		"[project.urls]",
 		`Homepage = "https://icebath.app"`,
-		`Source = "https://github.com/nickheyer/icebath"`,
-		`Issues = "https://github.com/nickheyer/icebath/issues"`,
-		`"Release notes" = "https://github.com/nickheyer/icebath/releases/tag/v` + version + `"`,
+		`Source = "https://github.com/lotekrelay/icebath"`,
+		`Issues = "https://github.com/lotekrelay/icebath/issues"`,
+		`"Release notes" = "https://github.com/lotekrelay/icebath/releases/tag/v` + version + `"`,
 		"",
 	}, "\n")
 }

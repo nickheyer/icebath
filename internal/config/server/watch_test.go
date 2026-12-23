@@ -8,10 +8,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // TestWatchStartsWithTheValueOfEveryKey verifies that ConfigService.Watch sends the value of every watched key, each key once, in its

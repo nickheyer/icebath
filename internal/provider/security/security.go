@@ -7,11 +7,11 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 type checks struct {

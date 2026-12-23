@@ -1,14 +1,14 @@
 package teamspipeline
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/pipeline"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/status"
 )
 
 // Register wires up the Teams meeting summary pipeline, its Graph subscriptions,

@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/projects"
+	"github.com/lotekrelay/icebath/v2/internal/projects"
 )
 
 // Linked reports whether a new dependency currently gates or demoted the child task.

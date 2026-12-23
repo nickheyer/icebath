@@ -24,13 +24,13 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	signalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/signal/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	signalconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/signal/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // messageLimit stays within Signal's 2,000-character text limit; longer replies are split by the host.

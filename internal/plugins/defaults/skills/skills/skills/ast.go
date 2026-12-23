@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/pyast"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/pyast"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // deepFinding records a Python statement or expression that dynamically loads modules or accesses attributes at runtime.

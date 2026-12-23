@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Purpose identifies the role of a running icebath process.

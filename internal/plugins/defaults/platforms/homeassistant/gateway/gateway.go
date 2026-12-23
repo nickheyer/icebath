@@ -12,12 +12,12 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	hassconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	hassconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // messageLimit is the maximum characters per Home Assistant notification; longer replies are split by the gateway.

@@ -1,9 +1,9 @@
 package signal
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/signal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/signal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/signal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/signal/gateway"
 )
 
 // Register registers Signal configuration and gateway support.

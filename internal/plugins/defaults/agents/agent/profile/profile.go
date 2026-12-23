@@ -6,9 +6,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
 )
 
 // Agent defines profile lifecycle operations required by the profile registrant.

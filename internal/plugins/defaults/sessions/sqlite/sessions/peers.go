@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // peerStamped updates chat identity columns on a session row (surface, session_key, user_id, chat_id, chat_type, thread_id,`

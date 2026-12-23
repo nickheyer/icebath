@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // privateSuffixes lists host suffixes reserved for local or internal networks.

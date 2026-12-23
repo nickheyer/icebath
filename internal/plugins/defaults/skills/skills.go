@@ -1,12 +1,12 @@
 package skills
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/bundled"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/optional"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/bundled"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/curator"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/optional"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/skills"
 )
 
 func Register(registries *plugins.Registries) {

@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // TestAWebhookAddressThatHoldsItsSecretIsMasked verifies that the address of each service a webhook most often posts to whose secret

@@ -3,8 +3,8 @@ package slash
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
 )
 
 // Refuses is the one rule for who gets a command. It says in a sentence why the command is not offered to caller in folder, or returns

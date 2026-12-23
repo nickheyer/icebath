@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Error codes returned for seat requests.

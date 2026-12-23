@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // TestCountSendsTheToolChoiceInTheToolConfig verifies that Count forwards toolConfig.toolChoice with tools and omits toolConfig when tool_choice="none".

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // One-time code timing: how long a request waits for the person to answer, and how long an asker may take to show its prompt before

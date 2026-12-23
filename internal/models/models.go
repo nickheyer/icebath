@@ -7,11 +7,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	pkgregistry "github.com/nickheyer/icebath/v2/pkg/registry"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	modelsconfig "github.com/lotekrelay/icebath/v2/internal/models/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	pkgregistry "github.com/lotekrelay/icebath/v2/pkg/registry"
 )
 
 // Registrant is a model plugin (Lister, Guard, or both). Kinds returns supported provider kinds, or nil for all.

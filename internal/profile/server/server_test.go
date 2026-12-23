@@ -12,12 +12,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	profilev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 )
 
 // probe runs the check the test set inside the context of a request a ticket authenticated.

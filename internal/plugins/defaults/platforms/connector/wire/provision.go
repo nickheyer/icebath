@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // ambientToken matches the body of an ambient token endpoint that is a bare token: a JWT (three or more dotted segments) or a long

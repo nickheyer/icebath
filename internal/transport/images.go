@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Lowercase refusal substrings indicating the model does not support image inputs.

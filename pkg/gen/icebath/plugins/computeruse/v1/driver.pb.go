@@ -1534,8 +1534,8 @@ const file_icebath_plugins_computeruse_v1_driver_proto_rawDesc = "" +
 	"\x06checks\x18\x02 \x03(\v2%.icebath.plugins.computeruse.v1.CheckR\x06checks\x12\x18\n" +
 	"\aproblem\x18\x03 \x01(\tR\aproblem\x12\x14\n" +
 	"\x05fixes\x18\x04 \x03(\tR\x05fixes\x12\x18\n" +
-	"\aversion\x18\x05 \x01(\tR\aversionB\xa2\x02\n" +
-	"\"com.icebath.plugins.computeruse.v1B\vDriverProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
+	"\aversion\x18\x05 \x01(\tR\aversionB\xa3\x02\n" +
+	"\"com.icebath.plugins.computeruse.v1B\vDriverProtoP\x01ZUgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_computeruse_v1_driver_proto_rawDescOnce sync.Once

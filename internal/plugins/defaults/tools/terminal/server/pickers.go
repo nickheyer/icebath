@@ -4,9 +4,9 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/terminal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Pickers lists the shells of the server's computer, where a line typed after ! runs, for the setting that chooses one. The list is the

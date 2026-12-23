@@ -7,13 +7,13 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum items listed per kind in an extension live note, and length caps for names and failure reasons.

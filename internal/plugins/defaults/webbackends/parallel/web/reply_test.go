@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 // TestRefusalShowsAHead verifies that refusal.page preserves origin HTTP status errors with raw content and sanitizes other failures.

@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // HalfMemory registers the host fact giving half the host memory in MB (clamped to 64 MB - 4 GB), the default cap, and returns its
 // key.

@@ -14,7 +14,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Capture bounds for room work evidence snapshots. Snapshots exceeding these limits become partial with an empty list.

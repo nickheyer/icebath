@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1/nemorelayv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1/nemorelayv1connect"
 )
 
 // TestOnlyWhatReadsIsOpenToAnAgent verifies that an agent process may read NeMo Relay's state, its changes and the runtime's log, and

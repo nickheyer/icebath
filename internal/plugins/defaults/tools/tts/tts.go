@@ -1,8 +1,8 @@
 package tts
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/tts/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/tts/tools"
 )
 
 func Register(registries *plugins.Registries) {

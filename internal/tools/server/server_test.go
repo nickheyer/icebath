@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 type testShelf struct {

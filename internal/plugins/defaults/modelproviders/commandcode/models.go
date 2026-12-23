@@ -7,9 +7,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	commandcodeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	commandcodeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // registerModels registers model listings for CommandCode's Chat Completions and Anthropic provider kinds.

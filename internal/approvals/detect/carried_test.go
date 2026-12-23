@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verify the self-protection guard reads a command with the shell state the session's earlier commands left: a kill named through an

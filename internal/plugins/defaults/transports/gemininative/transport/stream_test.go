@@ -14,14 +14,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	"github.com/nickheyer/icebath/v2/internal/transport/chat"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	modelsconfig "github.com/lotekrelay/icebath/v2/internal/models/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/transport/chat"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // assisted registers a mock Code Assist provider spec.

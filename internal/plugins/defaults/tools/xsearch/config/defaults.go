@@ -3,10 +3,10 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // Register registers X search settings, using chooser to populate model reasoning efforts.

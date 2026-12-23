@@ -6,12 +6,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
-	telegramgateway "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/gateway"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	telegramconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
+	telegramgateway "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/telegram/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type left struct{}

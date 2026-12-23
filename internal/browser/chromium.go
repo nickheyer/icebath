@@ -10,11 +10,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	browserconfig "github.com/lotekrelay/icebath/v2/internal/browser/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Chromium is the managed package name for bundled Chromium.

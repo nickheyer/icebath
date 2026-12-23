@@ -3,7 +3,7 @@ package sessions
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // Test helpers implementing individual capability marker interfaces.

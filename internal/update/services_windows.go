@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // restart restarts a Windows service via PowerShell for self-restart or SCM for other servers. A scheduled task has no restart of its

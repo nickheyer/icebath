@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // edits tracks file paths modified by tool calls during an active turn for stop-time verification.

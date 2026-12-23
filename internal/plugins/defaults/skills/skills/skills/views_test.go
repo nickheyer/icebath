@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
 )
 
 // ruleOf returns the threat rule with id or fails the test.

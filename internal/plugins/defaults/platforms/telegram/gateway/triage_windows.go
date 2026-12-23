@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // triageCommand builds the command that runs a triage script. Windows cannot start a shell script by itself, so the script runs under

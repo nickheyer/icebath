@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Room reply task limits and retention thresholds.

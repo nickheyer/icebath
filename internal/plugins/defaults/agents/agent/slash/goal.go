@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // Subcommands of /goal that manage the active goal rather than setting a new one.

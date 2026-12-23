@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
+	approvalsconfig "github.com/lotekrelay/icebath/v2/internal/approvals/config"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 func TestSessionModeOverridesAndYolo(t *testing.T) {

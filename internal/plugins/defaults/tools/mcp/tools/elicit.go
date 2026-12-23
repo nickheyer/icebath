@@ -25,12 +25,12 @@ import (
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (

@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // keeper is a Holder with a Kept it returned and the settings of the profile whose Keeps returned it. id tells the registrants of the

@@ -1,8 +1,8 @@
 package mcp
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // registerRunner registers the MCP event subscription runner.

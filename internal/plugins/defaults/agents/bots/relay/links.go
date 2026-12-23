@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Timings for messages a relaying client carries to bots on its other connections

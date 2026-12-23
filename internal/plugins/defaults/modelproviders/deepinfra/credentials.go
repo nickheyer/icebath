@@ -1,8 +1,8 @@
 package deepinfra
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	deepinfraconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

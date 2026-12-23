@@ -9,16 +9,16 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/languages"
-	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
-	languagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/languages"
+	languagesconfig "github.com/lotekrelay/icebath/v2/internal/languages/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverserver "github.com/lotekrelay/icebath/v2/internal/server/server"
+	languagesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // The words of the client the tests carry catalogs for: a greeting, a plural, and a text it has no translation of yet.

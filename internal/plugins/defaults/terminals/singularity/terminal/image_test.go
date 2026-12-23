@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	singularityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/singularity/config"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	singularityconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/singularity/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal/sandbox"
 )
 
 // TestTheImageIsToldAsWritten verifies that images returns the expanded reference for runtime use and the unexpanded setting for display.

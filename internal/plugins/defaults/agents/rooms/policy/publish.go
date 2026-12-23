@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Outcome reason constants written to host events.

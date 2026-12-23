@@ -8,10 +8,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	securityconfig "github.com/lotekrelay/icebath/v2/internal/security/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // remind is the minimum interval between repeated notifications for the same finding.

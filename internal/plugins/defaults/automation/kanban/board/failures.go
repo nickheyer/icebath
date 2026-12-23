@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	kanbanconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Ending describes the outcome of a worker attempt finalized by the dispatcher.

@@ -10,10 +10,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	devicev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	devicev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/device/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 // Results a device="user" call gets when nothing may run on the user's computer.

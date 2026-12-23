@@ -7,7 +7,7 @@
 package googlemeetv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1642,8 +1642,8 @@ const file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDesc = "" +
 	"\x06SignIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12q\n" +
 	"\bSignedIn\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
 	"\aSignOut\x12-.icebath.plugins.googlemeet.v1.ProfileRequest\x1a-.icebath.plugins.googlemeet.v1.SignInResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12q\n" +
-	"\aCommand\x12-.icebath.plugins.googlemeet.v1.CommandRequest\x1a..icebath.plugins.googlemeet.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x9f\x02\n" +
-	"!com.icebath.plugins.googlemeet.v1B\x0fGooglemeetProtoP\x01ZRgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1;googlemeetv1\xa2\x02\x03IPG\xaa\x02\x1dIcebath.Plugins.Googlemeet.V1\xca\x02\x1dIcebath\\Plugins\\Googlemeet\\V1\xe2\x02)Icebath\\Plugins\\Googlemeet\\V1\\GPBMetadata\xea\x02 Icebath::Plugins::Googlemeet::V1b\x06proto3"
+	"\aCommand\x12-.icebath.plugins.googlemeet.v1.CommandRequest\x1a..icebath.plugins.googlemeet.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa0\x02\n" +
+	"!com.icebath.plugins.googlemeet.v1B\x0fGooglemeetProtoP\x01ZSgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1;googlemeetv1\xa2\x02\x03IPG\xaa\x02\x1dIcebath.Plugins.Googlemeet.V1\xca\x02\x1dIcebath\\Plugins\\Googlemeet\\V1\xe2\x02)Icebath\\Plugins\\Googlemeet\\V1\\GPBMetadata\xea\x02 Icebath::Plugins::Googlemeet::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_googlemeet_v1_googlemeet_proto_rawDescOnce sync.Once

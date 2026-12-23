@@ -13,8 +13,8 @@ import (
 	"github.com/rs/zerolog"
 	"modernc.org/sqlite"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // logLines captures warning logs emitted by the store for files or sessions under test.

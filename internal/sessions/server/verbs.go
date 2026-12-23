@@ -14,17 +14,17 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions/export"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/export"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/rpcerr"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs runs /storage and /search with the work the SessionService handlers do and answers with the lines their streams send, so a

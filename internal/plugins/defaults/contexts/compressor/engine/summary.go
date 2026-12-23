@@ -21,16 +21,16 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (

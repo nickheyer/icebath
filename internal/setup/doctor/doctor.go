@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/setup"
-	"github.com/nickheyer/icebath/v2/pkg/firstrun"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/setup"
+	"github.com/lotekrelay/icebath/v2/pkg/firstrun"
 )
 
 type checks struct {

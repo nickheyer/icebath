@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // enterable reports whether path resolves to an existing directory searchable by this process.

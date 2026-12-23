@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/config/remote"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config/remote"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 func TestSaveEnvRefusesMasksAndKeepsNonCredentialUnicode(t *testing.T) {

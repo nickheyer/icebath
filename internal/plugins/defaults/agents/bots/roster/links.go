@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Linked returns the bots a relaying client reaches on its other connections, each addressed by the shortest target that names it here

@@ -5,9 +5,9 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	anthropicconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // Subscription signs in with a Claude Pro or Max subscription: the browser opens the link the sign-in sends, and the user pastes back the

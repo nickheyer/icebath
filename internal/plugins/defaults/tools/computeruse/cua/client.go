@@ -13,7 +13,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
 )
 
 // errClosed indicates the cua-driver MCP transport stream has closed.

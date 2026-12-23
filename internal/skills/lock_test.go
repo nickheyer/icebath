@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // testScope creates a Scope backed by a fresh profile with default skills config.

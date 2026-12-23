@@ -19,7 +19,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // MediaLimit mirrors the connector's media store cap, so an oversized file fails here instead of after an upload.
@@ -29,7 +29,7 @@ const MediaLimit = 25 << 20
 const mediaWait = 30 * time.Second
 
 // mediaAgent identifies media requests; some public hosts refuse a default client user agent.
-const mediaAgent = "icebath-connector/1 (+https://github.com/nickheyer/icebath)"
+const mediaAgent = "icebath-connector/1 (+https://github.com/lotekrelay/icebath)"
 
 // uploadDelays are the waits before each extra upload attempt. A transient hop failure usually clears within seconds, and a dropped
 // attachment is worse than a short wait.

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Transport exchanges JSON-RPC messages with an MCP server.

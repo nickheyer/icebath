@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 type checks struct {

@@ -3,8 +3,8 @@ package contexts
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Close returns an assistant closing message when messages end with a tool result, preventing a subsequent user turn from directly following a tool message.

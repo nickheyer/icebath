@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // toolPart normalizes an MCP server name to Claude Code's tool-name segment format.

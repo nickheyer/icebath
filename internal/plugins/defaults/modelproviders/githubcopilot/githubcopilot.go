@@ -1,10 +1,10 @@
 package githubcopilot
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/provider"
 )
 
 func Register(registries *plugins.Registries) {

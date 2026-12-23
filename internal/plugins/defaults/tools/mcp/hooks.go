@@ -1,8 +1,8 @@
 package mcp
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
 )
 
 // registerHooks registers MCP hook emission sites for inspection by hooks UI and doctor.

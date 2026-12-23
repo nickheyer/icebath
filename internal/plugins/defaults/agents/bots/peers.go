@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // needs guards against removing peers with in-flight bot messages and advertises required peer bot routes.

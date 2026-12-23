@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	designconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Releases is the default base URL for engine downloads, overridable via IMPECCABLE_DOWNLOAD_BASE.

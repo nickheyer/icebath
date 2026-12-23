@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Least is the minimum Codex version supported by the app server protocol.

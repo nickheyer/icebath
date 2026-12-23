@@ -1,10 +1,10 @@
 package minimax
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/minimax/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/minimax/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/minimax/provider"
 )
 
 func Register(registries *plugins.Registries) {

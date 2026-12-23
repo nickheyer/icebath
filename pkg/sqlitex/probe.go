@@ -13,7 +13,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // HeaderSize is the byte length of the SQLite database file header.

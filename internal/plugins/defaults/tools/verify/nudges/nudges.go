@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	verifyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
+	verifyconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/config"
 )
 
 // Reminder trigger modes.

@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cast"
 
-	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	approvalsconfig "github.com/lotekrelay/icebath/v2/internal/approvals/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Allowlist entry kinds, listed in display order (each group sorted alphabetically).

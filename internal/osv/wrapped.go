@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 // Maximum nesting depth of wrappers and shells scanned for package runners.

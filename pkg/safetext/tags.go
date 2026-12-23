@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // tags matches valid emoji tag sequences in group 1 or standalone Unicode TAG characters, compiled on first use.

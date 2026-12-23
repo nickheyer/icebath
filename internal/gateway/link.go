@@ -20,14 +20,14 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/logx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/logx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Connection states for a profile app.

@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	memoryconfig "github.com/lotekrelay/icebath/v2/internal/memory/config"
 )
 
 func Register(cfg *config.Config) {

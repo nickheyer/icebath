@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	doctorconfig "github.com/nickheyer/icebath/v2/internal/doctor/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	doctorconfig "github.com/lotekrelay/icebath/v2/internal/doctor/config"
 )
 
 // planned returns the names of checks, in order.

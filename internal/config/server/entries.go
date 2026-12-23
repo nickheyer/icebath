@@ -11,9 +11,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // writing is one request that writes settings: the profile it writes, the language its refusals are said in, the unit a bare number

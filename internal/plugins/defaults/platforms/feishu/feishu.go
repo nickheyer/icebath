@@ -1,10 +1,10 @@
 package feishu
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/feishu/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/feishu/tools"
 )
 
 // Register registers the Feishu/Lark platform plugin (WebSocket or webhook events, chat/document replies, and doc/comment tools).

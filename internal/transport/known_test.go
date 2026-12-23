@@ -4,8 +4,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // pricedHost is a test Knower stub with preconfigured per-route image token costs that records queries.

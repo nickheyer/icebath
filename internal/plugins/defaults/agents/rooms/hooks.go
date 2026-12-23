@@ -1,8 +1,8 @@
 package rooms
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
 )
 
 // Registers hook emission sites used by rooms for the hook listings and doctor.

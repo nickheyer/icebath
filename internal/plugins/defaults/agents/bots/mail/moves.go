@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Lease is the claim duration for an active delivery, renewed periodically while processing.

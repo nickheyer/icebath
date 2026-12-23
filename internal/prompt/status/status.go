@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // kinds maps prompt threat sources to singular display nouns in report order.

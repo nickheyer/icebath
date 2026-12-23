@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/workers"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // Runtime lineage resolution and orphan execution retirement helpers. A terminal transition calls

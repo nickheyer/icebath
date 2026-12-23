@@ -14,12 +14,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/piper/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech/sherpa"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 func Register(registry *speech.Registry) {

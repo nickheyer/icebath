@@ -5,8 +5,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/botdesktop"
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/botdesktop"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // screens propagates Bot Desktop status and lease updates to active profile runs.

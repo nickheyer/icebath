@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/diagnostics"
-	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/diagnostics"
+	diagnosticsconfig "github.com/lotekrelay/icebath/v2/internal/diagnostics/config"
+	"github.com/lotekrelay/icebath/v2/internal/status"
 )
 
 const mebibyte = 1 << 20

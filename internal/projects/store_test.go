@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Verify Filed matches unarchived projects case-insensitively and returns false when projects.json is unreadable.

@@ -15,9 +15,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	smsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/sms/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	smsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/sms/config"
 )
 
 // fake is a test Twilio server that records outgoing messages.

@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 )
 
 // labelMost caps a chat name, topic or display name shown to the agent, so no label can carry a long instruction.

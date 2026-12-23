@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Heard delivers a prompt-scanner finding as a session notice for non-tool sources when the session is active in this server.

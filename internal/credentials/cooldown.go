@@ -8,7 +8,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Model cooldown durations: entitlement denials persist until manual reset, while rate-limit windows are capped at 8 days.

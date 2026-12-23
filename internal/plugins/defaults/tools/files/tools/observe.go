@@ -1,6 +1,6 @@
 package tools
 
-import "github.com/nickheyer/icebath/v2/internal/tools"
+import "github.com/lotekrelay/icebath/v2/internal/tools"
 
 // Ran resets consecutive read/search counters and clears dedup/missing caches when an external provider executes a tool.
 func (r *registrant) Ran(call *tools.Call) {

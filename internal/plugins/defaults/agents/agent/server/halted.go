@@ -1,9 +1,9 @@
 package server
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // stoppedTold tells the session its reply was stopped and why. The words are kept with the session's notices like any notice, and

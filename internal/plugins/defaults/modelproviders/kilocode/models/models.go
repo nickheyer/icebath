@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	kilocodeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	kilocodeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Extra metadata keys stored on Kilo Code model rows.

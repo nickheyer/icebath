@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestScreenshotMetricsReadOnlyHeaders verifies that screenshots with boxes that make the AVIF reader panic keep the dimensions the driver

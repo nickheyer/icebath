@@ -19,13 +19,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	"github.com/nickheyer/icebath/v2/internal/transport/chat"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/transport/chat"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.

@@ -20,10 +20,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/skills/snapshots"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/skills/snapshots"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // blobGrace is how long unreferenced blobs are retained before garbage collection to protect in-flight writes.

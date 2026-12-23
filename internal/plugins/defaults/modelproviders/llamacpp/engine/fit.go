@@ -17,8 +17,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Approximate memory bandwidth in GB/s for discrete GPU, unified memory, the CPU engine, and spilled system RAM. The CPU engine decodes at

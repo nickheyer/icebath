@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // shortRoot returns a new private folder with a short path, which the test points XDG_RUNTIME_DIR at so the fallback folders of its

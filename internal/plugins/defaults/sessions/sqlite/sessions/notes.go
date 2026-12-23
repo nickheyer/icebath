@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 func (s *store) Note(ctx context.Context, id string, after int64, text string) error {

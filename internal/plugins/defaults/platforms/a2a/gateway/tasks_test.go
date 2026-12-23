@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	a2aconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
 )
 
 // TestAdmitLetsOneOfManyResendsRun verifies that concurrent admissions of the same inbound message create exactly one task, and every

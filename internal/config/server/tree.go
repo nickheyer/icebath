@@ -4,10 +4,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // tree fills in what response, a whole List answer for cfg's profile, says about the section tree. Each setting gets the section it is

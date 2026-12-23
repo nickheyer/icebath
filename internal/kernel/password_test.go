@@ -11,12 +11,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 )
 
 // TestADedicatedServerTakesThePasswordItsEnvironmentGives verifies, through the whole server a program runs in its own process, that

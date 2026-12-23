@@ -22,12 +22,12 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 //go:embed Dockerfile
@@ -40,7 +40,7 @@ const Image = "localhost/icebath-sandbox:desktop"
 const DigestLabel = "app.icebath.sandbox.dockerfile"
 
 // Repository hosts published multi-arch sandbox images tagged by Dockerfile digest.
-const Repository = "ghcr.io/nickheyer/icebath-sandbox"
+const Repository = "ghcr.io/lotekrelay/icebath-sandbox"
 
 // Maximum duration for building the sandbox image.
 const buildTimeout = 45 * time.Minute

@@ -3,11 +3,11 @@ package doctor
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	relayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/config"
-	relayserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/server"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	relayconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/relay/config"
+	relayserver "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/relay/server"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type checks struct {

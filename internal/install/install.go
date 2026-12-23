@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // StampName is the key=value metadata file written by the installer into the install directory (repeated keys represent lists).

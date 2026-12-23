@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Unusable validates the configured values for keys and returns an error for the first invalid setting, or nil if all are valid.

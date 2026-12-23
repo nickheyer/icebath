@@ -1,8 +1,8 @@
 package provider
 
 import (
-	nvidiaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	nvidiaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct{}

@@ -17,15 +17,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	hostconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/worktrees"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	lex "github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	hostconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/worktrees"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 const description = `Run shell commands on the OS/shell/backend named in your environment section. The working directory, files and exported variables persist between calls: activate a virtualenv or export once, not before every command.

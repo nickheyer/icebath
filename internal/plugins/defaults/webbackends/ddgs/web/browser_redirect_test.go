@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // TestEngineRedirectsStayOffPrivateAddresses verifies that same-origin redirects succeed while cross-origin redirects to loopback are blocked before dialing.

@@ -20,12 +20,12 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	wecomconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	wecomconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // maxPost bounds incoming WeCom callback HTTP request bodies.

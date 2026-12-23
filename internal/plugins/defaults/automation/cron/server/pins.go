@@ -6,13 +6,13 @@ import (
 	"os"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/outages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // pinning stores the provider and model registries used to resolve and validate pinned job models.

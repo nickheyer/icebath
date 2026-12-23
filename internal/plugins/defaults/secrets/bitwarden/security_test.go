@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
-	bitwardenpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
-	bitwardensecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	bitwardenconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	bitwardenpackages "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
+	bitwardensecrets "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
 )
 
 func bitwardenSecurityFixture(t *testing.T, binDir string) (*config.Config, checks) {

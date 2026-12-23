@@ -3,10 +3,10 @@ package computeruse
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
 )
 
 type left struct {

@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	internalserver "github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webhooksconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	internalserver "github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // TestHoldsReportsUnreadFolderAndCount verifies that Holds names the held folder when an unread event exists and uses the plain text when none does.

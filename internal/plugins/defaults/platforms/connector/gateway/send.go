@@ -9,10 +9,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	connectorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	connectorconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
 )
 
 // linked matches a raw URL, a Slack mrkdwn link or a Markdown link. It is permissive on purpose: a false positive costs one fresh

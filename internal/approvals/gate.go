@@ -11,19 +11,19 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	installer "github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	approvalsconfig "github.com/lotekrelay/icebath/v2/internal/approvals/config"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/detect"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	installer "github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // reader creates a command detector configured for cfg, for commands that start in a fresh shell.

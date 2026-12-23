@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/memlock"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/memlock"
 )
 
 func TestAnAnswerIsOwedBeforeItsSendAndPaidOnceTaken(t *testing.T) {

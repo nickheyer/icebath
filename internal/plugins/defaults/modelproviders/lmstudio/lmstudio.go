@@ -2,12 +2,12 @@
 package lmstudio
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/loader"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/provider"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/loader"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/status"
 )
 
 func Register(registries *plugins.Registries) {

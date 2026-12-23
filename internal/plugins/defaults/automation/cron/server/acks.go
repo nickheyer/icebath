@@ -3,9 +3,9 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	cronv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	cronv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/cron/v1"
 )
 
 // incidentRecord converts an incident into its protobuf representation.

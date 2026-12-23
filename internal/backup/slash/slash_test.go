@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	backupserver "github.com/nickheyer/icebath/v2/internal/backup/server"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	backupserver "github.com/lotekrelay/icebath/v2/internal/backup/server"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // profiles is the profile store of the settings folder under test.

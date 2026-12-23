@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	mediacacheconfig "github.com/nickheyer/icebath/v2/internal/mediacache/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	mediacacheconfig "github.com/lotekrelay/icebath/v2/internal/mediacache/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // picture builds a synthetic PNG byte slice of size bytes.

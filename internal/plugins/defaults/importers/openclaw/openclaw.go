@@ -1,10 +1,10 @@
 package openclaw
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	openclawconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/importers/openclaw/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/importers/openclaw/migrate"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/importers/openclaw/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	openclawconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/importers/openclaw/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/importers/openclaw/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/importers/openclaw/sessions"
 )
 
 func Register(registries *plugins.Registries) {

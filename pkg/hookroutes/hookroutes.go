@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/hooksig"
+	"github.com/lotekrelay/icebath/v2/pkg/hooksig"
 )
 
 // NoAuth disables signature verification on loopback-only webhook routes.

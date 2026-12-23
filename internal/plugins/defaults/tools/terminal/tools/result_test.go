@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // leased returns a local backend lease for testing.

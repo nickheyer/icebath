@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	meetconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
 )
 
 // Told contains the result of a local or peer Meet command.

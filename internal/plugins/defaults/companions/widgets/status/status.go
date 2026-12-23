@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	widgetsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/service"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	widgetsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/service"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type report struct {

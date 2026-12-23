@@ -6,11 +6,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	slackgateway "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/gateway"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	slackv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/slack/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	slackgateway "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/slack/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	slackv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/slack/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // experienceOf returns the manifest's experience for the wire experience, and whether the wire value is known.

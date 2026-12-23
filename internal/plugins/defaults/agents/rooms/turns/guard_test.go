@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/approvals"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // guardRefusal is the error returned when the room's member check rejects a message during admission or claim.

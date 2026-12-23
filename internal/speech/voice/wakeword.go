@@ -3,10 +3,10 @@ package voice
 import (
 	"cmp"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
-	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	surfaces "github.com/lotekrelay/icebath/v2/internal/surface"
+	speechv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // arm takes the wake-word listener of this computer for the conversation: on the client's own stream, on the microphone voice mode

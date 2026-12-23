@@ -11,11 +11,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/launch"
-	"github.com/nickheyer/icebath/v2/internal/profile/home"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
+	"github.com/lotekrelay/icebath/v2/internal/profile/home"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Startup watchdog lease duration and renewal interval for directory ownership walks.

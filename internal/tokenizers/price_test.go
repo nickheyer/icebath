@@ -4,12 +4,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	tokenize "github.com/lotekrelay/icebath/v2/pkg/tokenizers"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/chat"
 )
 
 // wordTokenizer counts one token per whitespace-separated word.

@@ -5,12 +5,12 @@ import (
 	"context"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/setup"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/pkg/firstrun"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/setup"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/pkg/firstrun"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type steps struct {

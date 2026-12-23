@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 )
 
 // Shared chat app access settings across all apps.

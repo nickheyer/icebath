@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	extensionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/v1"
 )
 
 // Size, in character cells, of the text a widget's slash command answers with: the server's own reply, sized as a chat message reads.

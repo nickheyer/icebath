@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	cuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	computerusev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Permission states by their short names.

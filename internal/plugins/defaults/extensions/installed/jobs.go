@@ -5,9 +5,9 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 type blueprints struct {

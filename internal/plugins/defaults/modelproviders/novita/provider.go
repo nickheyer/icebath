@@ -1,8 +1,8 @@
 package novita
 
 import (
-	novitaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/novita/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	novitaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/novita/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct{}

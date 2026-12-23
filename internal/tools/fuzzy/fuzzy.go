@@ -11,8 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/diff"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/tools/diff"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // NoMatch is the error message returned when old_string does not match anywhere in the file.

@@ -16,14 +16,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	openaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	openaiprovider "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/openai/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/openai/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/compatible"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.

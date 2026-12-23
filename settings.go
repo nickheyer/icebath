@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
 )
 
 // The waits a client uses when the program gives it no wait, which the client process's environment may set in milliseconds.

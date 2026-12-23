@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 // TestSeatHoldsTheHandleGrammarClientsAreTold verifies that Seat accepts exactly the handles that IDPattern, MaxID and Reserved

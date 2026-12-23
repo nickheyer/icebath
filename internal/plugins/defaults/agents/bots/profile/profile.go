@@ -3,10 +3,10 @@ package profile
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // registrant updates shared bot messages and notifies the relay when profiles are created, renamed, or deleted.

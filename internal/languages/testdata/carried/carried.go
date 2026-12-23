@@ -1,7 +1,7 @@
 // Package carried says the words of a program that runs an icebath server in its own process and carries catalogs for them
 package carried
 
-import "github.com/nickheyer/icebath/v2/pkg/lang"
+import "github.com/lotekrelay/icebath/v2/pkg/lang"
 
 // Welcome greets someone by name
 func Welcome(l *lang.Language, name string) string {

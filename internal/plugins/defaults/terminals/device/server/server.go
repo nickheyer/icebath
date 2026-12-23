@@ -7,10 +7,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/device/bridge"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	devicev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1/devicev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/device/bridge"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	devicev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/device/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/device/v1/devicev1connect"
 )
 
 type service struct {

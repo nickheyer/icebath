@@ -11,16 +11,16 @@ import (
 	"connectrpc.com/connect/v2/connectinprocess"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/browser"
-	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	browsertools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/tools"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	browserv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/browser"
+	browserconfig "github.com/lotekrelay/icebath/v2/internal/browser/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	browsertools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/tools"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	browserv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/browser/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
 )
 
 // hostable starts an in-process BrowserService for a fresh default profile whose hosted tenant setting is known, and returns its client

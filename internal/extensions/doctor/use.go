@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Idle window before reporting unused extension grants.

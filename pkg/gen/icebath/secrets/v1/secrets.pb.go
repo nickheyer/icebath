@@ -7,7 +7,7 @@
 package secretsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1386,8 +1386,8 @@ const file_icebath_secrets_v1_secrets_proto_rawDesc = "" +
 	"\x06Rename\x12!.icebath.secrets.v1.RenameRequest\x1a\".icebath.secrets.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
 	"\aReorder\x12\".icebath.secrets.v1.ReorderRequest\x1a\".icebath.secrets.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12X\n" +
 	"\x06Forget\x12!.icebath.secrets.v1.ForgetRequest\x1a\".icebath.secrets.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12[\n" +
-	"\aPreview\x12\".icebath.secrets.v1.PreviewRequest\x1a#.icebath.secrets.v1.PreviewResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xd6\x01\n" +
-	"\x16com.icebath.secrets.v1B\fSecretsProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1;secretsv1\xa2\x02\x03ISX\xaa\x02\x12Icebath.Secrets.V1\xca\x02\x12Icebath\\Secrets\\V1\xe2\x02\x1eIcebath\\Secrets\\V1\\GPBMetadata\xea\x02\x14Icebath::Secrets::V1b\x06proto3"
+	"\aPreview\x12\".icebath.secrets.v1.PreviewRequest\x1a#.icebath.secrets.v1.PreviewResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xd7\x01\n" +
+	"\x16com.icebath.secrets.v1B\fSecretsProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1;secretsv1\xa2\x02\x03ISX\xaa\x02\x12Icebath.Secrets.V1\xca\x02\x12Icebath\\Secrets\\V1\xe2\x02\x1eIcebath\\Secrets\\V1\\GPBMetadata\xea\x02\x14Icebath::Secrets::V1b\x06proto3"
 
 var (
 	file_icebath_secrets_v1_secrets_proto_rawDescOnce sync.Once

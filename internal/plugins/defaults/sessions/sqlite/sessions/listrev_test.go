@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // listProbe sets the lock-wait timeout used by session list watcher probes (upstream busy_timeout_s=0.05).

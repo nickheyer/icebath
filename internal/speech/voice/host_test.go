@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	speechv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1"
 )
 
 // fakeEngine registers a wake engine that hands out the hotwords of next in order, so a test controls each listener it starts.

@@ -3,7 +3,7 @@ package signins
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
 )
 
 // TestListenOpensTheFlowsOwnLoopbackListener verifies that the listener an extension asks for is opened through the flow's prompter,

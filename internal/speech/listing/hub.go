@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // File describes a downloadable file listed in a Hugging Face repository or GitHub release.

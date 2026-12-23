@@ -5,11 +5,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // steps passes the progress of a package install on as install steps.

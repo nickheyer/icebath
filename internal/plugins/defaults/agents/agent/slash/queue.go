@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // Subcommands of /queue that manage queued messages rather than enqueuing text.

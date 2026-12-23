@@ -3,7 +3,7 @@ package heif
 import (
 	"math"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/hevc"
+	"github.com/lotekrelay/icebath/v2/internal/heic/hevc"
 )
 
 type track struct {

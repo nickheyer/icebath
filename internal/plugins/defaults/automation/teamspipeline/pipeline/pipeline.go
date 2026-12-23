@@ -20,17 +20,17 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/msgraph"
-	pipelineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/msgraph"
+	pipelineconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/teamspipeline/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	graph "github.com/lotekrelay/icebath/v2/pkg/msgraph"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Source is the runner delivery source identifier for Teams meeting summaries.

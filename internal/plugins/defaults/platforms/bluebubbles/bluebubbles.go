@@ -1,10 +1,10 @@
 package bluebubbles
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/gateway"
 )
 
 // Register registers the BlueBubbles (iMessage) platform, its configuration, and its guided setup checks.

@@ -9,17 +9,17 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	curatorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/server"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	coreserver "github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	curatorconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/curator/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/curator/server"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	coreserver "github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // curating returns /curator over a settings folder of the test's own holding the agent-made skill notes-a, a function reporting

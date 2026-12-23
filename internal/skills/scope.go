@@ -15,10 +15,10 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Scope holds profile configuration, working directory, platform, tools, and callbacks for skill operations.

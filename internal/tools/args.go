@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // Root keywords under which properties and required no longer enumerate a tool's argument set.

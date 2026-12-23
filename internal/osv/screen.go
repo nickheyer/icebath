@@ -10,9 +10,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	osvconfig "github.com/nickheyer/icebath/v2/internal/osv/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	osvconfig "github.com/lotekrelay/icebath/v2/internal/osv/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Named pairs a package specifier with the launcher command and ecosystem used to parse it.

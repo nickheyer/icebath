@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/skills/pending"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	hub "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/skills/pending"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Endpoint that any GitHub token can query without consuming rate-limit quota

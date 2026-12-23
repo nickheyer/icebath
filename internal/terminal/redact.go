@@ -1,10 +1,10 @@
 package terminal
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Redact masks profile values and secrets in command output unless redaction is disabled and force is false.

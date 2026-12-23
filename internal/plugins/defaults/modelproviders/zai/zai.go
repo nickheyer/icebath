@@ -1,10 +1,10 @@
 package zai
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	zaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/zai/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	zaiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/zai/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/zai/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/zai/provider"
 )
 
 func Register(registries *plugins.Registries) {

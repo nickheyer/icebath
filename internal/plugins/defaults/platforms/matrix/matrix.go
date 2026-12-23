@@ -1,10 +1,10 @@
 package matrix
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/matrix/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/matrix/tools"
 )
 
 // Registers Matrix config, the homeserver sync gateway, and the room management tools.

@@ -1,10 +1,10 @@
 package rooms
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // Registers the room turn runtime, peer sync pump, and runner delivery target with the runner host.

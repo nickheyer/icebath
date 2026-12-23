@@ -3,9 +3,9 @@ package slash
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	trajectoriesserver "github.com/nickheyer/icebath/v2/internal/trajectories/server"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	trajectoriesserver "github.com/lotekrelay/icebath/v2/internal/trajectories/server"
 )
 
 type commands struct {

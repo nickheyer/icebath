@@ -7,7 +7,7 @@
 package debugv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -740,9 +740,9 @@ const file_icebath_debug_v1_debug_proto_rawDesc = "" +
 	"\aCollect\x12 .icebath.debug.v1.CollectRequest\x1a!.icebath.debug.v1.CollectResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Q\n" +
 	"\x05Share\x12\x1e.icebath.debug.v1.ShareRequest\x1a\x1f.icebath.debug.v1.ShareResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12T\n" +
 	"\x06Delete\x12\x1f.icebath.debug.v1.DeleteRequest\x1a .icebath.debug.v1.DeleteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
-	"\aPending\x12 .icebath.debug.v1.PendingRequest\x1a!.icebath.debug.v1.PendingResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc6\x01\n" +
+	"\aPending\x12 .icebath.debug.v1.PendingRequest\x1a!.icebath.debug.v1.PendingResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc7\x01\n" +
 	"\x14com.icebath.debug.v1B\n" +
-	"DebugProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/debug/v1;debugv1\xa2\x02\x03IDX\xaa\x02\x10Icebath.Debug.V1\xca\x02\x10Icebath\\Debug\\V1\xe2\x02\x1cIcebath\\Debug\\V1\\GPBMetadata\xea\x02\x12Icebath::Debug::V1b\x06proto3"
+	"DebugProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/debug/v1;debugv1\xa2\x02\x03IDX\xaa\x02\x10Icebath.Debug.V1\xca\x02\x10Icebath\\Debug\\V1\xe2\x02\x1cIcebath\\Debug\\V1\\GPBMetadata\xea\x02\x12Icebath::Debug::V1b\x06proto3"
 
 var (
 	file_icebath_debug_v1_debug_proto_rawDescOnce sync.Once

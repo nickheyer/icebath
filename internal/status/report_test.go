@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // feeds reports a section a feature names for itself, with a title of its own, and a row in a standard section.

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/heif"
-	"github.com/nickheyer/icebath/v2/internal/heic/hevc"
+	"github.com/lotekrelay/icebath/v2/internal/heic/heif"
+	"github.com/lotekrelay/icebath/v2/internal/heic/hevc"
 )
 
 // planes holds the decoded sample planes (Y, Cb, Cr) widened to 16 bits along with each plane's width.

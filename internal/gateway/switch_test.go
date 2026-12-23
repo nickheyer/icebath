@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/memlock"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/memlock"
 )
 
 // topicApp is a platform with topic tables enabled in the session store.

@@ -1,9 +1,9 @@
 package rooms
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
 type kept struct {

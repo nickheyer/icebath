@@ -1,16 +1,16 @@
 package googlemeet
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/api"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/tools"
 )
 
 // Register registers the Google Meet plugin: agent tools, /meet command, HTTP API, runner, peer routes, and lifecycle hooks.

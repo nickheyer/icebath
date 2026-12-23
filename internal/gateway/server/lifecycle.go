@@ -1,8 +1,8 @@
 package server
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // Offers names the sessions-only mode of this server in capability negotiation, so a window attached to it runs the schedules and chat

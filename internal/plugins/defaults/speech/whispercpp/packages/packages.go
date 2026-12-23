@@ -5,8 +5,8 @@ import (
 	_ "embed"
 	"fmt"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	whispercppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	whispercppconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/whispercpp/config"
 )
 
 // WhisperCpp is the package ID for the whisper.cpp CLI.

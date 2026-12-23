@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
-	"github.com/nickheyer/icebath/v2/pkg/registry"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	uninstallconfig "github.com/lotekrelay/icebath/v2/internal/uninstall/config"
+	"github.com/lotekrelay/icebath/v2/pkg/registry"
 )
 
 // DefaultProfile is the built-in profile name that cannot be deleted.

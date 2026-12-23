@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // sleeping stands for the extensions of a profile: one turned off brings a server called dormant, and an active one brings a server called

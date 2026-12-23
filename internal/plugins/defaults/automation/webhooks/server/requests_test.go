@@ -10,8 +10,8 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webhooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webhooksv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
 )
 
 // counting is a webhook kind that keeps subscriptions Renew refreshes, counting each renewal.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // invalidParams fails the test unless err is an invalid_params refusal for field.

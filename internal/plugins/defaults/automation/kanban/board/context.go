@@ -13,10 +13,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Context rendering budgets to cap history, comments, and field lengths.

@@ -4,13 +4,13 @@ import (
 	"cmp"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/codeassist"
-	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
-	googlecredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/credentials"
-	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/codeassist"
+	googleconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
+	googlecredentials "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/credentials"
+	promptconfig "github.com/lotekrelay/icebath/v2/internal/prompt/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 var (

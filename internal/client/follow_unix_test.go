@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // A channel that does not answer counts as the host a client attached to only while the registry records that host's process. The

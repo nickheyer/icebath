@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	raftconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/config"
-	raftterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/terminal"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	raftconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/raft/config"
+	raftterminal "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/raft/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // rig bundles test config, hooks, terminals, and the Raft platform.

@@ -11,15 +11,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	doctorserver "github.com/nickheyer/icebath/v2/internal/doctor/server"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/slash/views"
-	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	doctorserver "github.com/lotekrelay/icebath/v2/internal/doctor/server"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash/views"
+	extensionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs handles /extensions slash commands, caching pending review tokens for two-step confirmation.

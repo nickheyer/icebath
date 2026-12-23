@@ -8,16 +8,16 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	localconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/local/config"
-	localterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/local/terminal"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	workspacev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/workspace/v1"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	localconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/local/config"
+	localterminal "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/local/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	workspacev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/workspace/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // TestRenameSentAgainRenamesOnce verifies that Rename sent again with the request ID of an earlier request answers with the path that

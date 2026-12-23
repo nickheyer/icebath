@@ -10,14 +10,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs implements /kanban slash commands and RPC command handlers against board stores.

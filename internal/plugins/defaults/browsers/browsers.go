@@ -1,10 +1,10 @@
 package browsers
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/browsers/browserbase"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/browsers/browseruse"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/browsers/browserbase"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/browsers/browseruse"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/firecrawl"
 )
 
 // Register registers the cloud browser providers in auto-detection priority order.

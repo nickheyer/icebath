@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Owed represents a pending remote seat grant revocation queued for retry until acknowledged or expired.

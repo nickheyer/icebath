@@ -4,9 +4,9 @@ import (
 	"slices"
 	"testing"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestSendersAnswerForAChatSenderByTheirChatAsItIsNow verifies what the gateway answers for a command a chat sender scheduled: the

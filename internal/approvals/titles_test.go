@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
+	approvalsconfig "github.com/lotekrelay/icebath/v2/internal/approvals/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // TestSessionChoicesTakeTheTitlesOfTheModeSetting verifies that the modes a session may take carry the titles the options of the

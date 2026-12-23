@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // TestRemedyText verifies round-trip parsing of remedy strings and rejection of invalid syntax.

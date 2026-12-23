@@ -3,9 +3,9 @@ package service
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/mistral/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/mistral/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/compatible"
 )
 
 // direct resolves Mistral speech to text for a client calling the service itself through its OpenAI-compatible transcription route.

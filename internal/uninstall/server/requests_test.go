@@ -14,11 +14,11 @@ import (
 	"connectrpc.com/connect/v2/connectinprocess"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
-	uninstallv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1/uninstallv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
+	uninstallv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/uninstall/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/uninstall/v1/uninstallv1connect"
 )
 
 // profiles is a profile store over the folders of the profiles default and work in a temporary folder, which counts the profiles it

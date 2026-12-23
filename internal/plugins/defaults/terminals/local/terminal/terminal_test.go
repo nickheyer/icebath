@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
 )
 
 // Verify that told preserves unexpanded Cwd variable references and safeCwd handles them.

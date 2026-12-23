@@ -7,7 +7,7 @@
 package profilev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -4294,8 +4294,8 @@ const file_icebath_profile_v1_profile_proto_rawDesc = "" +
 	"\aAliases\x12\".icebath.profile.v1.AliasesRequest\x1a#.icebath.profile.v1.AliasesResponse\"\x03\x90\x02\x01\x12X\n" +
 	"\x06Settle\x12!.icebath.profile.v1.SettleRequest\x1a\".icebath.profile.v1.SettleResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
 	"\tElsewhere\x12$.icebath.profile.v1.ElsewhereRequest\x1a%.icebath.profile.v1.ElsewhereResponse\"\x03\x90\x02\x02\x12[\n" +
-	"\aPersona\x12\".icebath.profile.v1.PersonaRequest\x1a#.icebath.profile.v1.PersonaResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xd6\x01\n" +
-	"\x16com.icebath.profile.v1B\fProfileProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1;profilev1\xa2\x02\x03IPX\xaa\x02\x12Icebath.Profile.V1\xca\x02\x12Icebath\\Profile\\V1\xe2\x02\x1eIcebath\\Profile\\V1\\GPBMetadata\xea\x02\x14Icebath::Profile::V1b\x06proto3"
+	"\aPersona\x12\".icebath.profile.v1.PersonaRequest\x1a#.icebath.profile.v1.PersonaResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xd7\x01\n" +
+	"\x16com.icebath.profile.v1B\fProfileProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1;profilev1\xa2\x02\x03IPX\xaa\x02\x12Icebath.Profile.V1\xca\x02\x12Icebath\\Profile\\V1\xe2\x02\x1eIcebath\\Profile\\V1\\GPBMetadata\xea\x02\x14Icebath::Profile::V1b\x06proto3"
 
 var (
 	file_icebath_profile_v1_profile_proto_rawDescOnce sync.Once

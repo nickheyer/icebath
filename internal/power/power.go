@@ -15,10 +15,10 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	powerconfig "github.com/nickheyer/icebath/v2/internal/power/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	powerconfig "github.com/lotekrelay/icebath/v2/internal/power/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Background work categories recognized by power settings.

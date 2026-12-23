@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // glibcRelease matches the glibc version reported by getconf (glibc 2.39) or ldd (ldd (GNU libc) 2.39).

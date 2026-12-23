@@ -6,11 +6,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/footer"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/footer"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // unmaking hooks into finished file-writing tool calls to track unresolved failed edits per turn.

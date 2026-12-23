@@ -4,8 +4,8 @@ package packages
 import (
 	_ "embed"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	bundledconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/bundled/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	bundledconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/bundled/config"
 )
 
 //go:embed extras.json

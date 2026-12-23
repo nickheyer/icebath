@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // Register adds Sherpa settings. models returns options for available keyword spotting models.

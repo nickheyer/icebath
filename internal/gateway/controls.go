@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
 )
 
 // controls holds the state behind the chat controls people use from a chat: mute records per bot profile (mute.go), chat apps whose

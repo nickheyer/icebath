@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // ENOSPC and EDQUOT classify as CauseDisk, while permission errors do not.

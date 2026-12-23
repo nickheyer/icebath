@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
 )
 
 // Verifies that Told returns the raw written config value for configured programs and the resolved path for auto-detected programs.

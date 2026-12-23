@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/browser"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
-	camofoxtools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/tools"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/browser"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	camofoxconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/config"
+	camofoxtools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/tools"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestCamofoxSetsUpTheServer checks that /camofox saves the address of the Camofox server through what CamofoxService.Setup runs and

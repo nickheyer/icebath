@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Verifies that Carried maps each usage row onto its own route and splits unpriced and included calls.

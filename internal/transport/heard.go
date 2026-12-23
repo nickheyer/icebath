@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // heard indexes the error wording registered provider kinds declare, by the failure each piece reports.

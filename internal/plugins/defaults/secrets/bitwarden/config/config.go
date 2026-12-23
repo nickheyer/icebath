@@ -1,8 +1,8 @@
 package config
 
 import (
-	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	secretsconfig "github.com/lotekrelay/icebath/v2/internal/secrets/config"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
 )
 
 // Name is the Bitwarden store and its config section name.

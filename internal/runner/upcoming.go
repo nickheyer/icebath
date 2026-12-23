@@ -3,7 +3,7 @@ package runner
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Upcoming is implemented by registrants whose background services start work for a profile on their own, such as a loop or heartbeat

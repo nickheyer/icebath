@@ -17,10 +17,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/pkg/extensionsdk/wire"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // Test request headers: credentials, custom vendor header, and standard request-metadata headers.

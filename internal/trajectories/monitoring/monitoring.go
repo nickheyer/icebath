@@ -4,9 +4,9 @@ import (
 	"context"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/trajectories"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/trajectories"
 )
 
 // Event names for saved trajectories and finished compression jobs.

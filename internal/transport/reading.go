@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // ReadingClock measures server prompt-reading time from prefill progress events,

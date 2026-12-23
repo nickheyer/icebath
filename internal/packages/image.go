@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // DownloadsEnv specifies a directory of pre-fetched archives keyed by SHA-256 used instead of network downloads.

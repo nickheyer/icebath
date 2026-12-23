@@ -19,16 +19,16 @@ import (
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // origins maps internal credential origins to proto Origin values, and command-minted keys count as saved.

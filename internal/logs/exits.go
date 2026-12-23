@@ -12,11 +12,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/launch"
-	"github.com/nickheyer/icebath/v2/internal/running"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
+	"github.com/lotekrelay/icebath/v2/internal/running"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // exitsFile stores recent unexpected process exits, capped at exitsKept entries.

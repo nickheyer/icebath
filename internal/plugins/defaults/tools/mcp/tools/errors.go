@@ -12,9 +12,9 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // classify categorizes connection errors as permanent (non-retryable) or transient.

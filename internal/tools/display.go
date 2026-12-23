@@ -5,7 +5,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
 // ViewKind is the kind of result a tool call returns.

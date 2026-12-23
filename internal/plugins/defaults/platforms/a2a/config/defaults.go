@@ -5,9 +5,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/access"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 )
 
 // Shape defines A2A access rules: peers are authenticated by tokens and trusted-peer lists, so no pairing code is requested.

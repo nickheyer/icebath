@@ -10,13 +10,13 @@ import (
 	"github.com/daytona/clients/sdk-go/pkg/daytona"
 	"github.com/daytona/clients/sdk-go/pkg/types"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	daytonaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona/config"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	daytonaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/daytona/config"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal/sandbox"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 type registrant struct {

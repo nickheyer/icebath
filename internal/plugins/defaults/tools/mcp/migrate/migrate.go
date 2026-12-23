@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	"github.com/nickheyer/icebath/v2/internal/osv"
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/osv"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type landers struct {

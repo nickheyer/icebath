@@ -11,9 +11,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 )
 
 // TestAnAnswerToAReplacedSignInFindsItGone verifies what a client meets when a newer sign-in to the same provider replaces a sign-in

@@ -18,9 +18,9 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	qqconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/qqbot/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	qqconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/qqbot/config"
 )
 
 // fake simulates QQ's portal, REST API, and WebSocket gateway for tests.

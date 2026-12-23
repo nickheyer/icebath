@@ -5,13 +5,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
-	openrouterconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
-	openrouterprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/generation/shaping"
+	openrouterconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/openrouter/config"
+	openrouterprovider "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/openrouter/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // pickerLimit bounds model list fetches for pickers, settings, and tool schemas.

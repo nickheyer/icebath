@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	homeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	homeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
 )
 
 // TestTheAddressIsSaidAsWritten verifies that env-referenced URLs are resolved for requests while errors preserve the written placeholder.

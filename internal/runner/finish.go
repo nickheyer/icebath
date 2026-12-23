@@ -5,8 +5,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	runnerconfig "github.com/lotekrelay/icebath/v2/internal/runner/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Budgeting hands over what clamps the run drain of the stop in progress, such as launchd's live exit timeout, which a stop a signal

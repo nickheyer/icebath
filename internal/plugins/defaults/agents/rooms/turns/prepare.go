@@ -6,10 +6,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	roomsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // limits returns the configured discussion limits, widening the snapshot index capacity if needed.

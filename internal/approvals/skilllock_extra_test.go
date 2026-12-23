@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verify SkillLockIn maps sandbox paths through Exposure without text replacement, isolates host path env vars, uses POSIX separators

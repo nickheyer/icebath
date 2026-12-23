@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	hub "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 type landers struct {

@@ -8,7 +8,7 @@ import (
 	"math/bits"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/heif"
+	"github.com/lotekrelay/icebath/v2/internal/heic/heif"
 )
 
 // oriented returns gen2brain/avif's 512x512 test8.avif with its 19-byte colr property replaced by a

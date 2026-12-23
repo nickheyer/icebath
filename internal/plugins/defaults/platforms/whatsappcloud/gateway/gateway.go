@@ -15,12 +15,12 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	cloudconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsappcloud/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	cloudconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/whatsappcloud/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // WhatsApp Cloud API limits: 4,096 characters per text message, 1,024 per caption or interactive body, 3 reply buttons, and 10 list rows.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Clock controls when a profile's scheduled jobs fire, either via the built-in scheduler or an external trigger service.

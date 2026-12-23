@@ -1,16 +1,16 @@
 package webhooks
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/graph"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/graph"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/tools"
 )
 
 // Register wires up webhook configuration, HTTP ingress, Microsoft Graph subscriptions, the agent's webhook tool, and plugin services.

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Toolset is the toolset name for context-engine-provided model tools.

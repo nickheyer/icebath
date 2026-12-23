@@ -1,11 +1,11 @@
 package config
 
 import (
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	auxiliaryconfig "github.com/lotekrelay/icebath/v2/internal/auxiliary/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 func Register(cfg *config.Config) {

@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	webhooksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	webhooksconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // retryBase is the initial retry delay when settling a coalesced group hits a transient failure.

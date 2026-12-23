@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/acp"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	todotools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/todo/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/acp"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	todotools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/todo/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // registerAcp registers the ACP plan adapter for the todo tool.

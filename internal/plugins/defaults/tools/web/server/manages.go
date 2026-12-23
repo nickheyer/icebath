@@ -1,9 +1,9 @@
 package server
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1/webv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/web/v1/webv1connect"
 )
 
 // Manages names this service as the one that chooses the web search services and their plans.

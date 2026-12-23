@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import "github.com/lotekrelay/icebath/v2/internal/provider"
 
 // shape returns top-level reasoning parameters using ThinkingToggle when supported, otherwise ChatReasoning.
 func shape(call *provider.Call) (map[string]any, map[string]any) {

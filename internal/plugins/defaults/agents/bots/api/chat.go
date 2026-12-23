@@ -4,13 +4,13 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/api"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/server"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/api"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/server"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // BotChat answers a session create that names the Bot Session title for cfg's profile: it returns the Bot Session, created the way a

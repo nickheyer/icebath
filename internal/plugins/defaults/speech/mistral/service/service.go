@@ -17,12 +17,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/mistral/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/mistral/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/compatible"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // deadline is the timeout for a single Mistral API request.

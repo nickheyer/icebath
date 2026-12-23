@@ -7,9 +7,9 @@
 package agentv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	v11 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	v11 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/slash/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -22458,9 +22458,9 @@ const file_icebath_plugins_agent_v1_agent_proto_rawDesc = "" +
 	"\x12RemoveQuickCommand\x123.icebath.plugins.agent.v1.RemoveQuickCommandRequest\x1a4.icebath.plugins.agent.v1.RemoveQuickCommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12u\n" +
 	"\rPersonalities\x12..icebath.plugins.agent.v1.PersonalitiesRequest\x1a/.icebath.plugins.agent.v1.PersonalitiesResponse\"\x03\x90\x02\x01\x12\x7f\n" +
 	"\x0fSavePersonality\x120.icebath.plugins.agent.v1.SavePersonalityRequest\x1a1.icebath.plugins.agent.v1.SavePersonalityResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\x85\x01\n" +
-	"\x11RemovePersonality\x122.icebath.plugins.agent.v1.RemovePersonalityRequest\x1a3.icebath.plugins.agent.v1.RemovePersonalityResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf7\x01\n" +
+	"\x11RemovePersonality\x122.icebath.plugins.agent.v1.RemovePersonalityRequest\x1a3.icebath.plugins.agent.v1.RemovePersonalityResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf8\x01\n" +
 	"\x1ccom.icebath.plugins.agent.v1B\n" +
-	"AgentProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1;agentv1\xa2\x02\x03IPA\xaa\x02\x18Icebath.Plugins.Agent.V1\xca\x02\x18Icebath\\Plugins\\Agent\\V1\xe2\x02$Icebath\\Plugins\\Agent\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Agent::V1b\x06proto3"
+	"AgentProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1;agentv1\xa2\x02\x03IPA\xaa\x02\x18Icebath.Plugins.Agent.V1\xca\x02\x18Icebath\\Plugins\\Agent\\V1\xe2\x02$Icebath\\Plugins\\Agent\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Agent::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_agent_v1_agent_proto_rawDescOnce sync.Once

@@ -7,7 +7,7 @@
 package installv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1650,8 +1650,8 @@ const file_icebath_install_v1_install_proto_rawDesc = "" +
 	"\x04Stop\x12\x1f.icebath.install.v1.StopRequest\x1a .icebath.install.v1.StopResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12[\n" +
 	"\aRestart\x12\".icebath.install.v1.RestartRequest\x1a#.icebath.install.v1.RestartResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
 	"\bPurposes\x12#.icebath.install.v1.PurposesRequest\x1a$.icebath.install.v1.PurposesResponse\"\x03\x90\x02\x01\x12T\n" +
-	"\x06Ticket\x12!.icebath.install.v1.TicketRequest\x1a\".icebath.install.v1.TicketResponse\"\x03\x90\x02\x02B\xd6\x01\n" +
-	"\x16com.icebath.install.v1B\fInstallProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/install/v1;installv1\xa2\x02\x03IIX\xaa\x02\x12Icebath.Install.V1\xca\x02\x12Icebath\\Install\\V1\xe2\x02\x1eIcebath\\Install\\V1\\GPBMetadata\xea\x02\x14Icebath::Install::V1b\x06proto3"
+	"\x06Ticket\x12!.icebath.install.v1.TicketRequest\x1a\".icebath.install.v1.TicketResponse\"\x03\x90\x02\x02B\xd7\x01\n" +
+	"\x16com.icebath.install.v1B\fInstallProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/install/v1;installv1\xa2\x02\x03IIX\xaa\x02\x12Icebath.Install.V1\xca\x02\x12Icebath\\Install\\V1\xe2\x02\x1eIcebath\\Install\\V1\\GPBMetadata\xea\x02\x14Icebath::Install::V1b\x06proto3"
 
 var (
 	file_icebath_install_v1_install_proto_rawDescOnce sync.Once

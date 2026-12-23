@@ -3,8 +3,8 @@ package tools
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/coderun"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/coderun"
 )
 
 // Runs classifies whether a tool executes model-authored commands or code.

@@ -1,6 +1,6 @@
 package auxiliary
 
-import "github.com/nickheyer/icebath/v2/internal/hooks"
+import "github.com/lotekrelay/icebath/v2/internal/hooks"
 
 // Fires lists the hook sites emitted around helper model requests.
 var Fires = []hooks.Site{

@@ -1,15 +1,15 @@
 package shellhooks
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/migrate"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/status"
 )
 
 func Register(registries *plugins.Registries) {

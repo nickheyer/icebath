@@ -18,7 +18,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // SeedRecord is the filename in the config directory tracking seeded container defaults.

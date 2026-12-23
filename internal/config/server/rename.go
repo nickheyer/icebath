@@ -7,9 +7,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 // Rename renames an entry of a table setting, or of a table a field of an entry holds, keeping every field of the entry, its secrets

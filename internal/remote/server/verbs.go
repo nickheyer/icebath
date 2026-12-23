@@ -7,12 +7,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/remote"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/remote"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverserver "github.com/lotekrelay/icebath/v2/internal/server/server"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Verbs is what RemoteService and /server do: read, follow, save, clear and check the server the clients of a profile use on this

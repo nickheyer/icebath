@@ -3,12 +3,12 @@ package tools
 import (
 	"testing"
 
-	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
-	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	codexapptransport "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
+	sessionsserver "github.com/lotekrelay/icebath/v2/internal/sessions/server"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // TestTheSixCodexStepsAreRecordedNotOffered verifies that the Codex built-in steps are described for session history and never offered

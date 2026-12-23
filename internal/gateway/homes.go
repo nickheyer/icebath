@@ -7,7 +7,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 )
 
 // Serves records that this process is the server of its settings folder. The kernel says so before any other step of the start, so

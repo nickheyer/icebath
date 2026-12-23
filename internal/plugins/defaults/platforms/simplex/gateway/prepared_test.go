@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/images"
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestPreparedRefusesImagesItCannotRead prepares images with boxes that make the AVIF reader panic and a PNG with a header that declares

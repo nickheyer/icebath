@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Retry bounds for read operations encountering a SQLite disk I/O error: retry count after the initial attempt and delay

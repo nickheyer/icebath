@@ -15,11 +15,11 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/launch"
-	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
-	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
+	secretsconfig "github.com/lotekrelay/icebath/v2/internal/secrets/config"
+	secretsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // FetchTimeout is the default timeout for fetching from a secret store.

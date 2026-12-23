@@ -7,12 +7,12 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Rune limits on the goal and the summary a subagent failure sentence quotes.

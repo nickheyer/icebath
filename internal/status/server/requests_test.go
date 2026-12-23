@@ -8,9 +8,9 @@ import (
 	"connectrpc.com/connect/v2/connectinprocess"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	statusv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
 )
 
 // TestStatusAnswerToAnAskAnswersARepeatOnce verifies that a client's answer to a status ask sent again with the same request ID gets the

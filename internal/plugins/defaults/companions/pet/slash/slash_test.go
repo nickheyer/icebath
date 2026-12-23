@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	petconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
 )
 
 // heard collects the change signals raised while a test runs.

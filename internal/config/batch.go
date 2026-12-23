@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // writeWait is the maximum time a write waits for a concurrent write to the same settings file.

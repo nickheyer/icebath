@@ -1,8 +1,8 @@
 package langfuse
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // registerRunner registers the Langfuse exporter service so pending traces flush on shutdown.

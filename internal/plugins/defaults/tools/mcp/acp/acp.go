@@ -3,12 +3,12 @@ package acp
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/acp"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
-	protocol "github.com/nickheyer/icebath/v2/pkg/acp"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/acp"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	protocol "github.com/lotekrelay/icebath/v2/pkg/acp"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Register wires editor-supplied MCP servers into the ACP registry.

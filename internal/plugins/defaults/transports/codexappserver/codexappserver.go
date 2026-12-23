@@ -1,18 +1,18 @@
 package codexappserver
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/tools"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/uninstall"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/uninstall"
 )
 
 func Register(registries *plugins.Registries) {

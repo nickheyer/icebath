@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile/home"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile/home"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 func isolateStorageEnv(t *testing.T, base, root string) {

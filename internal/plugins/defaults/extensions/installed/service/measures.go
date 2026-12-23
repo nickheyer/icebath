@@ -3,7 +3,7 @@ package service
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
 )
 
 // Stream outcome labels for extension voices.

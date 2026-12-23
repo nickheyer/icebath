@@ -34,9 +34,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	monitoringconfig "github.com/lotekrelay/icebath/v2/internal/monitoring/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Send tracks delivery status and counters for one exported signal.

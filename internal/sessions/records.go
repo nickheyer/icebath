@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Records reads and writes session metadata. Writes to a session owned by another live process fail with *Elsewhere.

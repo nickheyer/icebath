@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // An exported MCP server configuration formatted for an external MCP runner.

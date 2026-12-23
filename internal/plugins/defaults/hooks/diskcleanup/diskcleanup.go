@@ -1,16 +1,16 @@
 package diskcleanup
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/runner"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/cleanup"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/runner"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/status"
 )
 
 // Register enables disk cleanup tracking and scheduled deletion of temporary agent-created files while preserving user-modified,

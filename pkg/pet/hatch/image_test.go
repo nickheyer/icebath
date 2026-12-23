@@ -8,7 +8,7 @@ import (
 
 	"github.com/gen2brain/avif"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // Verifies the sheet heights count the rows RowSpecs and LookSpecs lay out.

@@ -10,7 +10,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/text/cases"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // languageAliases maps Chinese script names to their ISO 639-1 code.

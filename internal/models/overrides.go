@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	modelsconfig "github.com/lotekrelay/icebath/v2/internal/models/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // section returns the model override map for the route's provider ID.

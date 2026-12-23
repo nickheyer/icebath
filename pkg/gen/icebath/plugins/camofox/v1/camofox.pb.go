@@ -7,7 +7,7 @@
 package camofoxv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -271,8 +271,8 @@ const file_icebath_plugins_camofox_v1_camofox_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\v2*.icebath.plugins.camofox.v1.StatusResponseR\x06status2\xe1\x01\n" +
 	"\x0eCamofoxService\x12h\n" +
 	"\x06Status\x12).icebath.plugins.camofox.v1.StatusRequest\x1a*.icebath.plugins.camofox.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12e\n" +
-	"\x05Setup\x12(.icebath.plugins.camofox.v1.SetupRequest\x1a).icebath.plugins.camofox.v1.SetupResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x87\x02\n" +
-	"\x1ecom.icebath.plugins.camofox.v1B\fCamofoxProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1;camofoxv1\xa2\x02\x03IPC\xaa\x02\x1aIcebath.Plugins.Camofox.V1\xca\x02\x1aIcebath\\Plugins\\Camofox\\V1\xe2\x02&Icebath\\Plugins\\Camofox\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Camofox::V1b\x06proto3"
+	"\x05Setup\x12(.icebath.plugins.camofox.v1.SetupRequest\x1a).icebath.plugins.camofox.v1.SetupResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x88\x02\n" +
+	"\x1ecom.icebath.plugins.camofox.v1B\fCamofoxProtoP\x01ZMgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/camofox/v1;camofoxv1\xa2\x02\x03IPC\xaa\x02\x1aIcebath.Plugins.Camofox.V1\xca\x02\x1aIcebath\\Plugins\\Camofox\\V1\xe2\x02&Icebath\\Plugins\\Camofox\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Camofox::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_camofox_v1_camofox_proto_rawDescOnce sync.Once

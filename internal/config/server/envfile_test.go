@@ -11,9 +11,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 // keysFixture loads a profile with a secret setting that reads a keys file variable, and returns the service with the credential

@@ -1,8 +1,8 @@
 package monitoring
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Tool search monitoring event names.

@@ -7,10 +7,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	mcpv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
+	mcptools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	mcpv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
 )
 
 func (s *service) Add(ctx context.Context, request *mcpv1.AddRequest, stream mcpv1connect.McpServiceAddServerStream) error {

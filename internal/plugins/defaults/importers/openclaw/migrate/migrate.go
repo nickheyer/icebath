@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Name identifies OpenClaw in migration records and CLI commands.

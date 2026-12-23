@@ -1,17 +1,17 @@
 package cron
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/extensions"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/migrate"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/api"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/tools"
 )
 
 // Register initializes scheduled job configuration, runner integration, tools, API, diagnostics, and monitoring.

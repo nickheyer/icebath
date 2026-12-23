@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	bdconfig "github.com/lotekrelay/icebath/v2/internal/botdesktop/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // TestEachStateOffersTheVerbsThatApplyNow verifies the desktop's state machine for every state a client meets: the verbs Actions lists

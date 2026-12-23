@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Schema version for lock.json and facts.json.

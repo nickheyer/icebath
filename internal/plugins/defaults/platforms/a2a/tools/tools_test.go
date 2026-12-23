@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
-	a2a "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/gateway"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	a2aconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
+	a2a "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/a2a/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // others simulates remote A2A peers and records received requests and auth headers.

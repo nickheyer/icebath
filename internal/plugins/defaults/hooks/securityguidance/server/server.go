@@ -7,13 +7,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	securityguidancev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1/securityguidancev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	securityguidanceconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/securityguidance/guidance"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	securityguidancev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/securityguidance/v1/securityguidancev1connect"
 )
 
 type service struct {

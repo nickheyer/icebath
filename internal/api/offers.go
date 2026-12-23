@@ -14,17 +14,17 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
+	apiconfig "github.com/lotekrelay/icebath/v2/internal/api/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/toolsearch"
 )
 
 // offers returns discovery and health endpoints for skills, toolsets, model options, and detailed health.

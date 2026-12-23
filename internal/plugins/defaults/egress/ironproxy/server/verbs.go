@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	egressv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	egressv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/egress/v1"
 )
 
 // Verbs runs the key proxy actions /egress offers, through the code EgressService runs for the same RPCs.

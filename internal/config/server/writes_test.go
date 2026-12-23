@@ -12,9 +12,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 // keeper records the variables the credential hooks of ConfigService are handed.

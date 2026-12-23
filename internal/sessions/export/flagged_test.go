@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Verify that flagged appends the refusal notice after injection warnings, and returns nil when neither is present.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // toolCost defines the declared cost range and optional note for one tool.

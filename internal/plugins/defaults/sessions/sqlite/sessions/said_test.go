@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
 )
 
 // Environment variable and dummy value set once in TestMain so this test runs safely in parallel.

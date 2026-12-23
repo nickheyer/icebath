@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	securityconfig "github.com/lotekrelay/icebath/v2/internal/security/config"
 )
 
 // audited returns a security audit of a fresh settings folder with two profiles, a check about the server's computer that reports one

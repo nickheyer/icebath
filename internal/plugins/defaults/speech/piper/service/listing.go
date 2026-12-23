@@ -10,13 +10,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/languages"
-	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/piper/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/languages"
+	languagesconfig "github.com/lotekrelay/icebath/v2/internal/languages/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/piper/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // GitHub repository and release tag hosting converted Piper voice archives.

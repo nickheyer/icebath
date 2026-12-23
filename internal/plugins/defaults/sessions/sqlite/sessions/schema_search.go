@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
 )
 
 // ftsSchema returns the FTS5 word index view, virtual table (with truncated tool output), and sync triggers.

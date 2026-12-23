@@ -13,7 +13,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
 )
 
 // Canonical server-to-client request kinds.

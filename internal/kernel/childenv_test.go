@@ -11,16 +11,16 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	monitoringconfig "github.com/lotekrelay/icebath/v2/internal/monitoring/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	computerusev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
 )
 
 // TestNoCommandGetsWhatItsOwnersKeep verifies that child command environments exclude all declared credential and private variables

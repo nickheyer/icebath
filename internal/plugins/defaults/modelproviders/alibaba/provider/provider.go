@@ -1,11 +1,11 @@
 package provider
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	alibabaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	alibabaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	transportconfig "github.com/lotekrelay/icebath/v2/internal/transport/config"
 )
 
 type specs struct{}

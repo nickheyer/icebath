@@ -22,12 +22,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // File is the file of a profile folder that holds the server the profile's clients on this computer use: a JSON object whose address

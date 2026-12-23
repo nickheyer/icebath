@@ -13,12 +13,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/running"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	diagnosticsconfig "github.com/lotekrelay/icebath/v2/internal/diagnostics/config"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/running"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Exit code used when the process shuts itself down for low memory (matches SIGKILL/OOM so service managers restart it).

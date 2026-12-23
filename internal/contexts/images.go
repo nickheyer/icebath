@@ -17,9 +17,9 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/image/draw"
 
-	"github.com/nickheyer/icebath/v2/internal/images"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/images"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 const (

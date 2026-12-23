@@ -9,13 +9,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
-	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	petconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	petv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
 )
 
 // painter is an image service that takes a reference image and draws nothing, so a hatch starts and then fails without a network.

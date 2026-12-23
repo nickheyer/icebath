@@ -8,9 +8,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // TargetOf returns the memory target matching path (via resolved path, hard link, or case-insensitive filesystem match), or false.

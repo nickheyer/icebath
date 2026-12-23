@@ -7,7 +7,7 @@ dir=$1
 : "${GITHUB_SERVER_URL:?submit: GITHUB_SERVER_URL is not set}" "${GITHUB_REPOSITORY:?submit: GITHUB_REPOSITORY is not set}"
 : "${GITHUB_RUN_ID:?submit: GITHUB_RUN_ID is not set}"
 api=${GITHUB_API_URL:-https://api.github.com}
-fork=nickheyer/termux-packages
+fork=lotekrelay/termux-packages
 upstream=termux/termux-packages
 base=master
 owner=${fork%%/*}
@@ -75,10 +75,10 @@ case $code in
         if grep -q '^TERMUX_PKG_SHA256=' "$work/recipe"; then
             source=$(awk 'index($0, "TERMUX_PKG_SRCURL=") == 1 { v = substr($0, 19); gsub(/^"|"$/, "", v); print v; exit }' "$work/recipe")
             case $source in
-                'https://github.com/nickheyer/icebath/archive/refs/tags/v${TERMUX_PKG_VERSION}.tar.gz') ;;
+                'https://github.com/lotekrelay/icebath/archive/refs/tags/v${TERMUX_PKG_VERSION}.tar.gz') ;;
                 *) printf 'submit: unsupported TERMUX_PKG_SRCURL in %s: %s\n' "$upstream" "$source" >&2; exit 1 ;;
             esac
-            curl -fsSL --retry 3 -o "$work/source.tar.gz" "https://github.com/nickheyer/icebath/archive/refs/tags/v$version.tar.gz"
+            curl -fsSL --retry 3 -o "$work/source.tar.gz" "https://github.com/lotekrelay/icebath/archive/refs/tags/v$version.tar.gz"
             sum=$(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)
             sed -i -e "s/^TERMUX_PKG_SHA256=.*/TERMUX_PKG_SHA256=$sum/" "$work/recipe"
         fi
@@ -106,7 +106,7 @@ esac
 # Ensure the fork exists, creating and polling until GitHub finishes provisioning it.
 call GET "/repos/$fork"
 if [ "$code" = 404 ]; then
-    call POST "/repos/$upstream/forks" '{"default_branch_only":true}'
+    call POST "/repos/$upstream/forks" "$(jq -n --arg o "$owner" '{organization: $o, default_branch_only: true}')"
     [ "$code" = 202 ] || refuse POST "/repos/$upstream/forks"
     printf 'submit: requested fork %s from %s\n' "$fork" "$upstream"
     tries=0

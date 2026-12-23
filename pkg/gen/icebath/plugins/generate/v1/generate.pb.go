@@ -7,7 +7,7 @@
 package generatev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1476,8 +1476,8 @@ const file_icebath_plugins_generate_v1_generate_proto_rawDesc = "" +
 	"\x05Model\x12).icebath.plugins.generate.v1.ModelRequest\x1a+.icebath.plugins.generate.v1.ChooseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
 	"\x06Videos\x12*.icebath.plugins.generate.v1.VideosRequest\x1a+.icebath.plugins.generate.v1.ChooseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
 	"\bGenerate\x12,.icebath.plugins.generate.v1.GenerateRequest\x1a-.icebath.plugins.generate.v1.GenerateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
-	"\aPreview\x12+.icebath.plugins.generate.v1.PreviewRequest\x1a,.icebath.plugins.generate.v1.PreviewResponse\"\x03\x90\x02\x010\x01B\x8f\x02\n" +
-	"\x1fcom.icebath.plugins.generate.v1B\rGenerateProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1;generatev1\xa2\x02\x03IPG\xaa\x02\x1bIcebath.Plugins.Generate.V1\xca\x02\x1bIcebath\\Plugins\\Generate\\V1\xe2\x02'Icebath\\Plugins\\Generate\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Generate::V1b\x06proto3"
+	"\aPreview\x12+.icebath.plugins.generate.v1.PreviewRequest\x1a,.icebath.plugins.generate.v1.PreviewResponse\"\x03\x90\x02\x010\x01B\x90\x02\n" +
+	"\x1fcom.icebath.plugins.generate.v1B\rGenerateProtoP\x01ZOgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/generate/v1;generatev1\xa2\x02\x03IPG\xaa\x02\x1bIcebath.Plugins.Generate.V1\xca\x02\x1bIcebath\\Plugins\\Generate\\V1\xe2\x02'Icebath\\Plugins\\Generate\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Generate::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_generate_v1_generate_proto_rawDescOnce sync.Once

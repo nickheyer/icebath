@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // shipping provides a bundled stdio server entry for config management tests.

@@ -4,12 +4,12 @@ import (
 	"context"
 	"strings"
 
-	botdesktopserver "github.com/nickheyer/icebath/v2/internal/botdesktop/server"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/slash/views"
-	"github.com/nickheyer/icebath/v2/internal/surface"
+	botdesktopserver "github.com/lotekrelay/icebath/v2/internal/botdesktop/server"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash/views"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
 )
 
 type commands struct {

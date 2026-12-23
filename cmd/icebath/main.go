@@ -4,7 +4,7 @@
 // password from any computer, and a Go program runs the same server in its own process with the icebath package.
 package main
 
-import "github.com/nickheyer/icebath/v2"
+import "github.com/lotekrelay/icebath/v2"
 
 func main() {
 	icebath.Main()

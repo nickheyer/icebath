@@ -17,10 +17,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	speechpackages "github.com/nickheyer/icebath/v2/internal/speech/packages"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	speechpackages "github.com/lotekrelay/icebath/v2/internal/speech/packages"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // None is the recognizer name returned when no recognizer is available.

@@ -1,6 +1,6 @@
 package turns
 
-import "github.com/nickheyer/icebath/v2/internal/hooks"
+import "github.com/lotekrelay/icebath/v2/internal/hooks"
 
 // Fires lists room hook sites exposed to hook management and Doctor checks.
 var Fires = []hooks.Site{

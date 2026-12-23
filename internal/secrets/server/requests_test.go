@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
+	secretsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1"
 )
 
 // sentOnce verifies that a request sent twice with the same request ID takes effect once and gets the first answer the second time, and

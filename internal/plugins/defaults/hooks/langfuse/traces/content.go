@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // keptMessages is the maximum number of non-system messages retained in generation input.

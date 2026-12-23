@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // LeaseTTL is the lease duration for room execution; holders renew at half TTL before another worker can take over.

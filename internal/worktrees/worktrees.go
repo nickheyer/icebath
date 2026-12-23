@@ -6,12 +6,12 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/git"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/git"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	worktreesconfig "github.com/lotekrelay/icebath/v2/internal/worktrees/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Hooks integrates external features with worktree lifecycle checks and cleanup.

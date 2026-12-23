@@ -208,7 +208,7 @@ func declarationProblems(fset *token.FileSet, files []*ast.File) []string {
 			found = append(found, err.Error())
 		},
 	}
-	conf.Check("github.com/nickheyer/icebath/v2/internal/heic", fset, files, nil)
+	conf.Check("github.com/lotekrelay/icebath/v2/internal/heic", fset, files, nil)
 	return found
 }
 

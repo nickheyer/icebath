@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // clean normalizes a registry-provided path and rejects empty, absolute, traversing, colon-containing, or unexpectedly nested paths.

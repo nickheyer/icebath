@@ -3,9 +3,9 @@ package relay
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // answerChars is the maximum length of a reply sent back into the asking agent's session.

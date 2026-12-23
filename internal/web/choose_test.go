@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // acme is a test backend supporting both search and page extraction.

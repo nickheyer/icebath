@@ -13,11 +13,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/folders"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	hooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/hooks/v1"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	shellconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/shellhooks/folders"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	hooksv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/hooks/v1"
 )
 
 // repeats sends call with the request ID request-a twice and fails unless the work took effect once, as effects counts it, and the

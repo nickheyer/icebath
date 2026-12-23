@@ -7,7 +7,7 @@
 package remotev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -460,8 +460,8 @@ const file_icebath_remote_v1_remote_proto_rawDesc = "" +
 	"\x03Get\x12\x1d.icebath.remote.v1.GetRequest\x1a\x1e.icebath.remote.v1.GetResponse\"\x03\x90\x02\x01\x12M\n" +
 	"\x05Watch\x12\x1d.icebath.remote.v1.GetRequest\x1a\x1e.icebath.remote.v1.GetResponse\"\x03\x90\x02\x010\x01\x12M\n" +
 	"\x03Set\x12\x1d.icebath.remote.v1.SetRequest\x1a\x1e.icebath.remote.v1.SetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12S\n" +
-	"\x05Check\x12\x1f.icebath.remote.v1.CheckRequest\x1a .icebath.remote.v1.CheckResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xce\x01\n" +
-	"\x15com.icebath.remote.v1B\vRemoteProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/remote/v1;remotev1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Remote.V1\xca\x02\x11Icebath\\Remote\\V1\xe2\x02\x1dIcebath\\Remote\\V1\\GPBMetadata\xea\x02\x13Icebath::Remote::V1b\x06proto3"
+	"\x05Check\x12\x1f.icebath.remote.v1.CheckRequest\x1a .icebath.remote.v1.CheckResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xcf\x01\n" +
+	"\x15com.icebath.remote.v1B\vRemoteProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/remote/v1;remotev1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Remote.V1\xca\x02\x11Icebath\\Remote\\V1\xe2\x02\x1dIcebath\\Remote\\V1\\GPBMetadata\xea\x02\x13Icebath::Remote::V1b\x06proto3"
 
 var (
 	file_icebath_remote_v1_remote_proto_rawDescOnce sync.Once

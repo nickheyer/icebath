@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // compiled returns an accessor that compiles expr on first use and returns the same regexp on every call.

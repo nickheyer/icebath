@@ -14,10 +14,10 @@ import (
 
 	"golang.org/x/image/draw"
 
-	"github.com/nickheyer/icebath/v2/internal/images"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/images"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Photo conversion limits: non-JPEGs above shrinkFrom (or formats Telegram rejects) are converted to JPEG

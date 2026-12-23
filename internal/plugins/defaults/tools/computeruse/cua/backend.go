@@ -14,11 +14,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	cupackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	cuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	cupackages "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Element represents an interactable UI element from a capture, with bounds [x, y, width, height] in screen pixels.

@@ -13,10 +13,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
 // groupKinds declares one kind of each group a kind is offered under besides the one found on the computer.

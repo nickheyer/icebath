@@ -7,7 +7,7 @@
 package botsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -3710,8 +3710,8 @@ const file_icebath_plugins_bots_v1_bots_proto_rawDesc = "" +
 	"\x06Outbox\x12&.icebath.plugins.bots.v1.OutboxRequest\x1a'.icebath.plugins.bots.v1.OutboxResponse\"\x03\x90\x02\x010\x01\x12[\n" +
 	"\x05Reply\x12%.icebath.plugins.bots.v1.ReplyRequest\x1a&.icebath.plugins.bots.v1.ReplyResponse\"\x03\x90\x02\x02\x12e\n" +
 	"\aDeliver\x12'.icebath.plugins.bots.v1.DeliverRequest\x1a(.icebath.plugins.bots.v1.DeliverResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
-	"\x05Watch\x12%.icebath.plugins.bots.v1.WatchRequest\x1a&.icebath.plugins.bots.v1.WatchResponse\"\x03\x90\x02\x020\x01B\xef\x01\n" +
-	"\x1bcom.icebath.plugins.bots.v1B\tBotsProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1;botsv1\xa2\x02\x03IPB\xaa\x02\x17Icebath.Plugins.Bots.V1\xca\x02\x17Icebath\\Plugins\\Bots\\V1\xe2\x02#Icebath\\Plugins\\Bots\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Bots::V1b\x06proto3"
+	"\x05Watch\x12%.icebath.plugins.bots.v1.WatchRequest\x1a&.icebath.plugins.bots.v1.WatchResponse\"\x03\x90\x02\x020\x01B\xf0\x01\n" +
+	"\x1bcom.icebath.plugins.bots.v1B\tBotsProtoP\x01ZGgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/bots/v1;botsv1\xa2\x02\x03IPB\xaa\x02\x17Icebath.Plugins.Bots.V1\xca\x02\x17Icebath\\Plugins\\Bots\\V1\xe2\x02#Icebath\\Plugins\\Bots\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Bots::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_bots_v1_bots_proto_rawDescOnce sync.Once

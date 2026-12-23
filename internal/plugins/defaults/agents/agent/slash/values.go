@@ -5,14 +5,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
-	agentreferences "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/references"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	agentprompt "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
+	agentreferences "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/references"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/server"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/pkg/slashmatch"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Completes personality names for /personality.

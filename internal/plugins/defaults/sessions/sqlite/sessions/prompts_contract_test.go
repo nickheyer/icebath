@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // Store system prompts byte-for-byte (including trailing spaces, line endings,

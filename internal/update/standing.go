@@ -3,10 +3,10 @@ package update
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	updatesconfig "github.com/lotekrelay/icebath/v2/internal/update/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Standing summarizes the current update status, channel, and pending tasks for an installation.

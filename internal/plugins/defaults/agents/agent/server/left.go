@@ -10,10 +10,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/acp"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/acp"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // EndClientClose is the end reason of a session whose last client said it was done with it and named no reason of its own.

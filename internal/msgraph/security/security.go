@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/msgraph"
-	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/msgraph"
+	msgraphconfig "github.com/lotekrelay/icebath/v2/internal/msgraph/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
 )
 
 // shortest is the minimum safe length for a user-supplied ClientState secret.

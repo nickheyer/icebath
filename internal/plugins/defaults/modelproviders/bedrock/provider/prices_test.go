@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	bedrockconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // offerFixture is a synthetic AWS price list covering regional, global, cache, tier, batch, and media entries.

@@ -1,16 +1,16 @@
 package rooms
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/profile"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/seats"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/api"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/profile"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/seats"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
 )
 
 // Register wires up the Rooms plugin across config, store, turn runtime, RPC/HTTP APIs, slash commands, diagnostics, and backup.

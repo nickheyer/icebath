@@ -4,8 +4,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Character budgets for seeding prior conversation context and truncating tool results in new Codex threads.

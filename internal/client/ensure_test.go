@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 )
 
 // readOwn reads the processor time this process used. A reading can fail on a busy computer where the ps run that takes it outlasts its

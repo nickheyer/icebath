@@ -11,14 +11,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
-	bitwardensecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	bitwardenv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	bitwardenconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	bitwardensecrets "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	bitwardenv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type service struct {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
 )
 
 // issuers are the authorization servers known to depart from the strict MCP sign-in rules. Each entry is matched against the issuer a

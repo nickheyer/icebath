@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // Verify Quicks lists unexpanded ${NAME} placeholders while quickEntry expands them.

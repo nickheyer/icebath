@@ -3,8 +3,8 @@ package speech
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // StopPhrases returns configured stop phrases in lowercase with empty entries removed.

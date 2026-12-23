@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // probeTimeout is the per-operation timeout for readiness HTTP requests.

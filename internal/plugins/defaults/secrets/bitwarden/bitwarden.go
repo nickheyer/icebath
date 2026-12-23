@@ -1,13 +1,13 @@
 package bitwarden
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/vault"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/vault"
 )
 
 func Register(registries *plugins.Registries) {

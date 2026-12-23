@@ -14,7 +14,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/images"
+	"github.com/lotekrelay/icebath/v2/internal/images"
 )
 
 // whole extracts an integer from a JSON number or digit string, rejecting booleans.

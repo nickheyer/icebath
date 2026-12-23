@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/xai/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/xai/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // wireHearing is a multipart POST of the recording to {base}/stt with a bearer key.

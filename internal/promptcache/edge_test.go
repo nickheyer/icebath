@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	promptcacheconfig "github.com/nickheyer/icebath/v2/internal/promptcache/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	promptcacheconfig "github.com/lotekrelay/icebath/v2/internal/promptcache/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // endedBudget disables keep-alives, arms turn 1 on a 5m write, and returns the spent budget's edge check time.

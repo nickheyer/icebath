@@ -11,7 +11,7 @@
   extraPythonPackages ? (_: [ ]),
 }:
 let
-  built = "github.com/nickheyer/icebath/v2/internal/install.built";
+  built = "github.com/lotekrelay/icebath/v2/internal/install.built";
   pythonEnv = python3.withPackages extraPythonPackages;
   # Site directories the environment imports from, in import order.
   pythonPath = [ "${pythonEnv}/${python3.sitePackages}" ];
@@ -55,7 +55,7 @@ buildGoModule {
   postInstall = ''
     {
       echo method=nix
-      echo repository=https://github.com/nickheyer/icebath
+      echo repository=https://github.com/lotekrelay/icebath
       ${lib.optionalString (rev != null) "echo commit=${rev}"}
       ${lib.optionalString (extraPythonPackages python3.pkgs != [ ]) ''
         echo python=${pythonEnv}/bin/python3

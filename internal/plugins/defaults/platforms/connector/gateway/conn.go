@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
 )
 
 // generic is the identity announced when no chat app is configured: the connector picks the chat app, and chats are namespaced by the

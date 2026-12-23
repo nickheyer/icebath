@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
 )
 
 // cardsMost caps the buttons indexed across live cards; the oldest are evicted first.

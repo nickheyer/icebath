@@ -8,9 +8,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	metaaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/metaai/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	metaaiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/metaai/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // subjects are field-name substrings paired with "train" to detect input-training flags.

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // shortStoreWait is the store call timeout configured on compressors in storewait tests.

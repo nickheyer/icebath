@@ -8,7 +8,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Index sizing limits for policy evaluation. The index isolates active discussion events from the full log.

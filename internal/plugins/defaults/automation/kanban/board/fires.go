@@ -1,6 +1,6 @@
 package board
 
-import "github.com/nickheyer/icebath/v2/internal/hooks"
+import "github.com/lotekrelay/icebath/v2/internal/hooks"
 
 // Fires describes the kanban hook points listed by hooks status and doctor checks.
 var Fires = []hooks.Site{

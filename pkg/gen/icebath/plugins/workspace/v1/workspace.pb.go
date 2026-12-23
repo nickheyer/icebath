@@ -7,7 +7,7 @@
 package workspacev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1186,8 +1186,8 @@ const file_icebath_plugins_workspace_v1_workspace_proto_rawDesc = "" +
 	"\x04Stat\x12).icebath.plugins.workspace.v1.StatRequest\x1a*.icebath.plugins.workspace.v1.StatResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
 	"\x05Write\x12*.icebath.plugins.workspace.v1.WriteRequest\x1a+.icebath.plugins.workspace.v1.WriteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
 	"\x06Rename\x12+.icebath.plugins.workspace.v1.RenameRequest\x1a,.icebath.plugins.workspace.v1.RenameResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
-	"\x03Git\x12(.icebath.plugins.workspace.v1.GitRequest\x1a).icebath.plugins.workspace.v1.GitResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
-	" com.icebath.plugins.workspace.v1B\x0eWorkspaceProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/workspace/v1;workspacev1\xa2\x02\x03IPW\xaa\x02\x1cIcebath.Plugins.Workspace.V1\xca\x02\x1cIcebath\\Plugins\\Workspace\\V1\xe2\x02(Icebath\\Plugins\\Workspace\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Workspace::V1b\x06proto3"
+	"\x03Git\x12(.icebath.plugins.workspace.v1.GitRequest\x1a).icebath.plugins.workspace.v1.GitResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x98\x02\n" +
+	" com.icebath.plugins.workspace.v1B\x0eWorkspaceProtoP\x01ZQgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/workspace/v1;workspacev1\xa2\x02\x03IPW\xaa\x02\x1cIcebath.Plugins.Workspace.V1\xca\x02\x1cIcebath\\Plugins\\Workspace\\V1\xe2\x02(Icebath\\Plugins\\Workspace\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Workspace::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_workspace_v1_workspace_proto_rawDescOnce sync.Once

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
-	installer "github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/detect"
+	installer "github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // Verify the settings files of the icebath folder and of every profile are refused to a command however it writes, moves or deletes

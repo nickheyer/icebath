@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	auxiliaryconfig "github.com/lotekrelay/icebath/v2/internal/auxiliary/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	kanbanconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Health configures warning thresholds and helper model availability for board diagnostics.

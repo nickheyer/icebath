@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // blocked is the warning emitted when a session is past the summarizing threshold while summarizing is paused. Its fields are the

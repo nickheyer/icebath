@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
 )
 
 // TestStorageNamedAsWritten verifies that missing storage errors report unexpanded ${NAME} references rather than resolved values.

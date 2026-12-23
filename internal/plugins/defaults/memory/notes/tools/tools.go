@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	review "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	review "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/notes/runner"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Name is the built-in memory tool name.

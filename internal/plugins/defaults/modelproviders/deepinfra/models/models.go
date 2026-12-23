@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	deepinfraconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	deepinfraconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/deepinfra/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // catalog combines DeepInfra's OpenAI-compatible listing with its native /models/list endpoint.

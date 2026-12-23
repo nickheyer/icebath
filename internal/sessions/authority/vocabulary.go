@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // QueueMax caps queued inputs per session; additional admissions fail with queue_full after retry checks and before the gate.

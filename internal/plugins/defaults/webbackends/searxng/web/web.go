@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	searxngconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/searxng/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	searxngconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/searxng/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 type backends struct{}

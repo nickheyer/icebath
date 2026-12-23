@@ -11,12 +11,12 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	modelsconfig "github.com/lotekrelay/icebath/v2/internal/models/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // naming creates a test profile with providers, model overrides, compression thresholds, and picker settings.

@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sshconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/ssh/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sshconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/ssh/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
 )
 
 type checks struct{}

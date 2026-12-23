@@ -3,12 +3,12 @@ package doctor
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/proxy"
-	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
-	proxyserver "github.com/nickheyer/icebath/v2/internal/proxy/server"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/proxy"
+	proxyconfig "github.com/lotekrelay/icebath/v2/internal/proxy/config"
+	proxyserver "github.com/lotekrelay/icebath/v2/internal/proxy/server"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type checks struct {

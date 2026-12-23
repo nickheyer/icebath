@@ -28,7 +28,7 @@ if command -v git >/dev/null 2>&1 && git config --global --add safe.directory /s
 else
     vcs=false
     # Format for internal/install.built: builder,version,revision,committed, (empty if unset).
-    ldflags="$ldflags -X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,${VERSION:+v${VERSION#v}},$REVISION,$COMMITTED,"
+    ldflags="$ldflags -X github.com/lotekrelay/icebath/v2/internal/install.built=icebath-build,${VERSION:+v${VERSION#v}},$REVISION,$COMMITTED,"
 fi
 mkdir -p /out
 CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
@@ -164,7 +164,7 @@ COPY --from=downloads /opt/icebath/ /opt/icebath/
 COPY --from=downloads /etc/icebath/chromium-executable-path /etc/icebath/chromium-executable-path
 
 # Install the icebath binary and write image-provenance.json for update/uninstall detection.
-ARG IMAGE=ghcr.io/nickheyer/icebath
+ARG IMAGE=ghcr.io/lotekrelay/icebath
 ARG VERSION=
 ARG REVISION=
 RUN --mount=type=bind,from=binary,source=/out,target=/tmp/build <<'EOF'
@@ -194,7 +194,7 @@ LABEL org.opencontainers.image.title="icebath" \
       org.opencontainers.image.description="A headless agentic harness and netrunner toolkit for a deep dive beyond the blackwall" \
       org.opencontainers.image.url="https://icebath.app" \
       org.opencontainers.image.documentation="https://icebath.app" \
-      org.opencontainers.image.source="https://github.com/nickheyer/icebath" \
+      org.opencontainers.image.source="https://github.com/lotekrelay/icebath" \
       org.opencontainers.image.vendor="Nicholas W. Heyer" \
       org.opencontainers.image.authors="Nicholas W. Heyer" \
       org.opencontainers.image.licenses="MIT" \

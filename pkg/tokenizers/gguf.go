@@ -15,7 +15,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/sentencepiece"
 )
 
 // GGUF stores header metadata parsed from a GGUF model file without reading tensor data.

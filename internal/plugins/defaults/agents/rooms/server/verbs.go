@@ -9,16 +9,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	roomsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	roomsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/link"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/turns"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // Verbs implements room operations for RoomsService, /rooms slash commands, and HTTP API.

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	telegramconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
 )
 
 // answering configures the fake Bot API server's next getFile file_path response.

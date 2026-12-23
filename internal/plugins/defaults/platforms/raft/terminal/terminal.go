@@ -3,10 +3,10 @@ package terminal
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	raftconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	raftconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/raft/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // registrant supplies RAFT_PROFILE to child command environments.

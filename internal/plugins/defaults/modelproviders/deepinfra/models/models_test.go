@@ -3,7 +3,7 @@ package models
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/models"
 )
 
 func TestBothListingsMergeByID(t *testing.T) {

@@ -5,9 +5,9 @@ import (
 	"maps"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // ErrClientEnv reports a client environment that is not a map of variable names to string values.

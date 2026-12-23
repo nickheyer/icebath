@@ -23,19 +23,19 @@ import (
 
 	"github.com/HugoSmits86/nativewebp"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
-	petmonitoring "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
-	"github.com/nickheyer/icebath/v2/pkg/pet/hatch"
-	"github.com/nickheyer/icebath/v2/pkg/pictures"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	petconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	petmonitoring "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/pkg/pet/hatch"
+	"github.com/lotekrelay/icebath/v2/pkg/pictures"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Hatch states: Drawing and Hatching generate images, Picking and Ready await the person, Stopped can resume, and the rest are final.

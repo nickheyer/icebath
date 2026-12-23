@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // deviceOutput reports whether speech plays through PortAudio output streams, which it does on Linux.

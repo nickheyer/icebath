@@ -3,8 +3,8 @@ package gateway
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	slackconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	slackconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/slack/config"
 )
 
 // leadingUser matches a user mention (<@U123> or <@U123|name>) that opens a Slack message; <!here> and <#C123> address the room.

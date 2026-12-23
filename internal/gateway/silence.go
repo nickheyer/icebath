@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/silence"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/silence"
 )
 
 // endToken is the end-of-sequence control token some providers leak, as written, at the end of a finished reply. It is transport

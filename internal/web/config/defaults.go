@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Register registers the web settings. The backends callback lists choices for capability, or all backends when empty.
 func Register(cfg *config.Config, backends func(values *config.Config, capability string) []config.Option) {

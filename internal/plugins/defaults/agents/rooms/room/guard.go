@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // MemberGuard implements authority.MemberGuard by validating room membership, ownership, and task state

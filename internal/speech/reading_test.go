@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // heardVoicing records what a reading hands on, in order.

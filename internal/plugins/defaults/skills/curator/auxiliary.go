@@ -1,8 +1,8 @@
 package curator
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	curatorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	curatorconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/curator/config"
 )
 
 // Auxiliary model configuration for skill merge passes running in an isolated session.

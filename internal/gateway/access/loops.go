@@ -7,8 +7,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
 )
 
 // chatKey identifies a chat on a chat app within a profile.

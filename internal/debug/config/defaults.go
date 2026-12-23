@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Register registers debug report configuration settings and dynamic paste service options.

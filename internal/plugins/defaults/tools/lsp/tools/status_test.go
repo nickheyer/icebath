@@ -3,8 +3,8 @@ package tools
 import (
 	"testing"
 
-	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
-	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
+	packagesconfig "github.com/lotekrelay/icebath/v2/internal/packages/config"
+	lspconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/lsp/config"
 )
 
 // TestDownloadWhenNeededHoldsTheInstallBack verifies auto-install respects the LazyInstalls setting.

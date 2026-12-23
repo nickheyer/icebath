@@ -11,9 +11,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
-	"github.com/nickheyer/icebath/v2/pkg/vad"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/portaudio"
+	"github.com/lotekrelay/icebath/v2/pkg/vad"
 )
 
 // Capture records from a microphone of this computer.

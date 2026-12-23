@@ -3,8 +3,8 @@ package doctor
 import (
 	"sync"
 
-	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	doctorv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 var reaches = sync.OnceValue(func() map[Reach]doctorv1.Reach {

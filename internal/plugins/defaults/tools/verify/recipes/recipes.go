@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Recipe defines how to bootstrap, build, test, and start a project and probe readiness.

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 )
 
 // TestAChatSenderNeverTurnsOnTurnsOffOrFixesAChatApp verifies that /chatapps on, off and fix, which let people in a chat app message

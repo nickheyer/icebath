@@ -6,7 +6,7 @@ import (
 	"image"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/heif"
+	"github.com/lotekrelay/icebath/v2/internal/heic/heif"
 )
 
 // maxFramePixels caps the coded frame size allocated by the Go decoder. It matches images.MaxPixels

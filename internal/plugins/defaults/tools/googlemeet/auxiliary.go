@@ -1,8 +1,8 @@
 package googlemeet
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
 )
 
 type tasks struct{}

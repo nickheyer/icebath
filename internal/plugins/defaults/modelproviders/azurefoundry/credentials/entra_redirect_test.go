@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
 )
 
 // heard records an HTTP request received by a test server.

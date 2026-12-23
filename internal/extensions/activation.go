@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // Activation is what an extension that just loaded does now, read from what it registered, and what waits for a later reply.

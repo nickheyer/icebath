@@ -1,8 +1,8 @@
 package provider
 
 import (
-	fireworksconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/fireworks/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	fireworksconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/fireworks/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct{}
@@ -27,7 +27,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{fireworksconfig.APIKeyEnv},
 		Aliases:            []string{"fireworks-ai", "fw"},
-		Headers:            map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent", "User-Agent": provider.UserAgent("IcebathAgent")},
+		Headers:            map[string]string{"HTTP-Referer": "https://github.com/lotekrelay/icebath", "X-Title": "Icebath Agent", "User-Agent": provider.UserAgent("IcebathAgent")},
 		VisionToolMessages: true,
 		ModelsDevID:        "fireworks-ai",
 		Billing:            []provider.Billing{{Label: "Fireworks AI", URL: "https://fireworks.ai/account/billing", Hosts: []string{"fireworks.ai"}}},

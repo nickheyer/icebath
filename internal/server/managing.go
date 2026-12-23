@@ -1,6 +1,6 @@
 package server
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Managing is a registrant whose service manages settings that another feature declares. A plugin that serves the management screen of
 // a core setting names itself here, so the core setting never names the plugin.

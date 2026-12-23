@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 func TestWritesFiles(t *testing.T) {

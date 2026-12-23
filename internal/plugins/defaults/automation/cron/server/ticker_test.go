@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
-	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
+	cronconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/outages"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Verify that idle caps waits for distant scheduled jobs at wallCheck so suspends or clock jumps do not delay runs.

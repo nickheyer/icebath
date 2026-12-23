@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // hallucinations are phrases speech recognizers commonly produce from silent or near-silent audio, matched in lowercase with trailing

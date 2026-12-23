@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/v2/internal/browser"
+	"github.com/lotekrelay/icebath/v2/internal/browser"
 )
 
 // CodeCarder is implemented by connections that can collect a one-time code privately. CodeCard posts a card in the chat with ID chat,

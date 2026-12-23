@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/api"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/server"
+	"github.com/lotekrelay/icebath/v2/internal/api"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/server"
 )
 
 // Maximum wait duration in seconds for a single message request.

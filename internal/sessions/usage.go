@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // Usage tracks token and cost accounting per session and attribution route.

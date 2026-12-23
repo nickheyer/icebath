@@ -1039,8 +1039,8 @@ const file_icebath_plugins_verify_v1_verify_proto_rawDesc = "" +
 	"\rchanged_paths\x18\x05 \x03(\tR\fchangedPaths2\xc8\x01\n" +
 	"\rVerifyService\x12S\n" +
 	"\x03Run\x12%.icebath.plugins.verify.v1.RunRequest\x1a#.icebath.plugins.verify.v1.RunEvent0\x01\x12b\n" +
-	"\x06Status\x12(.icebath.plugins.verify.v1.StatusRequest\x1a).icebath.plugins.verify.v1.StatusResponse\"\x03\x90\x02\x01B\xff\x01\n" +
-	"\x1dcom.icebath.plugins.verify.v1B\vVerifyProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1;verifyv1\xa2\x02\x03IPV\xaa\x02\x19Icebath.Plugins.Verify.V1\xca\x02\x19Icebath\\Plugins\\Verify\\V1\xe2\x02%Icebath\\Plugins\\Verify\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Verify::V1b\x06proto3"
+	"\x06Status\x12(.icebath.plugins.verify.v1.StatusRequest\x1a).icebath.plugins.verify.v1.StatusResponse\"\x03\x90\x02\x01B\x80\x02\n" +
+	"\x1dcom.icebath.plugins.verify.v1B\vVerifyProtoP\x01ZKgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/verify/v1;verifyv1\xa2\x02\x03IPV\xaa\x02\x19Icebath.Plugins.Verify.V1\xca\x02\x19Icebath\\Plugins\\Verify\\V1\xe2\x02%Icebath\\Plugins\\Verify\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Verify::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_verify_v1_verify_proto_rawDescOnce sync.Once

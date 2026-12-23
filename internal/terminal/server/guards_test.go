@@ -3,8 +3,8 @@ package server
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
 
 // TestChoosingWhereCommandsRunIsGuardedLikeItsSetting verifies that switching the command environment needs the same capability as

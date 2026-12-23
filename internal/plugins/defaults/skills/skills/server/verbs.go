@@ -12,13 +12,13 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	hub "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	skillsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs lists and shows skills, turns them on and off, trusts project folders, and lists, saves, renames and deletes bundles. It is the

@@ -7,12 +7,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	promptv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1/promptv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
+	promptv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/prompt/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/prompt/v1/promptv1connect"
 )
 
 // service serves the prompt of a new session and the surfaces it can be built for.

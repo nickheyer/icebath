@@ -10,10 +10,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/pkg/extensionsdk/wire"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // Signer attaches a provider account's credential to an extension request bound for that provider, so an extension can use the user's

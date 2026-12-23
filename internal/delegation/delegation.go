@@ -13,11 +13,11 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	auxiliaryconfig "github.com/lotekrelay/icebath/v2/internal/auxiliary/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Default is the backend name selected when delegation.backend is blank or unset.

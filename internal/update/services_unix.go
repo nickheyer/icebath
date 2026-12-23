@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/install"
 )
 
 // restart restarts a supervised server via systemd, launchd, runit or s6. self restarts this process: runit and s6 stop it so their

@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	proxyconfig "github.com/lotekrelay/icebath/v2/internal/proxy/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestStartingReadsAnUpstreamAndConfirm verifies the words /signin-proxy start takes: an optional upstream, then an optional confirm.

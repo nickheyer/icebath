@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	securityv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1/securityv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	securityconfig "github.com/lotekrelay/icebath/v2/internal/security/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	securityv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1/securityv1connect"
 )
 
 // risky returns the settings of a fresh folder and its security audit with one check whose finding has a repair, which counts how often

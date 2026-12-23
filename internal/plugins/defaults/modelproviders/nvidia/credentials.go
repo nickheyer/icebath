@@ -1,8 +1,8 @@
 package nvidia
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	nvidiaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	nvidiaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

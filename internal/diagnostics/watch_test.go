@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	diagnosticsconfig "github.com/nickheyer/icebath/v2/internal/diagnostics/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	diagnosticsconfig "github.com/lotekrelay/icebath/v2/internal/diagnostics/config"
 )
 
 const mebibyte = 1 << 20

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // TestGhostDetailNeverExpandsAVariable checks that a keys file variable overriding a different value in the settings file is reported

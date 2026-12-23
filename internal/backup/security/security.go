@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	backupconfig "github.com/lotekrelay/icebath/v2/internal/backup/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 type checks struct {

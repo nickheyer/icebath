@@ -10,15 +10,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	tokenizersconfig "github.com/lotekrelay/icebath/v2/internal/tokenizers/config"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // How identifies the method used to obtain a token count.

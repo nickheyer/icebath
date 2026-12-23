@@ -8,19 +8,19 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
-	gatewaysetup "github.com/nickheyer/icebath/v2/internal/gateway/setup"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	setupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/access"
+	gatewaysetup "github.com/lotekrelay/icebath/v2/internal/gateway/setup"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	setupv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/setup/v1"
 )
 
 // sentOnce verifies that a request sent twice with the same request ID takes effect once and gets the first answer the second time, and

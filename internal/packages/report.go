@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/logs"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/logs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Tone says what a Reporter output line is.

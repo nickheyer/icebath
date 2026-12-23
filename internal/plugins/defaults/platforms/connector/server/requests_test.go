@@ -11,12 +11,12 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	connectorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/config"
-	connectorgateway "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/gateway"
-	connectorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/connector/v1"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	connectorconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/config"
+	connectorgateway "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/gateway"
+	connectorv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/connector/v1"
 )
 
 // sentOnce verifies that a request sent twice with the same request ID takes effect once and gets the first answer the second time, and

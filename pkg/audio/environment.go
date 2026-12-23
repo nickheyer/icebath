@@ -10,8 +10,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/speech/portaudio"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Environment says whether this computer can record and play sound, what blocks it, and what is worth knowing about its setup.

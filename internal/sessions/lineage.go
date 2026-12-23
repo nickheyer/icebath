@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Lineage traverses session parent trees and manages durable compression counters. A continuation is a child with RelationContinuation

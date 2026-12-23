@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/access"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Some commands change session-wide behavior for everyone using that session (for example,

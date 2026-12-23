@@ -3,8 +3,8 @@ package turns
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // binding encodes the canonical transport binding JSON for a room seat.

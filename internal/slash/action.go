@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
+	slashv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/slash/v1"
 )
 
 // UiActionKind says what a UiAction asks a client for. Every kind is part of the answer of a command that runs on the server: the text

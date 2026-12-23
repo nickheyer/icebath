@@ -4,7 +4,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Roles rewrites or folds message roles rejected by the model according to learned remedies in facts:

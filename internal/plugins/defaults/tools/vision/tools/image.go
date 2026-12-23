@@ -22,11 +22,11 @@ import (
 
 	"golang.org/x/image/draw"
 
-	imgs "github.com/nickheyer/icebath/v2/internal/images"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	imgs "github.com/lotekrelay/icebath/v2/internal/images"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 const (

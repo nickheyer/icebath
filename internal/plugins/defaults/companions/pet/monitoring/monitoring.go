@@ -3,8 +3,8 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
 )
 
 // Installed and Hatched are the pet monitoring event names.

@@ -11,10 +11,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/diagnostics"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	diagnosticsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/diagnostics/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/diagnostics"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	diagnosticsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/diagnostics/v1"
 )
 
 // probe runs the test callback inside a request context authenticated by a ticket.

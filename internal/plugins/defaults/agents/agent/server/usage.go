@@ -14,17 +14,17 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	agentusage "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/usage"
-	"github.com/nickheyer/icebath/v2/internal/promptcache"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
-	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	agentusage "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/usage"
+	"github.com/lotekrelay/icebath/v2/internal/promptcache"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/insights"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/workers"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // spent tracks in-process model call usage and latency for /status.

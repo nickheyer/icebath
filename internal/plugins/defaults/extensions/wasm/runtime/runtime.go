@@ -20,9 +20,9 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/pkg/extensionsdk/wire"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // exports lists the required WebAssembly functions exported by extensionsdk modules.

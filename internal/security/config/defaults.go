@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1/securityv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1/securityv1connect"
 )
 
 // dismissing names SecurityService.Dismiss as the writer of the dismissal lists.

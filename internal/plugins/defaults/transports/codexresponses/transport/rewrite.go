@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Rewrite updates stored call output indices and custom call metadata when tool calls are split into child calls or dropped before saving.

@@ -3,7 +3,7 @@ package sessions
 import (
 	"testing"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // TestForked verifies that only continuations stay in the parent compression lineage and parentless or nil sessions are not forked.

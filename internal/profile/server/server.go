@@ -18,12 +18,12 @@ import (
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/profile/describe"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/profile/describe"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	profilev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 )
 
 type service struct {

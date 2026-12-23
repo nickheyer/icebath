@@ -1,8 +1,8 @@
 package arcee
 
 import (
-	arceeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/arcee/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	arceeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/arcee/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct{}

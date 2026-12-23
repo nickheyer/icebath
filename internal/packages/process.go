@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fence"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/fence"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // command configures a child process execution.

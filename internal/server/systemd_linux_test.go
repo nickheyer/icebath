@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 // TestAnEmbeddedServerTellsNoServiceManager verifies that a server Embed marked serves on the address it was given and sends nothing to

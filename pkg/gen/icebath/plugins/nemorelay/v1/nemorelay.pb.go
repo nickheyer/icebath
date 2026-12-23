@@ -7,8 +7,8 @@
 package nemorelayv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1587,8 +1587,8 @@ const file_icebath_plugins_nemorelay_v1_nemorelay_proto_rawDesc = "" +
 	"\x04Keep\x12).icebath.plugins.nemorelay.v1.KeepRequest\x1a,.icebath.plugins.nemorelay.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12n\n" +
 	"\aRestart\x12,.icebath.plugins.nemorelay.v1.RestartRequest\x1a,.icebath.plugins.nemorelay.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
 	"\tReinstall\x12,.icebath.plugins.nemorelay.v1.ProfileRequest\x1a).icebath.plugins.nemorelay.v1.SwitchEvent\"\x03\x90\x02\x020\x01\x12_\n" +
-	"\x03Log\x12(.icebath.plugins.nemorelay.v1.LogRequest\x1a).icebath.plugins.nemorelay.v1.LogResponse\"\x03\x90\x02\x01B\x97\x02\n" +
-	" com.icebath.plugins.nemorelay.v1B\x0eNemorelayProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1;nemorelayv1\xa2\x02\x03IPN\xaa\x02\x1cIcebath.Plugins.Nemorelay.V1\xca\x02\x1cIcebath\\Plugins\\Nemorelay\\V1\xe2\x02(Icebath\\Plugins\\Nemorelay\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Nemorelay::V1b\x06proto3"
+	"\x03Log\x12(.icebath.plugins.nemorelay.v1.LogRequest\x1a).icebath.plugins.nemorelay.v1.LogResponse\"\x03\x90\x02\x01B\x98\x02\n" +
+	" com.icebath.plugins.nemorelay.v1B\x0eNemorelayProtoP\x01ZQgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1;nemorelayv1\xa2\x02\x03IPN\xaa\x02\x1cIcebath.Plugins.Nemorelay.V1\xca\x02\x1cIcebath\\Plugins\\Nemorelay\\V1\xe2\x02(Icebath\\Plugins\\Nemorelay\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Nemorelay::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_nemorelay_v1_nemorelay_proto_rawDescOnce sync.Once

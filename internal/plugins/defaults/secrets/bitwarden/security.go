@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
-	bitwardensecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
-	bitwardenvault "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/vault"
-	"github.com/nickheyer/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	bitwardenconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	bitwardensecrets "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/secrets"
+	bitwardenvault "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/vault"
+	"github.com/lotekrelay/icebath/v2/internal/security"
 )
 
 type checks struct {

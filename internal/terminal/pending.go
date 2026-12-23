@@ -3,7 +3,7 @@ package terminal
 import (
 	"fmt"
 
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
 )
 
 // Pending names the background command of profile whose end starts a turn later, empty when none: one still running that reports its

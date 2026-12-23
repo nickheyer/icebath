@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	connectorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
+	approvalsconfig "github.com/lotekrelay/icebath/v2/internal/approvals/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	connectorconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
 )
 
 // promptLife is how long a prompt waits for a press. The wire timeout is advisory; expiry is enforced here.

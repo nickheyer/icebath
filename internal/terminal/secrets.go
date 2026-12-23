@@ -11,7 +11,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Descriptors a shell with a secret channel inherits: the pipe the snapshot dump writes secret exports to, the snapshot file opened for

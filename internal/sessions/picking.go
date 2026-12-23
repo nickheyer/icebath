@@ -6,10 +6,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Words of a /resume argument: browse words that only list, flags that widen the listing, and words that start a search.

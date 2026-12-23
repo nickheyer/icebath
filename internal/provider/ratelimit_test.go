@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // TestResetsOfEveryVendor checks vendor reset formats (OpenAI durations, Azure seconds/ms, Anthropic RFC 3339, OpenRouter epoch ms).

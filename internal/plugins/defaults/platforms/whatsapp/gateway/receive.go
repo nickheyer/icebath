@@ -21,9 +21,9 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	whatsappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/whatsapp/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	whatsappconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/whatsapp/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Prefix added to owner phone messages forwarded to the agent in bot mode.

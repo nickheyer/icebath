@@ -3,7 +3,7 @@ package gateway
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
 )
 
 // voicedNote tells the agent where the voice channel state reaches it: the gateway adds a voice room note to the current message

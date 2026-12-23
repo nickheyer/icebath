@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
 )
 
 // Consecutive blocks of the same kind before routing the task to triage.

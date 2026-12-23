@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // giveBack restores user ownership of the settings directory after an elevated Windows update and records any failures for doctor repair.

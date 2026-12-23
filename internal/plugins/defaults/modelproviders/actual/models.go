@@ -3,10 +3,10 @@ package actual
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	actualconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
-	actualprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/provider"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	actualconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
+	actualprovider "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/actual/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // catalog lists models from an Actual Computer account or local compatible server.

@@ -3,8 +3,8 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // flagged is the event name for prompt-injection scan findings.

@@ -14,14 +14,14 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	xaiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Tool is the xAI server-side web search tool identifier.

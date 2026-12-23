@@ -3,8 +3,8 @@ package backup
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // TestKeyFilesAreKeptAsSecrets verifies that backups keep the keys folder of a profile as secrets.

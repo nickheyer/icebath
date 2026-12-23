@@ -3,8 +3,8 @@ package config
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // The jobs' default provider and model follow provider renames and removals without renaming the persisted cron.model_provider key.

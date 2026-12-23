@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/references"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	referencesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/references/v1"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/references"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	referencesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/references/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 type probePrefix struct {

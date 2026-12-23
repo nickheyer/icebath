@@ -19,9 +19,9 @@ import (
 	"golang.org/x/net/idna"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // metadataHosts lists cloud metadata hostnames blocked regardless of private-address settings.

@@ -1,11 +1,11 @@
 package connector
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/slash"
 )
 
 // Register adds the relay connector chat app: its settings, the link that carries every chat app the connector fronts, and the

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // find locates a dylib in dyld paths, Homebrew, MacPorts, or as a framework on disk or in the dyld shared cache.

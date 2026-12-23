@@ -9,7 +9,7 @@ import (
 
 	"github.com/gen2brain/avif"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestAPastedAVIFReachesAModelAsAnImageItReads verifies what the server sends a model for an AVIF image that a client pasted and sent

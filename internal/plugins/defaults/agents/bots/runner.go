@@ -1,9 +1,9 @@
 package bots
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // registerRunner registers the message relay with the runner host to process Bot Session runs and handle shutdown cleanup, and the

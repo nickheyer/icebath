@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions/export"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/export"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // saveFormat returns the export format that word names when typed after /save, and whether /save accepts the word.

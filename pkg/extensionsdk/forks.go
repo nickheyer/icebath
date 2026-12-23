@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // ForkSpec configures a background session fork started via Host.ForkSession.

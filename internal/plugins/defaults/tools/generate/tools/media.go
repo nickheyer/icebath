@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/pkg/pictures"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/pkg/pictures"
 )
 
 // described adds to envelope what a client needs to size and fetch the file a generation saved on the server's computer: file, its

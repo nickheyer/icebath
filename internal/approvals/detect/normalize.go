@@ -7,9 +7,9 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Size, unseparated length, substitution depth, and separator limits for command scanning.

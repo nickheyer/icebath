@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // oddFolder creates a directory containing URI-reserved characters (?, #, %20) to test SQLite URI escaping.

@@ -9,9 +9,9 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
+	petv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
 )
 
 // HatchPause is how long a HatchFollower waits before it opens PetService.Follow again after the stream broke while the hatch had not

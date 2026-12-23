@@ -13,10 +13,10 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	discordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Discord snowflake epoch in Unix milliseconds.

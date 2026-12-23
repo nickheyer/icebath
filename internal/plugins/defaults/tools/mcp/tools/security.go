@@ -8,8 +8,8 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/detect"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 var (

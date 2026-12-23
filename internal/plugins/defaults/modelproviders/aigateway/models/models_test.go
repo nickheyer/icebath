@@ -3,8 +3,8 @@ package models
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 func TestTheGatewaysTagsStateAbilities(t *testing.T) {

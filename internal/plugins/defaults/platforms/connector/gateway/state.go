@@ -9,8 +9,8 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Bounds on what the link remembers on disk.

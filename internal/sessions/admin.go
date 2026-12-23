@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // PhysicalAdmin is the capability required by Admin methods. Stores without Capabilities.Admin return fault.Unsupported for PhysicalAdmin.

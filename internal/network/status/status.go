@@ -3,9 +3,9 @@ package status
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/network"
-	networkconfig "github.com/nickheyer/icebath/v2/internal/network/config"
-	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/network"
+	networkconfig "github.com/lotekrelay/icebath/v2/internal/network/config"
+	"github.com/lotekrelay/icebath/v2/internal/status"
 )
 
 type report struct {

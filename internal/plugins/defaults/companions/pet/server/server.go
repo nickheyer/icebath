@@ -11,16 +11,16 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
-	petmonitoring "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	petmonitoring "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	petv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/pet/v1/petv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
 )
 
 type service struct {

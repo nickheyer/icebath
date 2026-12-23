@@ -24,12 +24,12 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 const (
 	// Module path
-	Module = "github.com/nickheyer/icebath/v2"
+	Module = "github.com/lotekrelay/icebath/v2"
 	// Library is the core localization package defining Language and message functions.
 	Library = Module + "/pkg/lang"
 	// Host is the relative path to the core host's bundled catalog directory.

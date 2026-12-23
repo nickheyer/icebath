@@ -7,8 +7,8 @@
 package projectsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -2910,8 +2910,8 @@ const file_icebath_plugins_projects_v1_projects_proto_rawDesc = "" +
 	"\x06Locate\x12*.icebath.plugins.projects.v1.LocateRequest\x1a+.icebath.plugins.projects.v1.LocateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12c\n" +
 	"\x05Facts\x12).icebath.plugins.projects.v1.FactsRequest\x1a*.icebath.plugins.projects.v1.FactsResponse\"\x03\x90\x02\x01\x12g\n" +
 	"\x05Repos\x12).icebath.plugins.projects.v1.ReposRequest\x1a*.icebath.plugins.projects.v1.ReposResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12f\n" +
-	"\x06Record\x12*.icebath.plugins.projects.v1.RecordRequest\x1a+.icebath.plugins.projects.v1.RecordResponse\"\x03\x90\x02\x02B\x8f\x02\n" +
-	"\x1fcom.icebath.plugins.projects.v1B\rProjectsProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/projects/v1;projectsv1\xa2\x02\x03IPP\xaa\x02\x1bIcebath.Plugins.Projects.V1\xca\x02\x1bIcebath\\Plugins\\Projects\\V1\xe2\x02'Icebath\\Plugins\\Projects\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Projects::V1b\x06proto3"
+	"\x06Record\x12*.icebath.plugins.projects.v1.RecordRequest\x1a+.icebath.plugins.projects.v1.RecordResponse\"\x03\x90\x02\x02B\x90\x02\n" +
+	"\x1fcom.icebath.plugins.projects.v1B\rProjectsProtoP\x01ZOgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/projects/v1;projectsv1\xa2\x02\x03IPP\xaa\x02\x1bIcebath.Plugins.Projects.V1\xca\x02\x1bIcebath\\Plugins\\Projects\\V1\xe2\x02'Icebath\\Plugins\\Projects\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Projects::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_projects_v1_projects_proto_rawDescOnce sync.Once

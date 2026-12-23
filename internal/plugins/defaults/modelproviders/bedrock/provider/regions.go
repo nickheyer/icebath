@@ -1,8 +1,8 @@
 package provider
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials/aws"
 )
 
 // regions returns the AWS regions available for Bedrock.

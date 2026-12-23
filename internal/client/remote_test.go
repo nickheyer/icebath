@@ -10,8 +10,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	profilev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
 )
 
 // TestRemoteRefusesRedirects verifies that Remote rejects HTTP redirects (with and without basic auth) without forwarding requests.

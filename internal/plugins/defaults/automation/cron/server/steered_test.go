@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestGuardedSendersCannotSteerAJobThatWritesWithoutAsking verifies that a sender who may not lower a protection is refused a change to

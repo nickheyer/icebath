@@ -5,7 +5,7 @@ import (
 	"context"
 	"slices"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Display visibility and slot rules: rows sharing message_uid represent the same logical message, positioned at its display slot

@@ -14,9 +14,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/gguf"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	llamacppconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/gguf"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // flagKeys maps launch CLI flags to llama-server presets.ini keys, built on first use.

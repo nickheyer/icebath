@@ -14,11 +14,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverserver "github.com/lotekrelay/icebath/v2/internal/server/server"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 )
 
 // offering is a registrant that offers every request kind a window can be sent, as the services that send them do.

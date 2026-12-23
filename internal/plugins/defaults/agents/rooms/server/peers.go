@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	roomsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 func (s *service) Peers(ctx context.Context, request *roomsv1.PeersRequest) (*roomsv1.PeersResponse, error) {

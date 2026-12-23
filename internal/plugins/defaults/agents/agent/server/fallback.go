@@ -12,14 +12,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	launchconfig "github.com/lotekrelay/icebath/v2/internal/launch/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentfailure "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/failure"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providertarget "github.com/lotekrelay/icebath/v2/internal/provider/target"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (

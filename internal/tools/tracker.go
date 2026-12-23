@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Tracker is implemented by registrants that record per-session file reads and writes (for detecting external or subagent edits).

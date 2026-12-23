@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
-	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/clocks"
+	cronconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // endsKept is the maximum number of completed job run records retained in memory.

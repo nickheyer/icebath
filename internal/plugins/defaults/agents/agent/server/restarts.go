@@ -1,7 +1,7 @@
 package server
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // restarts tracks per-step retry attempts (steers or fallbacks) since the last model response.

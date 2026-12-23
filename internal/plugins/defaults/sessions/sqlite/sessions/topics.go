@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // declaredTable matches CREATE TABLE IF NOT EXISTS statements in schema DDL fragments.

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice/voicetest"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/voice/voicetest"
 )
 
 // plainCodec is a codec that does not need a library

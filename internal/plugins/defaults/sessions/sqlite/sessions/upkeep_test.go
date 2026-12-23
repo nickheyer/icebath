@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // upkeepQuiet runs a single housekeeping tick and fails if it commits any writes.

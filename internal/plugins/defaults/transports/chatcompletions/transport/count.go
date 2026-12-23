@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	"github.com/nickheyer/icebath/v2/internal/transport/chat"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/transport/chat"
 )
 
 const countTimeout = 20 * time.Second

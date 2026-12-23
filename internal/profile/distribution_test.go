@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // A plan or install that names no profile targets the manifest's own name, and allow is asked about that resolved name, so a caller that

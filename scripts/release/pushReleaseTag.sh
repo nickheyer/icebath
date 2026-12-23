@@ -150,4 +150,4 @@ if ! git push --atomic origin "HEAD:refs/heads/$branch" "refs/tags/$tag"; then
   git tag -d "$tag" > /dev/null
   fail "Atomic push of $branch and $tag failed, so the local tag $tag was deleted. Retry when ready."
 fi
-echo "pushReleaseTag: pushed $tag. Workflow: https://github.com/nickheyer/icebath/actions/workflows/release.yml"
+echo "pushReleaseTag: pushed $tag. Workflow: https://github.com/lotekrelay/icebath/actions/workflows/release.yml"

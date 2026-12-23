@@ -3,9 +3,9 @@ package prompt
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	mcptools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	mcptools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Register adds the profile's MCP servers to the session inventory.

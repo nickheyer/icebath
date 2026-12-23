@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // foreignBudget limits how long a scan for external open-file holders waits before timing out fail-closed.

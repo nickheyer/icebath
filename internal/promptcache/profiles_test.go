@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	promptcacheconfig "github.com/nickheyer/icebath/v2/internal/promptcache/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	promptcacheconfig "github.com/lotekrelay/icebath/v2/internal/promptcache/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // profileOwner wraps fakeOwner to supply per-session profile names in Witness.

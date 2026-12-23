@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/nickheyer/icebath/v2/internal/speech/native"
+	"github.com/lotekrelay/icebath/v2/internal/speech/native"
 )
 
 // stderrRoute redirects C stderr to the debug log via an unclosed pipe.

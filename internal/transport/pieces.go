@@ -14,7 +14,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // Headers withheld from Exchanger middleware because they carry credentials or are managed by the HTTP client.

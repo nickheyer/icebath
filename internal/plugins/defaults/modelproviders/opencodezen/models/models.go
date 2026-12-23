@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	opencodezenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	opencodezenconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Register registers the OpenCode Zen and OpenCode Go model listings.

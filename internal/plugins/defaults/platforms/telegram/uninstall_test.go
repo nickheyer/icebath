@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	telegramconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	telegramconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/telegram/config"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
 )
 
 // leftToken is the synthetic bot token used in uninstall tests.

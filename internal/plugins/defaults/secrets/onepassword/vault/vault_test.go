@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
-	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
-	"github.com/nickheyer/icebath/v2/internal/vault"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	onepasswordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	secretsconfig "github.com/lotekrelay/icebath/v2/internal/secrets/config"
+	"github.com/lotekrelay/icebath/v2/internal/vault"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
 )
 
 // TestErrorsQuoteTheStartOfTheTextOpWrites verifies error scrubbing, truncation at 200 characters, and locked-vault detection.

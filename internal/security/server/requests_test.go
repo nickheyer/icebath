@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	securityv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1"
+	securityv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1"
 )
 
 // TestRepairSentAgainRepairsOnce verifies that SecurityService.Repair sent again with the request ID of an earlier request answers as

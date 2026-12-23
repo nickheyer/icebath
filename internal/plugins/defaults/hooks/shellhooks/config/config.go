@@ -3,7 +3,7 @@ package config
 import (
 	"strings"
 
-	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+	hooksconfig "github.com/lotekrelay/icebath/v2/internal/hooks/config"
 )
 
 const (

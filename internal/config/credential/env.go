@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // unwritable lists control characters stripped from all .env values: DEL (0x7F) and Unicode line breaks (NEL, LS, PS).

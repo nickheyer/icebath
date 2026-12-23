@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // TestScrubAndVetOpenAFileInAFolderOfAnyName verifies scrubCopy and vetCopy in directories containing URI-special characters.

@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Window tracks the temporary fast-tier window for an interactive reply.

@@ -3,8 +3,8 @@ package provider
 import (
 	"strings"
 
-	actualconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	actualconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/actual/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // NormalizeBaseURL returns the configured base URL or DefaultBaseURL, appending /v1 for pathless Actual or loopback URLs.

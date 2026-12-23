@@ -11,9 +11,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/neutts/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/neutts/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
 )
 
 // publisher is the Hugging Face organization hosting NeuTTS models.

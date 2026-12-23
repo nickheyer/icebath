@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	lex "github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 // The long-lived server patterns match a server name anywhere, so a command that only mentions one (`grep -rn uvicorn .`,

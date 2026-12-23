@@ -1,10 +1,10 @@
 package messaging
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/messaging/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/messaging/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/messaging/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/messaging/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/messaging/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/messaging/tools"
 )
 
 // Register registers the send_message tool, the messaging service and /send, all backed by the gateway host.

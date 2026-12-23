@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	langfusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1/langfusev1connect"
-	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	langfuseconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	langfusev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1/langfusev1connect"
+	statusv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
 )
 
 // langfused returns settings over a folder of the test's own with the Langfuse settings registered, a default profile, and none of the

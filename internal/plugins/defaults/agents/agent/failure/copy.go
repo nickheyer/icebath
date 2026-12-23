@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	transportconfig "github.com/lotekrelay/icebath/v2/internal/transport/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Automated closes an interrupted automated turn (such as a scheduled job or background task) without prompting to retry.

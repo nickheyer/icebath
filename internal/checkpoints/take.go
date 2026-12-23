@@ -12,10 +12,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	checkpointsconfig "github.com/lotekrelay/icebath/v2/internal/checkpoints/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Take snapshots workdir and returns the commit hash, or the existing tip if nothing changed.

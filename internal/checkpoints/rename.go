@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/git"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/git"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Rekey migrates tracked projects moved from oldRoot to newRoot during a profile rename, returning the migrated count.

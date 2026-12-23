@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
 )
 
 // TestBitwardenSetupAndTokensAreGuardedLikeTheSettings verifies that setting Bitwarden up and saving its access token need the capability

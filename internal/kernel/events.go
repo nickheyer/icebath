@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 // Kinds of Event.

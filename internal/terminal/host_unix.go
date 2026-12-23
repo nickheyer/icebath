@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 var productVersion = lazyRegexp(`<key>ProductVersion</key>\s*<string>([^<]*)</string>`)

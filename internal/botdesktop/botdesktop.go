@@ -11,11 +11,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
-	"github.com/nickheyer/icebath/v2/internal/browser"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	bdconfig "github.com/lotekrelay/icebath/v2/internal/botdesktop/config"
+	"github.com/lotekrelay/icebath/v2/internal/browser"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Registrant receives desktop lifecycle and lease change notifications.

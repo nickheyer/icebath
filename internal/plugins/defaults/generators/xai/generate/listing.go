@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
-	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/generation/shaping"
+	xaiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/xai/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 const liveLimit = 10 * time.Second

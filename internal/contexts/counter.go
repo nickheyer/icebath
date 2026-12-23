@@ -3,7 +3,7 @@ package contexts
 import (
 	"slices"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Counter counts tokens for a model using its own tokenizer when available, returning whether the count is exact or estimated.

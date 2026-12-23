@@ -5,10 +5,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	terminalv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
 
 // Asks streams pending and incoming sudo password prompts for the requested profile (or the window's profile when omitted) until the client disconnects, also marking resolved prompts as settled.

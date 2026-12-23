@@ -12,16 +12,16 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	codexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexresponses/config"
-	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/schema"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	codexconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexresponses/config"
+	promptconfig "github.com/lotekrelay/icebath/v2/internal/prompt/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/schema"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	transportconfig "github.com/lotekrelay/icebath/v2/internal/transport/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // xaiWebSearch is the web_search tool name on xAI when the user's own search backend runs the search, because xAI reserves the name

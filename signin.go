@@ -24,13 +24,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/pkg/browser"
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
-	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/pkg/browser"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+	slashv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/slash/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 // The client action that opens a link, and the client feature a window declares to be asked for it (ClientOptions.Features). A slash

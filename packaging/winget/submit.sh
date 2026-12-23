@@ -7,15 +7,15 @@ dir=$1
 : "${GITHUB_SERVER_URL:?submit: GITHUB_SERVER_URL is not set}" "${GITHUB_REPOSITORY:?submit: GITHUB_REPOSITORY is not set}"
 : "${GITHUB_RUN_ID:?submit: GITHUB_RUN_ID is not set}"
 api=${GITHUB_API_URL:-https://api.github.com}
-id=nickheyer.icebath
-fork=nickheyer/winget-pkgs
+id=lotekrelay.icebath
+fork=lotekrelay/winget-pkgs
 upstream=microsoft/winget-pkgs
 base=master
 owner=${fork%%/*}
 version=$(awk 'index($0, "PackageVersion: ") == 1 { v = substr($0, 17); gsub(/^"|"$/, "", v); print v; exit }' "$dir/$id.yaml")
 [ -n "$version" ] || { printf 'submit: missing PackageVersion in %s/%s.yaml\n' "$dir" "$id" >&2; exit 1; }
 branch=icebath-$version
-package=manifests/n/nickheyer/icebath
+package=manifests/l/lotekrelay/icebath
 path=$package/$version
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

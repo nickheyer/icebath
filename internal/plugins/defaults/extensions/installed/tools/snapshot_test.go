@@ -3,10 +3,10 @@ package tools
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
 // TestToolDefinitionIsSnapshottedWhateverItDeclares checks that the definition of an extension tool reports that its calls run on

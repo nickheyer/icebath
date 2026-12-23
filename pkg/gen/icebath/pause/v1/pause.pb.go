@@ -7,7 +7,7 @@
 package pausev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -589,9 +589,9 @@ const file_icebath_pause_v1_pause_proto_rawDesc = "" +
 	"\x03Get\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\"\x03\x90\x02\x01\x12M\n" +
 	"\x05Pause\x12\x1e.icebath.pause.v1.PauseRequest\x1a\x1f.icebath.pause.v1.PauseResponse\"\x03\x90\x02\x02\x12W\n" +
 	"\aUnpause\x12 .icebath.pause.v1.UnpauseRequest\x1a!.icebath.pause.v1.UnpauseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12K\n" +
-	"\x05Watch\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\"\x03\x90\x02\x010\x01B\xc6\x01\n" +
+	"\x05Watch\x12\x1c.icebath.pause.v1.GetRequest\x1a\x1d.icebath.pause.v1.GetResponse\"\x03\x90\x02\x010\x01B\xc7\x01\n" +
 	"\x14com.icebath.pause.v1B\n" +
-	"PauseProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/pause/v1;pausev1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Pause.V1\xca\x02\x10Icebath\\Pause\\V1\xe2\x02\x1cIcebath\\Pause\\V1\\GPBMetadata\xea\x02\x12Icebath::Pause::V1b\x06proto3"
+	"PauseProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/pause/v1;pausev1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Pause.V1\xca\x02\x10Icebath\\Pause\\V1\xe2\x02\x1cIcebath\\Pause\\V1\\GPBMetadata\xea\x02\x12Icebath::Pause::V1b\x06proto3"
 
 var (
 	file_icebath_pause_v1_pause_proto_rawDescOnce sync.Once

@@ -3,8 +3,8 @@ package monitoring
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/pause"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/pause"
 )
 
 // Pause lifecycle event names.

@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // regions returns the supported Vertex AI regions, with global first.
 func regions() []config.Option {

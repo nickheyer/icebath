@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Actor and comment author used by the dispatcher. Comments from this author do not steer workers.

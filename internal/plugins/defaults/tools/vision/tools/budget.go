@@ -10,10 +10,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	visionconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/vision/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	visionconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/vision/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // embedSide is the long-edge pixel cap for native embeds: the image rides every later request, so a screenshot is kept near this size.

@@ -7,7 +7,7 @@
 package memoryv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -2363,8 +2363,8 @@ const file_icebath_memory_v1_memory_proto_rawDesc = "" +
 	"\n" +
 	"DeleteNode\x12$.icebath.memory.v1.DeleteNodeRequest\x1a!.icebath.memory.v1.ChangeResponse\"\x03\x90\x02\x02\x12O\n" +
 	"\x05Reset\x12\x1f.icebath.memory.v1.ResetRequest\x1a .icebath.memory.v1.ResetResponse\"\x03\x90\x02\x02\x12S\n" +
-	"\x05Setup\x12\x1f.icebath.memory.v1.SetupRequest\x1a .icebath.memory.v1.SetupResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xce\x01\n" +
-	"\x15com.icebath.memory.v1B\vMemoryProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1;memoryv1\xa2\x02\x03IMX\xaa\x02\x11Icebath.Memory.V1\xca\x02\x11Icebath\\Memory\\V1\xe2\x02\x1dIcebath\\Memory\\V1\\GPBMetadata\xea\x02\x13Icebath::Memory::V1b\x06proto3"
+	"\x05Setup\x12\x1f.icebath.memory.v1.SetupRequest\x1a .icebath.memory.v1.SetupResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xcf\x01\n" +
+	"\x15com.icebath.memory.v1B\vMemoryProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/memory/v1;memoryv1\xa2\x02\x03IMX\xaa\x02\x11Icebath.Memory.V1\xca\x02\x11Icebath\\Memory\\V1\xe2\x02\x1dIcebath\\Memory\\V1\\GPBMetadata\xea\x02\x13Icebath::Memory::V1b\x06proto3"
 
 var (
 	file_icebath_memory_v1_memory_proto_rawDescOnce sync.Once

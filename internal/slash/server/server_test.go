@@ -7,14 +7,14 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	slashv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1/slashv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverserver "github.com/lotekrelay/icebath/v2/internal/server/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	slashv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/slash/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/slash/v1/slashv1connect"
 )
 
 type stubRegistrant []slash.Command

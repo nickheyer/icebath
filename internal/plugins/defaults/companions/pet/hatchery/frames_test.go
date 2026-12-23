@@ -9,9 +9,9 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
-	"github.com/nickheyer/icebath/v2/pkg/pet/hatch"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/pkg/pet/hatch"
 )
 
 // TestRowFramesAreBounded saves a row's frames in a hatch folder and expects them loaded, then replaces the last with a PNG whose

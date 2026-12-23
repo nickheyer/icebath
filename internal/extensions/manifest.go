@@ -17,14 +17,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions/apps"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions/manifests"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions/apps"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions/manifests"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Supported extension manifest filenames (native YAML and Agent Plugins JSON).

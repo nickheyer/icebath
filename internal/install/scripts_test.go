@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/launch"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
 )
 
 func readNixFile(t *testing.T, name string) string {

@@ -1,9 +1,9 @@
 package ntfy
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/ntfy/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/ntfy/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/ntfy/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/ntfy/gateway"
 )
 
 // Registers ntfy config and topic streaming gateway.

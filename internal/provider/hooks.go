@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
 )
 
 type affinityKey struct{}
@@ -83,7 +83,7 @@ const Plain = "You are an AI agent."
 
 // Attribution returns aggregator attribution headers for icebath requests.
 func Attribution() map[string]string {
-	return map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent"}
+	return map[string]string{"HTTP-Referer": "https://github.com/lotekrelay/icebath", "X-Title": "Icebath Agent"}
 }
 
 // Unprefixed strips a matching spec name or alias prefix from model unless model appears verbatim in listed.

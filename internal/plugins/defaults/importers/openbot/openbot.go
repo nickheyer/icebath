@@ -1,8 +1,8 @@
 package openbot
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/importers/openbot/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/importers/openbot/migrate"
 )
 
 func Register(registries *plugins.Registries) {

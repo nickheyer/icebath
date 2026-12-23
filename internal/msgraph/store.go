@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	msgraphconfig "github.com/lotekrelay/icebath/v2/internal/msgraph/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	graph "github.com/lotekrelay/icebath/v2/pkg/msgraph"
 )
 
 // lockWait bounds cross-process state file lock acquisition.

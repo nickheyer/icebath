@@ -6,10 +6,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/web/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 // Standard request sizes so nearby search limits can share cached responses.

@@ -1,9 +1,9 @@
 package deepinfra
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/deepinfra/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/deepinfra/generate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/deepinfra/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/deepinfra/generate"
 )
 
 func Register(registries *plugins.Registries) {

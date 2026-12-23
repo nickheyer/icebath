@@ -7,11 +7,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	cronconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	cronconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/incidents"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Ended books a job run that the runner cut off because the icebath process running it exited, so the job shows the failure, its

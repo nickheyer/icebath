@@ -17,12 +17,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Module and hooks package import paths.
 const (
-	modulePath = "github.com/nickheyer/icebath/v2"
+	modulePath = "github.com/lotekrelay/icebath/v2"
 	hostPath   = modulePath + "/internal/hooks"
 )
 

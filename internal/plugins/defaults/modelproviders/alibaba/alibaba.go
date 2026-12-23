@@ -1,10 +1,10 @@
 package alibaba
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	alibabaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	alibabaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/alibaba/provider"
 )
 
 func Register(registries *plugins.Registries) {

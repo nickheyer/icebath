@@ -1,8 +1,8 @@
 package workspace
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/workspace/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/workspace/server"
 )
 
 // Register registers the workspace file service, which browses and edits a session's files wherever its terminal runs.

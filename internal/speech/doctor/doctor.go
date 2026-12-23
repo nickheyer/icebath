@@ -9,14 +9,14 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/voice"
-	"github.com/nickheyer/icebath/v2/pkg/audio"
-	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech/voice"
+	"github.com/lotekrelay/icebath/v2/pkg/audio"
+	speechv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // sentence is the test phrase synthesized and transcribed during the live round-trip check.

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/hevc"
+	"github.com/lotekrelay/icebath/v2/internal/heic/hevc"
 )
 
 // maxItems bounds the items a meta box may describe, and the references between them. A real image has a few hundred at most:

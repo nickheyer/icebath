@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	bluebubblesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	bluebubblesconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/config"
 )
 
 // fake simulates a BlueBubbles server and records webhook registrations and API requests.

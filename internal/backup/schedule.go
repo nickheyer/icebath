@@ -10,9 +10,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	backupconfig "github.com/lotekrelay/icebath/v2/internal/backup/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Last records the most recent scheduled backup attempt across icebath processes.

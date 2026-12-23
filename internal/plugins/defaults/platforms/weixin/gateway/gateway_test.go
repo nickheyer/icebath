@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	weixinconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/weixin/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	weixinconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/weixin/config"
 )
 
 // fake is a test iLink HTTP server that confirms QR linking on the second poll and records sent messages and uploads.

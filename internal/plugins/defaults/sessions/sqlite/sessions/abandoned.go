@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // heldElsewhere lists the processes other than ?1 that the owner column names on open sessions.

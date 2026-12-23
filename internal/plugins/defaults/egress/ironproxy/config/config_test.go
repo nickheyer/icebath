@@ -4,7 +4,7 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 func TestDefaultDenyCoversPrivateAndEmbeddedRangesWithoutBlockingPublicNAT64(t *testing.T) {

@@ -10,11 +10,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	accessv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/access/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/access/v1/accessv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/access"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	accessv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/gateway/access/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/gateway/access/v1/accessv1connect"
 )
 
 type service struct {

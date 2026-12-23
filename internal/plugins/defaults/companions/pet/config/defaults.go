@@ -1,9 +1,9 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
 )
 
 // Styles lists the hatching styles offered in settings and by /hatch.

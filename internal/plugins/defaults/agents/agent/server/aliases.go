@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providertarget "github.com/lotekrelay/icebath/v2/internal/provider/target"
 )
 
 // alias represents a profile model shortcut, retaining both the expanded target and the unexpanded writtenModel.

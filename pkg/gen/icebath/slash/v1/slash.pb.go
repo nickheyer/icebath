@@ -1226,9 +1226,9 @@ const file_icebath_slash_v1_slash_proto_rawDesc = "" +
 	"\fSlashService\x12J\n" +
 	"\x04List\x12\x1d.icebath.slash.v1.ListRequest\x1a\x1e.icebath.slash.v1.ListResponse\"\x03\x90\x02\x01\x12V\n" +
 	"\bComplete\x12!.icebath.slash.v1.CompleteRequest\x1a\".icebath.slash.v1.CompleteResponse\"\x03\x90\x02\x01\x12S\n" +
-	"\aSuggest\x12 .icebath.slash.v1.SuggestRequest\x1a!.icebath.slash.v1.SuggestResponse\"\x03\x90\x02\x01B\xc6\x01\n" +
+	"\aSuggest\x12 .icebath.slash.v1.SuggestRequest\x1a!.icebath.slash.v1.SuggestResponse\"\x03\x90\x02\x01B\xc7\x01\n" +
 	"\x14com.icebath.slash.v1B\n" +
-	"SlashProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/slash/v1;slashv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Slash.V1\xca\x02\x10Icebath\\Slash\\V1\xe2\x02\x1cIcebath\\Slash\\V1\\GPBMetadata\xea\x02\x12Icebath::Slash::V1b\x06proto3"
+	"SlashProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/slash/v1;slashv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Slash.V1\xca\x02\x10Icebath\\Slash\\V1\xe2\x02\x1cIcebath\\Slash\\V1\\GPBMetadata\xea\x02\x12Icebath::Slash::V1b\x06proto3"
 
 var (
 	file_icebath_slash_v1_slash_proto_rawDescOnce sync.Once

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // speedMetric is included in redirect bodies to verify that metric() does not parse redirect responses.

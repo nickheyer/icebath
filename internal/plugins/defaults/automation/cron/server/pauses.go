@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/pausing"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // ParseUntil parses a relative duration (3h, 2d), clock time (9am, 17:30, tomorrow 9am), or future timestamp.

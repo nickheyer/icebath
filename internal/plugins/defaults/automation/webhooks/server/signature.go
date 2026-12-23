@@ -11,8 +11,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/hooksig"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/hooksig"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Headers used by internal icebath webhooks for event type and delivery ID.

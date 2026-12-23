@@ -22,13 +22,13 @@ import (
 	"github.com/gorilla/websocket"
 	"golang.org/x/image/draw"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	"github.com/nickheyer/icebath/v2/internal/images"
-	simplexconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/simplex/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	"github.com/lotekrelay/icebath/v2/internal/images"
+	simplexconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/simplex/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // messageLimit caps characters per SimpleX message; longer replies are split by the host.

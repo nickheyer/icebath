@@ -1,9 +1,9 @@
 package generate
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	falconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/fal/config"
 )
 
 // Services is the FAL image and video generation registrant.

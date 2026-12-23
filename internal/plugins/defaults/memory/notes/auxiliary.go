@@ -3,10 +3,10 @@ package notes
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	memoryconfig "github.com/lotekrelay/icebath/v2/internal/memory/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // tasks registers the background memory review auxiliary task.

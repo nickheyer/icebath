@@ -10,13 +10,13 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/surface"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	monitoringconfig "github.com/lotekrelay/icebath/v2/internal/monitoring/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 )
 
 // inProcess runs check inside a request that reaches the server over an in-process connection, as one of icebath's own clients on

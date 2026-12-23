@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
 )
 
 // happenings maps Langfuse event kinds to metric event names, built on first use.

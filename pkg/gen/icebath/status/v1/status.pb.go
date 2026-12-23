@@ -7,7 +7,7 @@
 package statusv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -1611,8 +1611,8 @@ const file_icebath_status_v1_status_proto_rawDesc = "" +
 	"\x06Health\x12 .icebath.status.v1.HealthRequest\x1a!.icebath.status.v1.HealthResponse\"\x03\x90\x02\x012\xb0\x01\n" +
 	"\x13StatusClientService\x12E\n" +
 	"\x04Asks\x12\x1e.icebath.status.v1.AsksRequest\x1a\x16.icebath.status.v1.Ask\"\x03\x90\x02\x020\x01\x12R\n" +
-	"\x06Answer\x12 .icebath.status.v1.AnswerRequest\x1a!.icebath.status.v1.AnswerResponse\"\x03\x90\x02\x02B\xce\x01\n" +
-	"\x15com.icebath.status.v1B\vStatusProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1;statusv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Status.V1\xca\x02\x11Icebath\\Status\\V1\xe2\x02\x1dIcebath\\Status\\V1\\GPBMetadata\xea\x02\x13Icebath::Status::V1b\x06proto3"
+	"\x06Answer\x12 .icebath.status.v1.AnswerRequest\x1a!.icebath.status.v1.AnswerResponse\"\x03\x90\x02\x02B\xcf\x01\n" +
+	"\x15com.icebath.status.v1B\vStatusProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1;statusv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Status.V1\xca\x02\x11Icebath\\Status\\V1\xe2\x02\x1dIcebath\\Status\\V1\\GPBMetadata\xea\x02\x13Icebath::Status::V1b\x06proto3"
 
 var (
 	file_icebath_status_v1_status_proto_rawDescOnce sync.Once

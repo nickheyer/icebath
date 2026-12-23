@@ -7,7 +7,7 @@
 package uninstallv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -791,8 +791,8 @@ const file_icebath_uninstall_v1_uninstall_proto_rawDesc = "" +
 	"\x04kind2\xb7\x01\n" +
 	"\x10UninstallService\x12V\n" +
 	"\x04Plan\x12!.icebath.uninstall.v1.PlanRequest\x1a\".icebath.uninstall.v1.PlanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12K\n" +
-	"\x03Run\x12 .icebath.uninstall.v1.RunRequest\x1a\x1b.icebath.uninstall.v1.Event\"\x03\x90\x02\x020\x01B\xe6\x01\n" +
-	"\x18com.icebath.uninstall.v1B\x0eUninstallProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1;uninstallv1\xa2\x02\x03IUX\xaa\x02\x14Icebath.Uninstall.V1\xca\x02\x14Icebath\\Uninstall\\V1\xe2\x02 Icebath\\Uninstall\\V1\\GPBMetadata\xea\x02\x16Icebath::Uninstall::V1b\x06proto3"
+	"\x03Run\x12 .icebath.uninstall.v1.RunRequest\x1a\x1b.icebath.uninstall.v1.Event\"\x03\x90\x02\x020\x01B\xe7\x01\n" +
+	"\x18com.icebath.uninstall.v1B\x0eUninstallProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/uninstall/v1;uninstallv1\xa2\x02\x03IUX\xaa\x02\x14Icebath.Uninstall.V1\xca\x02\x14Icebath\\Uninstall\\V1\xe2\x02 Icebath\\Uninstall\\V1\\GPBMetadata\xea\x02\x16Icebath::Uninstall::V1b\x06proto3"
 
 var (
 	file_icebath_uninstall_v1_uninstall_proto_rawDescOnce sync.Once

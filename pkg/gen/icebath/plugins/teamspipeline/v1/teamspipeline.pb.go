@@ -7,7 +7,7 @@
 package teamspipelinev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1250,8 +1250,8 @@ const file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDesc = "" +
 	"\x05Watch\x12-.icebath.plugins.teamspipeline.v1.JobsRequest\x1a/.icebath.plugins.teamspipeline.v1.WatchResponse\"\x03\x90\x02\x010\x01\x12t\n" +
 	"\x06Switch\x12/.icebath.plugins.teamspipeline.v1.SwitchRequest\x1a0.icebath.plugins.teamspipeline.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12v\n" +
 	"\bMaintain\x121.icebath.plugins.teamspipeline.v1.MaintainRequest\x1a..icebath.plugins.teamspipeline.v1.SaidResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12t\n" +
-	"\aCommand\x120.icebath.plugins.teamspipeline.v1.CommandRequest\x1a..icebath.plugins.teamspipeline.v1.SaidResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xb7\x02\n" +
-	"$com.icebath.plugins.teamspipeline.v1B\x12TeamspipelineProtoP\x01ZXgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1;teamspipelinev1\xa2\x02\x03IPT\xaa\x02 Icebath.Plugins.Teamspipeline.V1\xca\x02 Icebath\\Plugins\\Teamspipeline\\V1\xe2\x02,Icebath\\Plugins\\Teamspipeline\\V1\\GPBMetadata\xea\x02#Icebath::Plugins::Teamspipeline::V1b\x06proto3"
+	"\aCommand\x120.icebath.plugins.teamspipeline.v1.CommandRequest\x1a..icebath.plugins.teamspipeline.v1.SaidResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xb8\x02\n" +
+	"$com.icebath.plugins.teamspipeline.v1B\x12TeamspipelineProtoP\x01ZYgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/teamspipeline/v1;teamspipelinev1\xa2\x02\x03IPT\xaa\x02 Icebath.Plugins.Teamspipeline.V1\xca\x02 Icebath\\Plugins\\Teamspipeline\\V1\xe2\x02,Icebath\\Plugins\\Teamspipeline\\V1\\GPBMetadata\xea\x02#Icebath::Plugins::Teamspipeline::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_teamspipeline_v1_teamspipeline_proto_rawDescOnce sync.Once

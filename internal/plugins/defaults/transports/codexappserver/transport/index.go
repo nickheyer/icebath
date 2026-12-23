@@ -12,10 +12,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	codexappconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
-	"github.com/nickheyer/icebath/v2/internal/transport"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	codexappconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/config"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // threadIndex persists session-to-Codex-thread bindings per profile so orphaned threads can be cleaned up after session deletion.

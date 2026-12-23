@@ -1,9 +1,9 @@
 package krea
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea/generate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/krea/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/krea/generate"
 )
 
 func Register(registries *plugins.Registries) {

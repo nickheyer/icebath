@@ -17,13 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	bluebubblesconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	bluebubblesconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // messageLimit is the maximum characters per iMessage before BlueBubbles collapses it; longer replies are split.

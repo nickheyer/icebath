@@ -7,7 +7,7 @@
 package speechv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -3869,9 +3869,9 @@ const file_icebath_speech_v1_voice_proto_rawDesc = "" +
 	"\tStartHere\x12#.icebath.speech.v1.HereStartRequest\x1a\x1c.icebath.speech.v1.HereState\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12U\n" +
 	"\bStopHere\x12\".icebath.speech.v1.HereStopRequest\x1a\x1c.icebath.speech.v1.HereState\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12U\n" +
 	"\n" +
-	"HereStatus\x12$.icebath.speech.v1.HereStatusRequest\x1a\x1c.icebath.speech.v1.HereState\"\x03\x90\x02\x01B\xcd\x01\n" +
+	"HereStatus\x12$.icebath.speech.v1.HereStatusRequest\x1a\x1c.icebath.speech.v1.HereState\"\x03\x90\x02\x01B\xce\x01\n" +
 	"\x15com.icebath.speech.v1B\n" +
-	"VoiceProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1;speechv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Speech.V1\xca\x02\x11Icebath\\Speech\\V1\xe2\x02\x1dIcebath\\Speech\\V1\\GPBMetadata\xea\x02\x13Icebath::Speech::V1b\x06proto3"
+	"VoiceProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1;speechv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Speech.V1\xca\x02\x11Icebath\\Speech\\V1\xe2\x02\x1dIcebath\\Speech\\V1\\GPBMetadata\xea\x02\x13Icebath::Speech::V1b\x06proto3"
 
 var (
 	file_icebath_speech_v1_voice_proto_rawDescOnce sync.Once

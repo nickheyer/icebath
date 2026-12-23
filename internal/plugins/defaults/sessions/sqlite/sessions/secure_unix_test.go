@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"testing"
 
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Store database, WAL, and SHM files are created with 0600 permissions regardless of umask, and loose permissions are tightened on reopen.

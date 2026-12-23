@@ -1,8 +1,8 @@
 package web
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 // reading adapts web.Reader for the web backend registry without registering search/extract providers.

@@ -15,10 +15,10 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	statusconfig "github.com/nickheyer/icebath/v2/internal/status/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	statusconfig "github.com/lotekrelay/icebath/v2/internal/status/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (

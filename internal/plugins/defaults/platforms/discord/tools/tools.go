@@ -23,11 +23,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	discordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Tool and toolset names for reading/participating vs. server management.
@@ -117,7 +117,7 @@ func request(ctx context.Context, cfg *config.Config, method, path string, query
 	}
 	call.Header.Set("Authorization", "Bot "+token)
 	call.Header.Set("Content-Type", "application/json")
-	call.Header.Set("User-Agent", "icebath (https://github.com/nickheyer/icebath)")
+	call.Header.Set("User-Agent", "icebath (https://github.com/lotekrelay/icebath)")
 	response, err := httpx.Client(cfg.Getenv, limit).Do(call)
 	if err != nil {
 		return nil, err

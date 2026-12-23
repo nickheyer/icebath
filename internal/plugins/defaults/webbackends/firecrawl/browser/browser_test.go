@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	firecrawlconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // TestTheAddressIsSaidAsWritten verifies that ${NAME} placeholders are expanded for requests but preserved in error messages.

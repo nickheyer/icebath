@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
 )
 
 // TestAllowedListsWhatASenderMayRunWhereCommandsAreRestricted verifies that a chat without command restrictions limits nobody, that a

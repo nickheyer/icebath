@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	speechv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1"
 )
 
 // Pickers lists the microphones and the speakers of the server's computer for settings that pick one.

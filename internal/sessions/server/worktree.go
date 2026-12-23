@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/worktrees"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/worktrees"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // startTree makes the git worktree a new session of profile starts in, when its create request asks for one, or leaves it to the

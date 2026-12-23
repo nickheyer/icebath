@@ -6,11 +6,11 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
-	botsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	botsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/bots/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // Converts a time.Time to a protobuf Timestamp, returning nil when unset.

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"time"
 
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // prefixGate staggers sibling subagents sharing a prompt-caching route so the leader's first reply warms the cache before siblings start.

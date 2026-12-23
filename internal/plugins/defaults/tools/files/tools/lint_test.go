@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // TestNotUsableTrimsLikeUpstream verifies that notUsable strips ANSI sequences and whitespace (including U+001C-U+001F) and caps lines at 200 chars.

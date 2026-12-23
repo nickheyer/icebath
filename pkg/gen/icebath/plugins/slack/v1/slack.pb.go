@@ -473,9 +473,9 @@ const file_icebath_plugins_slack_v1_slack_proto_rawDesc = "" +
 	"\x0fEXPERIENCE_NONE\x10\x022\xcf\x01\n" +
 	"\fSlackService\x12f\n" +
 	"\bManifest\x12).icebath.plugins.slack.v1.ManifestRequest\x1a*.icebath.plugins.slack.v1.ManifestResponse\"\x03\x90\x02\x01\x12W\n" +
-	"\x03App\x12$.icebath.plugins.slack.v1.AppRequest\x1a%.icebath.plugins.slack.v1.AppResponse\"\x03\x90\x02\x02B\xf7\x01\n" +
+	"\x03App\x12$.icebath.plugins.slack.v1.AppRequest\x1a%.icebath.plugins.slack.v1.AppResponse\"\x03\x90\x02\x02B\xf8\x01\n" +
 	"\x1ccom.icebath.plugins.slack.v1B\n" +
-	"SlackProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/slack/v1;slackv1\xa2\x02\x03IPS\xaa\x02\x18Icebath.Plugins.Slack.V1\xca\x02\x18Icebath\\Plugins\\Slack\\V1\xe2\x02$Icebath\\Plugins\\Slack\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Slack::V1b\x06proto3"
+	"SlackProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/slack/v1;slackv1\xa2\x02\x03IPS\xaa\x02\x18Icebath.Plugins.Slack.V1\xca\x02\x18Icebath\\Plugins\\Slack\\V1\xe2\x02$Icebath\\Plugins\\Slack\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Slack::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_slack_v1_slack_proto_rawDescOnce sync.Once

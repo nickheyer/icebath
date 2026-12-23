@@ -12,7 +12,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Regexp2 helpers matching Python re semantics: left-to-right finditer, named/numbered group byte spans,

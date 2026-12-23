@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // TestTierWords checks tier name parsing, per-request tier predicates, and display labels.

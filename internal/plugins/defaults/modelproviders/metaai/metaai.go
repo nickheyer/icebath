@@ -1,9 +1,9 @@
 package metaai
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/metaai/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/metaai/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/metaai/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/metaai/provider"
 )
 
 func Register(registries *plugins.Registries) {

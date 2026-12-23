@@ -3,8 +3,8 @@ package engine
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
 )
 
 // Verify that an external compaction clears both pruneRearm and cold credit in memory and in the store.

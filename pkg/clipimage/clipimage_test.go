@@ -22,7 +22,7 @@ import (
 	"github.com/gen2brain/avif"
 	"golang.org/x/image/bmp"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // samples returns a small test PNG and matching BMP.

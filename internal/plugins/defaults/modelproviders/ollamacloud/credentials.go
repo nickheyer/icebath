@@ -1,8 +1,8 @@
 package ollamacloud
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	ollamacloudconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	ollamacloudconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/ollamacloud/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
-	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/credentials/aws"
+	bedrockconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // signer returns the SigV4 signer for Bedrock requests made with chain, signing for the region each request host names, or region.

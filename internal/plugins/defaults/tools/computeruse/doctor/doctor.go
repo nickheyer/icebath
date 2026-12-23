@@ -6,15 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	computerusev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	cuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	computerusev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type checks struct {

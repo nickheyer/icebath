@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // wantRoute constructs a RuntimeRoute from present map keys.

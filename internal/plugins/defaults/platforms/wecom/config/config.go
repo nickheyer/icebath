@@ -1,6 +1,6 @@
 package config
 
-import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+import gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 
 // Platform identifiers recorded on WeCom bot and callback app sessions.
 const (

@@ -7,7 +7,7 @@
 package vaultv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1845,9 +1845,9 @@ const file_icebath_vault_v1_vault_proto_rawDesc = "" +
 	"\tSetSource\x12\".icebath.vault.v1.SetSourceRequest\x1a#.icebath.vault.v1.SetSourceResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12W\n" +
 	"\aMoveKey\x12 .icebath.vault.v1.MoveKeyRequest\x1a!.icebath.vault.v1.MoveKeyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12T\n" +
 	"\x06Unlock\x12\x1f.icebath.vault.v1.UnlockRequest\x1a .icebath.vault.v1.UnlockResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12J\n" +
-	"\x04Lock\x12\x1d.icebath.vault.v1.LockRequest\x1a\x1e.icebath.vault.v1.LockResponse\"\x03\x90\x02\x02B\xc6\x01\n" +
+	"\x04Lock\x12\x1d.icebath.vault.v1.LockRequest\x1a\x1e.icebath.vault.v1.LockResponse\"\x03\x90\x02\x02B\xc7\x01\n" +
 	"\x14com.icebath.vault.v1B\n" +
-	"VaultProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1;vaultv1\xa2\x02\x03IVX\xaa\x02\x10Icebath.Vault.V1\xca\x02\x10Icebath\\Vault\\V1\xe2\x02\x1cIcebath\\Vault\\V1\\GPBMetadata\xea\x02\x12Icebath::Vault::V1b\x06proto3"
+	"VaultProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/vault/v1;vaultv1\xa2\x02\x03IVX\xaa\x02\x10Icebath.Vault.V1\xca\x02\x10Icebath\\Vault\\V1\xe2\x02\x1cIcebath\\Vault\\V1\\GPBMetadata\xea\x02\x12Icebath::Vault::V1b\x06proto3"
 
 var (
 	file_icebath_vault_v1_vault_proto_rawDescOnce sync.Once

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	speechv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1"
 )
 
 // Outbox limits.

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	profileconfig "github.com/lotekrelay/icebath/v2/internal/profile/config"
 )
 
 // Verify checkOpening expands environment variable references when validating the startup profile

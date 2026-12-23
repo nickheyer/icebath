@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	migrateconfig "github.com/nickheyer/icebath/v2/internal/migrate/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	migrateconfig "github.com/lotekrelay/icebath/v2/internal/migrate/config"
 )
 
 // TestABotExportFromElsewhereNamesNoFolderOfThisComputer verifies that a bot export a caller elsewhere pastes imports a skill that lists

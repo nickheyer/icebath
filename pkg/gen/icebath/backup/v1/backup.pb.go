@@ -7,7 +7,7 @@
 package backupv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -2728,8 +2728,8 @@ const file_icebath_backup_v1_backup_proto_rawDesc = "" +
 	"\bDownload\x12\".icebath.backup.v1.DownloadRequest\x1a#.icebath.backup.v1.DownloadResponse\"\x03\x90\x02\x010\x01\x12T\n" +
 	"\x06Upload\x12 .icebath.backup.v1.UploadRequest\x1a!.icebath.backup.v1.UploadResponse\"\x03\x90\x02\x02(\x01\x12^\n" +
 	"\n" +
-	"UploadPart\x12$.icebath.backup.v1.UploadPartRequest\x1a!.icebath.backup.v1.UploadResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xce\x01\n" +
-	"\x15com.icebath.backup.v1B\vBackupProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1;backupv1\xa2\x02\x03IBX\xaa\x02\x11Icebath.Backup.V1\xca\x02\x11Icebath\\Backup\\V1\xe2\x02\x1dIcebath\\Backup\\V1\\GPBMetadata\xea\x02\x13Icebath::Backup::V1b\x06proto3"
+	"UploadPart\x12$.icebath.backup.v1.UploadPartRequest\x1a!.icebath.backup.v1.UploadResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xcf\x01\n" +
+	"\x15com.icebath.backup.v1B\vBackupProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/backup/v1;backupv1\xa2\x02\x03IBX\xaa\x02\x11Icebath.Backup.V1\xca\x02\x11Icebath\\Backup\\V1\xe2\x02\x1dIcebath\\Backup\\V1\\GPBMetadata\xea\x02\x13Icebath::Backup::V1b\x06proto3"
 
 var (
 	file_icebath_backup_v1_backup_proto_rawDescOnce sync.Once

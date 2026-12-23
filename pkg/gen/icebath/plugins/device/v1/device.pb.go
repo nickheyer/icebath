@@ -1424,8 +1424,8 @@ const file_icebath_plugins_device_v1_device_proto_rawDesc = "" +
 	"SCOPE_ONCE\x10\x01\x12\x11\n" +
 	"\rSCOPE_SESSION\x10\x022o\n" +
 	"\rDeviceService\x12^\n" +
-	"\x05Serve\x12'.icebath.plugins.device.v1.ServeRequest\x1a(.icebath.plugins.device.v1.ServeResponse(\x010\x01B\xff\x01\n" +
-	"\x1dcom.icebath.plugins.device.v1B\vDeviceProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1;devicev1\xa2\x02\x03IPD\xaa\x02\x19Icebath.Plugins.Device.V1\xca\x02\x19Icebath\\Plugins\\Device\\V1\xe2\x02%Icebath\\Plugins\\Device\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Device::V1b\x06proto3"
+	"\x05Serve\x12'.icebath.plugins.device.v1.ServeRequest\x1a(.icebath.plugins.device.v1.ServeResponse(\x010\x01B\x80\x02\n" +
+	"\x1dcom.icebath.plugins.device.v1B\vDeviceProtoP\x01ZKgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/device/v1;devicev1\xa2\x02\x03IPD\xaa\x02\x19Icebath.Plugins.Device.V1\xca\x02\x19Icebath\\Plugins\\Device\\V1\xe2\x02%Icebath\\Plugins\\Device\\V1\\GPBMetadata\xea\x02\x1cIcebath::Plugins::Device::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_device_v1_device_proto_rawDescOnce sync.Once

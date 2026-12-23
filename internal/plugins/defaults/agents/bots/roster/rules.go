@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	botsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	botsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/config"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // Heading is the markdown heading for teammate rules in a Bot Session prompt.

@@ -18,8 +18,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // tlsConfig builds a TLS configuration using profile trust roots, optional CA bundle override, and optional client certificate.

@@ -1,6 +1,6 @@
 package terminal
 
-import "github.com/nickheyer/icebath/v2/internal/hooks"
+import "github.com/lotekrelay/icebath/v2/internal/hooks"
 
 // Fires lists the hook sites emitted by the terminal package.
 var Fires = []hooks.Site{

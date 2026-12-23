@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/sentencepiece"
 )
 
 func testVocabulary(t *testing.T) *vocabulary {

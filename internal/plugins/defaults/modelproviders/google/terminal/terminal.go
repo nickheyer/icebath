@@ -1,9 +1,9 @@
 package terminal
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	googleconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // registrant exposes Vertex credential file env vars that should be withheld from terminal commands.

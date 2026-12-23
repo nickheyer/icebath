@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // ByHost returns the first registered Spec claiming host (checking Hostnames, Claims, BaseURL, then MetadataHostnames, preferring the

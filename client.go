@@ -12,15 +12,15 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/remote"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	profilev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/remote"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	profilev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Label is what a client program calls itself to a server, which shows its windows, their presence and the sessions they made under it.

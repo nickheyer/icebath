@@ -3,8 +3,8 @@ package runner
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/msgraph"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/msgraph"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 type keeper struct {

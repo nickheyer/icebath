@@ -7,11 +7,11 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	ironserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	egressv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	ironserver "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/egress/ironproxy/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	egressv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/egress/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // parsed runs the /egress argument parser on line.

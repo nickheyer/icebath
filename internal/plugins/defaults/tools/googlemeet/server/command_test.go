@@ -8,10 +8,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	googlemeetv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	googlemeetv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/googlemeet/v1"
 )
 
 // TestCommandKeepsTheStandingRefusalsCode verifies that /meet signin run through MeetService.Command by a client without CanLower is

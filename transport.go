@@ -9,10 +9,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/kernel"
-	"github.com/nickheyer/icebath/v2/internal/remote"
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/kernel"
+	"github.com/lotekrelay/icebath/v2/internal/remote"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // ErrMoved is the cause of a stream that ended because its client moved to another server. The stream ends with the code Unavailable,

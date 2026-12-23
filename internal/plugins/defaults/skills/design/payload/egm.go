@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
 )
 
 // EGM is the embedded folder name for Google's Elephant-Goldfish Model.

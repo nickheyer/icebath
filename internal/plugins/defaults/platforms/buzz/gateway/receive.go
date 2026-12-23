@@ -24,10 +24,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	buzzconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	buzzconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/buzz/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Attachment count, total byte size, and filename limits, plus display-name and roster cache TTLs.

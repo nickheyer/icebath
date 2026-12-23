@@ -3,9 +3,9 @@ TERMUX_PKG_DESCRIPTION="A headless agentic harness and netrunner toolkit"
 TERMUX_PKG_LICENSE="MIT"
 # The package ships the notices of the third-party code the binary contains beside its own license.
 TERMUX_PKG_LICENSE_FILE="LICENSE, THIRD_PARTY_NOTICES"
-TERMUX_PKG_MAINTAINER="@nickheyer"
+TERMUX_PKG_MAINTAINER="@lotekrelay"
 TERMUX_PKG_VERSION="@VERSION@"
-TERMUX_PKG_SRCURL=git+https://github.com/nickheyer/icebath
+TERMUX_PKG_SRCURL=git+https://github.com/lotekrelay/icebath
 TERMUX_PKG_AUTO_UPDATE=true
 TERMUX_PKG_DEPENDS="resolv-conf"
 TERMUX_PKG_RECOMMENDS="git, termux-api"
@@ -27,7 +27,7 @@ termux_step_make() {
 		-modcacherw \
 		-tags goolm \
 		-ldflags "-s -w \
-		-X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v${TERMUX_PKG_VERSION},${commit},${committed}, \
+		-X github.com/lotekrelay/icebath/v2/internal/install.built=icebath-build,v${TERMUX_PKG_VERSION},${commit},${committed}, \
 		" \
 		-o icebath \
 		./cmd/icebath

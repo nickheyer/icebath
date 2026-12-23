@@ -7,7 +7,7 @@
 package packagesv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -3025,8 +3025,8 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x03Log\x12\x1f.icebath.packages.v1.LogRequest\x1a .icebath.packages.v1.LogResponse\"\x03\x90\x02\x01\x12Z\n" +
 	"\x06Verify\x12\".icebath.packages.v1.VerifyRequest\x1a#.icebath.packages.v1.VerifyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Y\n" +
 	"\vEnvironment\x12'.icebath.packages.v1.EnvironmentRequest\x1a\x1a.icebath.packages.v1.Event\"\x03\x90\x02\x020\x01\x12Y\n" +
-	"\aResolve\x12#.icebath.packages.v1.ResolveRequest\x1a$.icebath.packages.v1.ResolveResponse\"\x03\x90\x02\x01B\xde\x01\n" +
-	"\x17com.icebath.packages.v1B\rPackagesProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1;packagesv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Packages.V1\xca\x02\x13Icebath\\Packages\\V1\xe2\x02\x1fIcebath\\Packages\\V1\\GPBMetadata\xea\x02\x15Icebath::Packages::V1b\x06proto3"
+	"\aResolve\x12#.icebath.packages.v1.ResolveRequest\x1a$.icebath.packages.v1.ResolveResponse\"\x03\x90\x02\x01B\xdf\x01\n" +
+	"\x17com.icebath.packages.v1B\rPackagesProtoP\x01ZGgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/packages/v1;packagesv1\xa2\x02\x03IPX\xaa\x02\x13Icebath.Packages.V1\xca\x02\x13Icebath\\Packages\\V1\xe2\x02\x1fIcebath\\Packages\\V1\\GPBMetadata\xea\x02\x15Icebath::Packages::V1b\x06proto3"
 
 var (
 	file_icebath_packages_v1_packages_proto_rawDescOnce sync.Once

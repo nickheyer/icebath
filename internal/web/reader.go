@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Reader extracts page content using the web tool's blocklist, redirect checks, cache, and character budget.

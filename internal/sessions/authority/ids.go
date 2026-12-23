@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // These helpers derive deterministic session and request IDs shared by the gateway, runtime generation chains, and export.

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // chainWait bounds one read of a session store's compression chain, which access checks and folder restores wait on.

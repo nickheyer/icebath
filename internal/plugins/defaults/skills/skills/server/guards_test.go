@@ -3,8 +3,8 @@ package server
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
 )
 
 // TestEveryRPCThatWritesAManagedSettingIsGuardedLikeIt verifies that each procedure Manages points a frontend to for writing a skills

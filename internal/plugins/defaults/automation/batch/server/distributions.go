@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	batchconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	batchconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/batch/config"
 )
 
 // Distribution defines toolset sampling probabilities; each entry joins toolsets or tools with '+'.

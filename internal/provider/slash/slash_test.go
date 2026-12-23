@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	providerserver "github.com/nickheyer/icebath/v2/internal/provider/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	providerserver "github.com/lotekrelay/icebath/v2/internal/provider/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 )
 
 // recording is a ProviderService that records what the verbs ask of it.

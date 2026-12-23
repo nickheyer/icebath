@@ -942,8 +942,8 @@ const file_icebath_logs_v1_logs_proto_rawDesc = "" +
 	"\vLogsService\x12K\n" +
 	"\x05Files\x12\x1d.icebath.logs.v1.FilesRequest\x1a\x1e.icebath.logs.v1.FilesResponse\"\x03\x90\x02\x01\x12H\n" +
 	"\x04Read\x12\x1c.icebath.logs.v1.ReadRequest\x1a\x1d.icebath.logs.v1.ReadResponse\"\x03\x90\x02\x01\x12P\n" +
-	"\x06Follow\x12\x1e.icebath.logs.v1.FollowRequest\x1a\x1f.icebath.logs.v1.FollowResponse\"\x03\x90\x02\x010\x01B\xbe\x01\n" +
-	"\x13com.icebath.logs.v1B\tLogsProtoP\x01Z>github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1;logsv1\xa2\x02\x03ILX\xaa\x02\x0fIcebath.Logs.V1\xca\x02\x0fIcebath\\Logs\\V1\xe2\x02\x1bIcebath\\Logs\\V1\\GPBMetadata\xea\x02\x11Icebath::Logs::V1b\x06proto3"
+	"\x06Follow\x12\x1e.icebath.logs.v1.FollowRequest\x1a\x1f.icebath.logs.v1.FollowResponse\"\x03\x90\x02\x010\x01B\xbf\x01\n" +
+	"\x13com.icebath.logs.v1B\tLogsProtoP\x01Z?github.com/lotekrelay/icebath/v2/pkg/gen/icebath/logs/v1;logsv1\xa2\x02\x03ILX\xaa\x02\x0fIcebath.Logs.V1\xca\x02\x0fIcebath\\Logs\\V1\xe2\x02\x1bIcebath\\Logs\\V1\\GPBMetadata\xea\x02\x11Icebath::Logs::V1b\x06proto3"
 
 var (
 	file_icebath_logs_v1_logs_proto_rawDescOnce sync.Once

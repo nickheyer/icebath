@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/approvals"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // shownPrompt tracks an approval prompt posted in a chat, its choices, reaction seeds, and whether an answer is in flight.

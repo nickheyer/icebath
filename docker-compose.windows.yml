@@ -2,7 +2,7 @@ name: icebath
 
 services:
   icebath:
-    image: ghcr.io/nickheyer/icebath:latest
+    image: ghcr.io/lotekrelay/icebath:latest
     container_name: icebath
     restart: unless-stopped
     environment:

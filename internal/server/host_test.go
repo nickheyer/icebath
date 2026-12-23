@@ -19,9 +19,9 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/net/http2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 type testOfferer struct {

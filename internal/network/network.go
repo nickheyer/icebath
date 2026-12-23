@@ -4,9 +4,9 @@ package network
 import (
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	networkconfig "github.com/nickheyer/icebath/v2/internal/network/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	networkconfig "github.com/lotekrelay/icebath/v2/internal/network/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Network applies global connection settings from config to httpx.

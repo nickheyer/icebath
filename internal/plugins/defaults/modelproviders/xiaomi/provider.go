@@ -1,8 +1,8 @@
 package xiaomi
 
 import (
-	xiaomiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/xiaomi/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	xiaomiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/xiaomi/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct{}

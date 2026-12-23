@@ -14,9 +14,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Inspect embedded code and secondary execution paths: inline interpreter snippets, git config hooks, archive extractions, SSH commands, container mounts, Makefiles, package scripts, go:generate directives, justfiles, cron/at jobs, key bindings, and deferred startup files.

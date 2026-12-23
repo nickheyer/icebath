@@ -11,14 +11,14 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/launch"
-	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
-	"github.com/nickheyer/icebath/v2/internal/logs"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/logx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
+	launchconfig "github.com/lotekrelay/icebath/v2/internal/launch/config"
+	"github.com/lotekrelay/icebath/v2/internal/logs"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/logx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // lately limits unexpected exit reporting to the past week.

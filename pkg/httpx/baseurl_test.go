@@ -3,7 +3,7 @@ package httpx_test
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // TestSameBaseOrigin verifies that credentials match only when scheme, host, and effective port all match.

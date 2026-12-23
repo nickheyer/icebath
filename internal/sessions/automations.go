@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Automation is a recurring wakeup a session carries besides its goal, such as a loop or a heartbeat.

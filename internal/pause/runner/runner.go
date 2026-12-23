@@ -3,8 +3,8 @@ package runner
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/pause"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/pause"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 type watch struct {

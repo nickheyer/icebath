@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	buzzconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz/config"
-	buzzgateway "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/buzz/gateway"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	buzzconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/buzz/config"
+	buzzgateway "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/buzz/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // prefix marks the Buzz credentials and options a Buzz agent's own buzz CLI reads.

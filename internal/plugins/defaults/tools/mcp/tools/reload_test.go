@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 )
 
 // reloadSettings defines two servers with auto_reload disabled and an unset variable so connection attempts fail deterministically, plus a disabled bundled server.

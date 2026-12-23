@@ -3,7 +3,7 @@ package speech
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // HereSurface is the surface of the sessions voice mode on this computer's own microphone and speakers writes to.

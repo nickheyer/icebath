@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/access"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/access"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // Connection returns the live connection for profile and app, for plugin features outside message delivery.

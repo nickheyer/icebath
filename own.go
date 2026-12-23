@@ -12,12 +12,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
-	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	doctorv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1"
+	statusv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Own holds the facts only a client program can see, which belong in the server's report all the same: its own doctor checks and its own

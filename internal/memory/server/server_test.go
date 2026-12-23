@@ -11,12 +11,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1/memoryv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	memoryv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/memory/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/memory/v1/memoryv1connect"
 )
 
 // serving creates an isolated test Memory RPC service with the given default profile config.yaml.

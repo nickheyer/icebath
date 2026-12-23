@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	nemorelayconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/nemorelay/runtimes"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // look is the runtime health check interval, and limit is the shutdown timeout.

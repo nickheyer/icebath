@@ -17,7 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/net/http/httpproxy"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Env looks up an environment variable for a request, returning "" if unset. Callers can supply profile-scoped lookups to isolate proxy

@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
-	onepasswordsecrets "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
-	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	onepasswordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	onepasswordsecrets "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/secrets"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
+	onepasswordv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
 )
 
 // onepasswordOf creates a test service with the given config text and returns the service, config, and config file path.

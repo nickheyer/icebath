@@ -8,7 +8,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	graph "github.com/lotekrelay/icebath/v2/pkg/msgraph"
 )
 
 // Microsoft Graph resource path patterns for organizer, meeting, transcript, and recording IDs.

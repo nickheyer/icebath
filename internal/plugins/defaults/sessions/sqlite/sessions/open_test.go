@@ -17,11 +17,11 @@ import (
 
 	"modernc.org/sqlite"
 
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	profilehome "github.com/nickheyer/icebath/v2/internal/profile/home"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	profilehome "github.com/lotekrelay/icebath/v2/internal/profile/home"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // A test binary never opens a database inside an icebath settings folder under the user's config directory (default or

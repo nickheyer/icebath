@@ -8,12 +8,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	monitoringv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/monitoring/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	monitoringconfig "github.com/lotekrelay/icebath/v2/internal/monitoring/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	monitoringv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/monitoring/v1"
 )
 
 // TestAMetricsTokenIsKeptFromAConnectionHeldToOneProfile verifies that a connection held to one profile is refused a /metrics token,

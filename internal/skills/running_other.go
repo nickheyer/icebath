@@ -6,7 +6,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // pinned is the executable's identity stamp, read once from the path this process started from.

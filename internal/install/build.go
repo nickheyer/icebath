@@ -19,8 +19,8 @@ import (
 
 // Main package and module paths expected in icebath binary build metadata.
 const (
-	mainPackage = "github.com/nickheyer/icebath/v2/cmd/icebath"
-	mainModule  = "github.com/nickheyer/icebath/v2"
+	mainPackage = "github.com/lotekrelay/icebath/v2/cmd/icebath"
+	mainModule  = "github.com/lotekrelay/icebath/v2"
 )
 
 // Build stores metadata extracted from an icebath binary without executing it.
@@ -62,7 +62,7 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 
 // Version, commit, and commit time injected via -ldflags:
 //
-//	-X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v1.4.2,<40 hex>,<RFC 3339>,
+//	-X github.com/lotekrelay/icebath/v2/internal/install.built=icebath-build,v1.4.2,<40 hex>,<RFC 3339>,
 //
 // Used for builds without VCS metadata (such as Nix or source archives); prefixed so Read can locate it even with -trimpath.
 var built string

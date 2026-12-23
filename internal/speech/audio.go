@@ -18,10 +18,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	speechpackages "github.com/nickheyer/icebath/v2/internal/speech/packages"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	speechpackages "github.com/lotekrelay/icebath/v2/internal/speech/packages"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // localBins lists common Homebrew and local install paths for ffmpeg when launched outside a login shell.

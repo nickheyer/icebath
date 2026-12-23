@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	tavilyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/tavily/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	tavilyconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/tavily/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 const (

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Configured env-var model references (${NAME}) remain literal in the API, /status, and editor choice titles while resolving at execution.

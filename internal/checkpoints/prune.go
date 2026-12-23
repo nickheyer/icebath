@@ -17,11 +17,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/git"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	checkpointsconfig "github.com/lotekrelay/icebath/v2/internal/checkpoints/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/git"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // must executes a git command during history rewrite and fails the prune on error.

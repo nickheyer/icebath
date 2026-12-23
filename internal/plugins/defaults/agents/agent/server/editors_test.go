@@ -3,8 +3,8 @@ package server
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/acp"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/lotekrelay/icebath/v2/internal/acp"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
 // TestTurnEndFollowsTheRunItsTurnRanOn verifies where an editor window queues a turn's end. A turn of a run the window still has a

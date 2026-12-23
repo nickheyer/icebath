@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	migratedoctor "github.com/nickheyer/icebath/v2/internal/migrate/doctor"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	migratedoctor "github.com/lotekrelay/icebath/v2/internal/migrate/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // TestTheDoctorsReimportHoldsAnUnprovenClientToCanLower verifies, with the grants of real callers, that /doctor fix re-imports an

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/nickheyer/icebath/v2/internal/launch"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
 )
 
 // give transfers ownership of dir and its descendants to uid/gid (-1 leaves an ID unchanged), skipping symlinks, other filesystems, and foreign hardlinks.

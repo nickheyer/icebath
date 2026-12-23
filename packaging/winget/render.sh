@@ -72,12 +72,12 @@ sort -n "$work/listed" > "$work/archives"
 
 while read -r _ arch name sum; do
     printf '  - Architecture: %s\n' "$arch"
-    printf '    InstallerUrl: https://github.com/nickheyer/icebath/releases/download/%s/%s\n' "$tag" "$name"
+    printf '    InstallerUrl: https://github.com/lotekrelay/icebath/releases/download/%s/%s\n' "$tag" "$name"
     printf '    InstallerSha256: %s\n' "$sum"
 done < "$work/archives" > "$work/installers"
 
 mkdir -p "$out"
-for template in "$here"/nickheyer.icebath*.yaml; do
+for template in "$here"/lotekrelay.icebath*.yaml; do
     awk -v block="$work/installers" '
         $0 == "@INSTALLERS@" {
             while ((getline line < block) > 0) {
@@ -92,4 +92,4 @@ for template in "$here"/nickheyer.icebath*.yaml; do
         fail "unreplaced template markers in $(basename "$template")"
     fi
 done
-printf 'render: wrote nickheyer.icebath %s (%s installers) to %s\n' "$version" "$(wc -l < "$work/archives" | tr -d ' ')" "$out"
+printf 'render: wrote lotekrelay.icebath %s (%s installers) to %s\n' "$version" "$(wc -l < "$work/archives" | tr -d ' ')" "$out"

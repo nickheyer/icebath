@@ -12,14 +12,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/engine"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	hooksconfig "github.com/lotekrelay/icebath/v2/internal/hooks/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/engine"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // Timeouts matching Impeccable and Hallmark hook limits.

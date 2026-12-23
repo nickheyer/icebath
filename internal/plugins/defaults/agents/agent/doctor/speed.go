@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // speed checks configured speed tiers for the main model and subagents, and reports any provider-rejected fast tiers.

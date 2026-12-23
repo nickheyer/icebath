@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // systemdBooted is the folder systemd creates when it is the service manager of this system.

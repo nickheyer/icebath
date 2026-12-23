@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
-	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	generationconfig "github.com/lotekrelay/icebath/v2/internal/generation/config"
+	falconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/fal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // falKey is the synthetic FAL key used in tests (key ID and secret joined by a colon).

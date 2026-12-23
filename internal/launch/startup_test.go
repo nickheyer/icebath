@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
-	"github.com/nickheyer/icebath/v2/internal/profile/home"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	launchconfig "github.com/lotekrelay/icebath/v2/internal/launch/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile/home"
 )
 
 // unset clears an environment variable for the test duration.

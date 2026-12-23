@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 // AskpassTimeoutToken stands for the askpass watchdog's seconds in a prologue until Execute knows the command's timeout.

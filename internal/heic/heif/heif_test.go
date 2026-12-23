@@ -28,7 +28,7 @@ import (
 
 	upstream "github.com/gen2brain/h265/heic"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/hevc"
+	"github.com/lotekrelay/icebath/v2/internal/heic/hevc"
 )
 
 // copies lists the upstream files copied from github.com/gen2brain/h265/heic.
@@ -111,7 +111,7 @@ func code(t *testing.T, name string, source []byte) []byte {
 	parsed.Name.Name = "heif"
 	for _, spec := range parsed.Imports {
 		if spec.Path.Value == upstreamHEVC {
-			spec.Path.Value = strconv.Quote("github.com/nickheyer/icebath/v2/internal/heic/hevc")
+			spec.Path.Value = strconv.Quote("github.com/lotekrelay/icebath/v2/internal/heic/hevc")
 		}
 	}
 	var out bytes.Buffer
@@ -268,7 +268,7 @@ func TestTheCopiesBuildEverywhere(t *testing.T) {
 						}
 					},
 				}
-				conf.Check("github.com/nickheyer/icebath/v2/internal/heic/heif", fset, files, nil)
+				conf.Check("github.com/lotekrelay/icebath/v2/internal/heic/heif", fset, files, nil)
 				if len(found) > 0 {
 					t.Errorf("%s: the copies %v with %v do not build: %s", config, ours, own, strings.Join(found, "; "))
 				}

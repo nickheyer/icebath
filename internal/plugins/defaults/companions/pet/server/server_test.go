@@ -14,15 +14,15 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
-	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
-	petv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
+	petconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/hatchery"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	petv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/pet/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
 )
 
 // served returns a pet service over a settings folder of its own and a channel that receives every change it raises.

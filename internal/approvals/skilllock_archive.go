@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // tarCall holds the parsed flags, archive path, -C directory chains, -T list files, and positional operands for a tar/bsdtar invocation.

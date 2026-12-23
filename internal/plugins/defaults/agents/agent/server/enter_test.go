@@ -9,17 +9,17 @@ import (
 	"testing"
 	"time"
 
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	runs "github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	sessionsserver "github.com/nickheyer/icebath/v2/internal/sessions/server"
-	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	runs "github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	sessionsserver "github.com/lotekrelay/icebath/v2/internal/sessions/server"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/workers"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // hedgedWords is the boundary notice for turns that may have executed actions before failing.

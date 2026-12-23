@@ -1,9 +1,9 @@
 package router
 
 import (
-	routerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/router/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	routerconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/router/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 type specs struct{}

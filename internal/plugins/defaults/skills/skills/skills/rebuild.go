@@ -15,7 +15,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 // registries lists the indexed remote registries in output order (excluding well-known sites and official skills).

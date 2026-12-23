@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Conversation replays active rows with all stored sidecar fields intact (Sent, PlatformId, Reasoning, FinishReason, ToolCalls, ToolCallUid).

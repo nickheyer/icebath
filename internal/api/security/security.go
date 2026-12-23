@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	apiconfig "github.com/lotekrelay/icebath/v2/internal/api/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 type checks struct{}

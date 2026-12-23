@@ -4,8 +4,8 @@ package usage
 import (
 	"google.golang.org/protobuf/proto"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Since returns the usage delta between before and now, preserving now's cost metadata.

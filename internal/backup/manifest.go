@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	backupconfig "github.com/lotekrelay/icebath/v2/internal/backup/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // format is the current backup manifest schema version.

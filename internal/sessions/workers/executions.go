@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // Kind identifies the producer type of an execution.

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/vault"
+	"github.com/lotekrelay/icebath/v2/internal/vault"
 )
 
 // typePerKey is the delay between keystrokes during key-by-key retyping so input masks can process each key.

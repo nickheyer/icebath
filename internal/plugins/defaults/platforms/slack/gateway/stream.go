@@ -10,9 +10,9 @@ import (
 
 	"github.com/slack-go/slack"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	slackconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	slackconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/slack/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // streamPiece is Slack's 12,000-character limit per streamed message; longer replies continue in a new stream.

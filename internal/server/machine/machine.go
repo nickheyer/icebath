@@ -6,10 +6,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	machinev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/machine/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/machine/v1/machinev1connect"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	machinev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/machine/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/machine/v1/machinev1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 type service struct{}

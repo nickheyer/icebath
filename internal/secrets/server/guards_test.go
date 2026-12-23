@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
 )
 
 // TestWhatLoadsSecretsIsGuardedLikeTheSettings verifies that turning a store on, mapping or renaming a variable, reordering the stores

@@ -5,13 +5,13 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	agentprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
-	providerserver "github.com/nickheyer/icebath/v2/internal/provider/server"
-	providertarget "github.com/nickheyer/icebath/v2/internal/provider/target"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentprompt "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
+	providerserver "github.com/lotekrelay/icebath/v2/internal/provider/server"
+	providertarget "github.com/lotekrelay/icebath/v2/internal/provider/target"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // guard registers validation and normalization guards on agent settings keys.

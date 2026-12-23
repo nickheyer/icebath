@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	updatesconfig "github.com/lotekrelay/icebath/v2/internal/update/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Options overrides update configuration for a single update run.

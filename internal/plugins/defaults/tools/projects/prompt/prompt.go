@@ -6,11 +6,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/tools"
-	"github.com/nickheyer/icebath/v2/internal/projects"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/projects/tools"
+	"github.com/lotekrelay/icebath/v2/internal/projects"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum number of project folders listed in the prompt before summarizing the rest

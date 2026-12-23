@@ -13,14 +13,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/codeassist"
-	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
-	googlecredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/credentials"
-	googlemodels "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/models"
-	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/codeassist"
+	googleconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
+	googlecredentials "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/credentials"
+	googlemodels "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/models"
+	promptconfig "github.com/lotekrelay/icebath/v2/internal/prompt/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // identity is the section Antigravity's own client opens its system prompt with, as worded under the generic-system-prompt experiment

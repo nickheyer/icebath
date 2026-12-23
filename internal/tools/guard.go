@@ -1,6 +1,6 @@
 package tools
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Guard blocks other plugins from reading or writing credential stores and system files.
 type Guard interface {

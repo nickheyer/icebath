@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	packagesconfig "github.com/lotekrelay/icebath/v2/internal/packages/config"
 )
 
 // releaseHold returns the installer arguments that hold back Node package versions younger than the profile's minimum release age, or

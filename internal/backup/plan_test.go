@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // profileHolds implements ProfileStore over config for tests, recording Hold calls and refusing when refuse is set.

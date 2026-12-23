@@ -1,8 +1,8 @@
 package camofox
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	camofoxconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/config"
 )
 
 type tasks struct{}

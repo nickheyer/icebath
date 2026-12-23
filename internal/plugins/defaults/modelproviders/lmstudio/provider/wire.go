@@ -1,7 +1,7 @@
 package provider
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // shape returns reasoning request fields for LM Studio. It uses the generic nested

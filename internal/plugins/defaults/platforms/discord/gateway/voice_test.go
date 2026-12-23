@@ -15,12 +15,12 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/voice/voicetest"
-	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	discordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/voice"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/voice/voicetest"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
 )
 
 // unkeyed disables E2EE for voice gateway tests against the mock server.

@@ -12,10 +12,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	logsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/logs/v1/logsv1connect"
-	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
+	logsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/logs/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/logs/v1/logsv1connect"
+	terminalv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/terminal/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/terminal/v1/terminalv1connect"
 )
 
 // The bounds of a log follow when LogOptions sets none, as the log protocol gives them (FollowRequest.offsets): the most records a

@@ -5,14 +5,14 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/proxy"
-	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
-	proxyserver "github.com/nickheyer/icebath/v2/internal/proxy/server"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/proxy"
+	proxyconfig "github.com/lotekrelay/icebath/v2/internal/proxy/config"
+	proxyserver "github.com/lotekrelay/icebath/v2/internal/proxy/server"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // usage describes the /signin-proxy arguments.

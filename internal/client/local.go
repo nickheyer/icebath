@@ -18,7 +18,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"golang.org/x/net/http2"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // ticketWait bounds a ticket request on the control channel: the shortest wait any call is given, so a server that answers slowly on a

@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // ConnectWait is the default limit on a server's first connection.

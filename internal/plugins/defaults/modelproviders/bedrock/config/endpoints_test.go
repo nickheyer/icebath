@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
+	"github.com/lotekrelay/icebath/v2/internal/credentials/aws"
 )
 
 // TestEndpoints verifies the published Bedrock host names and variant refusals across regions, and that each host gives back its region.

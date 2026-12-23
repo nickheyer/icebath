@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1/webv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/web/v1/webv1connect"
 )
 
 // TestChoosingTheWebServiceIsGuarded verifies that choosing the web search service needs the capability a ConfigService write of the

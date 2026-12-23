@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Register registers the image and video generation config sections with provider options from images and videos.
 func Register(cfg *config.Config, images, videos func(values *config.Config) []config.Option) {

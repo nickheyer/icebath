@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // TestExpected verifies that negative revisions and generations return invalid_params while zero and positive values pass.

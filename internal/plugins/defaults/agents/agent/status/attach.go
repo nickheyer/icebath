@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/pkg/clipimage"
-	"github.com/nickheyer/icebath/v2/pkg/pdfpages"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/pkg/clipimage"
+	"github.com/lotekrelay/icebath/v2/pkg/pdfpages"
 )
 
 // Attachments and the failed-edits report reported in full status output.

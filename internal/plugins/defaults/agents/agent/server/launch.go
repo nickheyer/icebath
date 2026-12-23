@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
-	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
-	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	checkpointsconfig "github.com/lotekrelay/icebath/v2/internal/checkpoints/config"
+	launchconfig "github.com/lotekrelay/icebath/v2/internal/launch/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // skillsKey stores the session's preloaded skills inside its model_config JSON.

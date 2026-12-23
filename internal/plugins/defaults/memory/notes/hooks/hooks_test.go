@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
-	review "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/notes/runner"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	memoryconfig "github.com/lotekrelay/icebath/v2/internal/memory/config"
+	review "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/notes/runner"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 type waitingDriver struct {

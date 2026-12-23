@@ -9,17 +9,17 @@ import (
 	"sync"
 	"time"
 
-	approvalsconfig "github.com/nickheyer/icebath/v2/internal/approvals/config"
-	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	dockerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/config"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	approvalsconfig "github.com/lotekrelay/icebath/v2/internal/approvals/config"
+	browserconfig "github.com/lotekrelay/icebath/v2/internal/browser/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	dockerconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/docker/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // icebath setting keys mapped from OpenClaw configuration.

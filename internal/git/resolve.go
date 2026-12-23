@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
 )
 
 // Status classifies a git lookup.

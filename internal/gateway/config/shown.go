@@ -3,7 +3,7 @@ package config
 import (
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Shared display defaults section keys; values set here apply to apps without their own override.

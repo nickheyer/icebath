@@ -13,10 +13,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	statusconfig "github.com/nickheyer/icebath/v2/internal/status/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/registry"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	statusconfig "github.com/lotekrelay/icebath/v2/internal/status/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/registry"
 )
 
 // Depth controls how much detail a status report includes.

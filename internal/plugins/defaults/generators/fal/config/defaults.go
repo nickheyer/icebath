@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	generationconfig "github.com/lotekrelay/icebath/v2/internal/generation/config"
 )
 
 // Register adds FAL image and video settings, listing upscale model choices for a media kind ("image" or "video") through upscalers.

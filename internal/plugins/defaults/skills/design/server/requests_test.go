@@ -8,14 +8,14 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	designv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/design/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	designconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	designv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/design/v1"
 )
 
 // designed returns DesignService over a fresh settings folder whose default profile is active.

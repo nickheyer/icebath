@@ -9,8 +9,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	optionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	optionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Class is how long a client waits for the answer to a call.

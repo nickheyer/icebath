@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/v2/internal/projects"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/lotekrelay/icebath/v2/internal/projects"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // counts returns task counts by status for an active board, optionally including archived tasks, or nil if unavailable.

@@ -3,8 +3,8 @@ package turns
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/summary"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // replies builds a synthetic turn with assistant messages using the given tiers.

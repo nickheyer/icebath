@@ -4,8 +4,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/egress/v1/egressv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/egress/v1/egressv1connect"
 )
 
 // TestTurningTheKeyProxyOffIsGuardedLikeItsSwitch verifies that turning the key proxy on and off, stopping it and restarting it need the

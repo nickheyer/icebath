@@ -5,7 +5,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Work counts the sessions and subagents a server is running and gives the reason its profile folders are locked. A client checks it

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Inventory groups the skills a session on env's profile, folder and platform can load by category, as the system prompt's skill

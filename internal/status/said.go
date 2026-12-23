@@ -5,9 +5,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	statusconfig "github.com/nickheyer/icebath/v2/internal/status/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	statusconfig "github.com/lotekrelay/icebath/v2/internal/status/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // Said returns what registrants report about cfg's profile as a Markdown list, one row a line with its notes and nested rows, for a

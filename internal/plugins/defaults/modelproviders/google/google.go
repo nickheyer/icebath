@@ -1,12 +1,12 @@
 package google
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/provider"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	googleconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/terminal"
 )
 
 func Register(registries *plugins.Registries) {

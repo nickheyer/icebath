@@ -6,7 +6,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Maximum credential recovery attempts per request.

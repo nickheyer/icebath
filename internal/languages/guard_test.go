@@ -3,7 +3,7 @@ package languages
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/languages/internal/guard"
+	"github.com/lotekrelay/icebath/v2/internal/languages/internal/guard"
 )
 
 // guardDir is the testdata directory containing guard fixture packages.

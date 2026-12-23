@@ -3,7 +3,7 @@ package config_test
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // TestAGroupFieldHeldInAnotherCaseIsReadAtItsKey verifies that a field of a group an entry holds in another letter case, as a person

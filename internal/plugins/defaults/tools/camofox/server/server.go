@@ -5,11 +5,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	camofoxtools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/tools"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	camofoxv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/camofox/v1/camofoxv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	camofoxtools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/tools"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	camofoxv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/camofox/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/camofox/v1/camofoxv1connect"
 )
 
 type service struct {

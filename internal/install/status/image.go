@@ -1,8 +1,8 @@
 package status
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/status"
 )
 
 // image returns status rows describing the running container image from its provenance marker.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/approvals"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // A prompt card, a question or an approval with its buttons, can fail to appear in ways the person never sees: the chat app rejects

@@ -13,7 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // Maximum PCM bytes streamed for a single sentence before truncating.

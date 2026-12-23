@@ -9,11 +9,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	configserver "github.com/nickheyer/icebath/v2/internal/config/server"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	configserver "github.com/lotekrelay/icebath/v2/internal/config/server"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // heldFixture loads a profile with a section that holds a secret, a table whose entries hold a secret field, a text setting and a

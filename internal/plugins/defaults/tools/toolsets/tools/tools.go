@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // core lists the baseline toolsets enabled on full-featured surfaces.

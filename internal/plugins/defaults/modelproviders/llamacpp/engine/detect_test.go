@@ -3,7 +3,7 @@ package engine_test
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
 )
 
 func TestOnPort(t *testing.T) {

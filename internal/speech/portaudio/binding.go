@@ -3,7 +3,7 @@ package portaudio
 import (
 	"unsafe"
 
-	"github.com/nickheyer/icebath/v2/internal/speech/native"
+	"github.com/lotekrelay/icebath/v2/internal/speech/native"
 )
 
 // PortAudio C API constants.

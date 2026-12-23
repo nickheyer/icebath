@@ -7,7 +7,7 @@
 package configv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -4966,8 +4966,8 @@ const file_icebath_config_v1_config_proto_rawDesc = "" +
 	"\x04Read\x12\x1e.icebath.config.v1.ReadRequest\x1a\x1f.icebath.config.v1.ReadResponse\"\x03\x90\x02\x01\x12S\n" +
 	"\x05Write\x12\x1f.icebath.config.v1.WriteRequest\x1a .icebath.config.v1.WriteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12P\n" +
 	"\x04Seed\x12\x1e.icebath.config.v1.SeedRequest\x1a\x1f.icebath.config.v1.SeedResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Q\n" +
-	"\x05Watch\x12\x1f.icebath.config.v1.WatchRequest\x1a .icebath.config.v1.WatchResponse\"\x03\x90\x02\x010\x01B\xce\x01\n" +
-	"\x15com.icebath.config.v1B\vConfigProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1;configv1\xa2\x02\x03ICX\xaa\x02\x11Icebath.Config.V1\xca\x02\x11Icebath\\Config\\V1\xe2\x02\x1dIcebath\\Config\\V1\\GPBMetadata\xea\x02\x13Icebath::Config::V1b\x06proto3"
+	"\x05Watch\x12\x1f.icebath.config.v1.WatchRequest\x1a .icebath.config.v1.WatchResponse\"\x03\x90\x02\x010\x01B\xcf\x01\n" +
+	"\x15com.icebath.config.v1B\vConfigProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1;configv1\xa2\x02\x03ICX\xaa\x02\x11Icebath.Config.V1\xca\x02\x11Icebath\\Config\\V1\xe2\x02\x1dIcebath\\Config\\V1\\GPBMetadata\xea\x02\x13Icebath::Config::V1b\x06proto3"
 
 var (
 	file_icebath_config_v1_config_proto_rawDescOnce sync.Once

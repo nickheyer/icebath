@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal/pty"
-	"github.com/nickheyer/icebath/v2/pkg/fence"
+	"github.com/lotekrelay/icebath/v2/internal/terminal/pty"
+	"github.com/lotekrelay/icebath/v2/pkg/fence"
 )
 
 // ptyEnter is the carriage return sequence expected by PTY programs.

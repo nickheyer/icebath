@@ -6,10 +6,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
 )
 
 // sources exposes enabled design packs as namespaced skill sources.

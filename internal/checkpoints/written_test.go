@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	checkpointsconfig "github.com/nickheyer/icebath/v2/internal/checkpoints/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	checkpointsconfig "github.com/lotekrelay/icebath/v2/internal/checkpoints/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // TestLimitsAreSaidAsWritten verifies that env-var references in config settings are preserved in user-facing messages.

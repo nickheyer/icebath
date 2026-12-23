@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Drawn is the outcome of Draw: the service result plus the request as it reached the service.

@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	transportconfig "github.com/lotekrelay/icebath/v2/internal/transport/config"
 )
 
 func Register(cfg *config.Config) {

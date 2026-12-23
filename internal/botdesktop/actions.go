@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	bdconfig "github.com/lotekrelay/icebath/v2/internal/botdesktop/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs sent to the agent desktop. Status.Actions lists those that apply now, and DesktopService and /desktop use the same words.

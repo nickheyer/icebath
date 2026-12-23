@@ -3,8 +3,8 @@ package server
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
 )
 
 // TestWhatRunsOrSignsInToAToolServerIsGuarded verifies that probing a tool server, which runs the command of the settings it names, and

@@ -117,8 +117,8 @@ const file_icebath_options_v1_options_proto_rawDesc = "" +
 	"\x11CALL_CLASS_PROMPT\x10\x01\x12\x13\n" +
 	"\x0fCALL_CLASS_LONG\x10\x02:S\n" +
 	"\x04call\x12\x1e.google.protobuf.MethodOptions\x18\xb4\x87\x03 \x01(\x0e2\x1d.icebath.options.v1.CallClassR\x04call:B\n" +
-	"\vrestartable\x12\x1e.google.protobuf.MethodOptions\x18\xb5\x87\x03 \x01(\bR\vrestartableB\xd6\x01\n" +
-	"\x16com.icebath.options.v1B\fOptionsProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1;optionsv1\xa2\x02\x03IOX\xaa\x02\x12Icebath.Options.V1\xca\x02\x12Icebath\\Options\\V1\xe2\x02\x1eIcebath\\Options\\V1\\GPBMetadata\xea\x02\x14Icebath::Options::V1b\x06proto3"
+	"\vrestartable\x12\x1e.google.protobuf.MethodOptions\x18\xb5\x87\x03 \x01(\bR\vrestartableB\xd7\x01\n" +
+	"\x16com.icebath.options.v1B\fOptionsProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1;optionsv1\xa2\x02\x03IOX\xaa\x02\x12Icebath.Options.V1\xca\x02\x12Icebath\\Options\\V1\xe2\x02\x1eIcebath\\Options\\V1\\GPBMetadata\xea\x02\x14Icebath::Options::V1b\x06proto3"
 
 var (
 	file_icebath_options_v1_options_proto_rawDescOnce sync.Once

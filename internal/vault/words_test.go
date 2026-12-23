@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // TestKindsSayTheirFieldsAndSteps verifies the table of words every client reads: each kind has a name, a purpose and a noun, its steps

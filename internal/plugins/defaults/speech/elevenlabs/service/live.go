@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/elevenlabs/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/elevenlabs/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
 )
 
 // live starts a WebSocket live transcription session using VAD commit, returning nil if no API key is configured.

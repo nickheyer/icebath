@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Register declares where Qwen CLI keeps credentials in the home folder so tools and backups never expose them.
 func Register(cfg *config.Config) {

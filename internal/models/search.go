@@ -3,7 +3,7 @@ package models
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // SearchText returns the lowercase text a model search matches: the model ID with the display name, canonical ID, vendor, repository and

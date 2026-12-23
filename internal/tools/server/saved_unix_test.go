@@ -10,7 +10,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
 // TestSavedRefusesALinkSwappedInAfterTheResultWasStored verifies that a saved file replaced by a link after its result was stored is

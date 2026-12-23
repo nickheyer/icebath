@@ -5,11 +5,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/remote"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	remotev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/remote/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/remote/v1/remotev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/remote"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	remotev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/remote/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/remote/v1/remotev1connect"
 )
 
 type service struct {

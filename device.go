@@ -8,10 +8,10 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	packagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	packagesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/packages/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
 )
 
 // driverWait bounds the question a client asks this computer's server about the cua-driver its packages installed.

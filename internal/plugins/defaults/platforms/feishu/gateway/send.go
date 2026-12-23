@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum image and file upload sizes accepted by Feishu.

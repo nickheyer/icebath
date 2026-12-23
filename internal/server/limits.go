@@ -3,7 +3,7 @@ package server
 import (
 	"github.com/rs/zerolog/log"
 
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 // Limits records the OS open-file and glibc arena limits applied at startup.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Stalled reports how long the reply running in session has made no progress while it ran no model request or tool call and waited

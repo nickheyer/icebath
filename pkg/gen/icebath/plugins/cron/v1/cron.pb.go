@@ -7,7 +7,7 @@
 package cronv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -5240,8 +5240,8 @@ const file_icebath_plugins_cron_v1_cron_proto_rawDesc = "" +
 	"\x06Status\x12&.icebath.plugins.cron.v1.StatusRequest\x1a'.icebath.plugins.cron.v1.StatusResponse\"\x03\x90\x02\x01\x12^\n" +
 	"\x06Doctor\x12&.icebath.plugins.cron.v1.DoctorRequest\x1a'.icebath.plugins.cron.v1.DoctorResponse\"\x03\x90\x02\x01\x12a\n" +
 	"\aCatalog\x12'.icebath.plugins.cron.v1.CatalogRequest\x1a(.icebath.plugins.cron.v1.CatalogResponse\"\x03\x90\x02\x02\x12|\n" +
-	"\x10ClearSuggestions\x120.icebath.plugins.cron.v1.ClearSuggestionsRequest\x1a1.icebath.plugins.cron.v1.ClearSuggestionsResponse\"\x03\x90\x02\x02B\xef\x01\n" +
-	"\x1bcom.icebath.plugins.cron.v1B\tCronProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/cron/v1;cronv1\xa2\x02\x03IPC\xaa\x02\x17Icebath.Plugins.Cron.V1\xca\x02\x17Icebath\\Plugins\\Cron\\V1\xe2\x02#Icebath\\Plugins\\Cron\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Cron::V1b\x06proto3"
+	"\x10ClearSuggestions\x120.icebath.plugins.cron.v1.ClearSuggestionsRequest\x1a1.icebath.plugins.cron.v1.ClearSuggestionsResponse\"\x03\x90\x02\x02B\xf0\x01\n" +
+	"\x1bcom.icebath.plugins.cron.v1B\tCronProtoP\x01ZGgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/cron/v1;cronv1\xa2\x02\x03IPC\xaa\x02\x17Icebath.Plugins.Cron.V1\xca\x02\x17Icebath\\Plugins\\Cron\\V1\xe2\x02#Icebath\\Plugins\\Cron\\V1\\GPBMetadata\xea\x02\x1aIcebath::Plugins::Cron::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_cron_v1_cron_proto_rawDescOnce sync.Once

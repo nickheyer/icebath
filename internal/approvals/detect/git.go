@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 // Global git options that take a separate value argument (also matched as --opt=value).

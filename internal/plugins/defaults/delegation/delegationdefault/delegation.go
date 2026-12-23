@@ -3,9 +3,9 @@ package delegationdefault
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/delegation"
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/delegation"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
 )
 
 // backend routes subagents using delegation settings, falling back to the caller's model.

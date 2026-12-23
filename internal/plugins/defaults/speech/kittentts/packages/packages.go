@@ -4,8 +4,8 @@ package packages
 import (
 	_ "embed"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	kittenttsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/kittentts/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	kittenttsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/kittentts/config"
 )
 
 //go:embed extras.json

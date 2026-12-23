@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/pyast"
+	"github.com/lotekrelay/icebath/v2/pkg/pyast"
 )
 
 // missingAttribute returns the message text that marks a diagnostic with code as a missing attribute, with one code for each Python

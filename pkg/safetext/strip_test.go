@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // Verify ECMA-48 sequence stripping, preservation of non-escape text, and zero allocations on clean input.

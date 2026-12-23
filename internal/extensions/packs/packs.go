@@ -12,9 +12,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum pack payload size and HTTP fetch timeout.
@@ -34,7 +34,7 @@ var (
 	commit = lazyRegexp(`^[0-9a-fA-F]{40}$`)
 	// Key name heuristic matching secret/credential fields (for compatibility with pack conventions).
 	secretKey = lazyRegexp(`(?i)(token|secret|passw(or)?d|api[_-]?key|private[_-]?key|credential|auth)`)
-	// Owner/repo GitHub shorthand (such as nickheyer/clock-widget).
+	// Owner/repo GitHub shorthand (such as lotekrelay/clock-widget).
 	shorthand = lazyRegexp(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	// Matches https://github.com/owner/repo URLs to normalize them into GitHub shorthand on export.
 	github = lazyRegexp(`^https://github\.com/([^/\s]+)/([^/\s#]+?)(?:\.git)?/?$`)

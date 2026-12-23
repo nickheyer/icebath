@@ -3,13 +3,13 @@
 package browser
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/browser/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/browser/tools"
 )
 
 func Register(registries *plugins.Registries) {

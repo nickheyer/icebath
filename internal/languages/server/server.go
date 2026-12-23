@@ -7,12 +7,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/text/feature/plural"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/languages"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	languagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/languages"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	languagesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // Bounds of one carry: the languages it holds catalogs of, and the bytes of its keys and translations together.

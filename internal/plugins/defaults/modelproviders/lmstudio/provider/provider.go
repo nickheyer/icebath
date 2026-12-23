@@ -1,9 +1,9 @@
 package provider
 
 import (
-	lmstudioconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/loader"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	lmstudioconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/loader"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct {

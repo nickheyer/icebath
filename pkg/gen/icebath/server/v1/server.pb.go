@@ -1791,8 +1791,8 @@ const file_icebath_server_v1_server_proto_rawDesc = "" +
 	"\aViewers\x12!.icebath.server.v1.ViewersRequest\x1a\".icebath.server.v1.ViewersResponse\"\x03\x90\x02\x01\x12L\n" +
 	"\x04Busy\x12\x1e.icebath.server.v1.BusyRequest\x1a\x1f.icebath.server.v1.BusyResponse\"\x03\x90\x02\x01\x12T\n" +
 	"\aHosting\x12!.icebath.server.v1.HostingRequest\x1a\x1f.icebath.server.v1.HostingEvent\"\x03\x90\x02\x020\x01\x12L\n" +
-	"\x04Link\x12\x1e.icebath.server.v1.LinkRequest\x1a\x1f.icebath.server.v1.LinkResponse\"\x03\x90\x02\x01B\xce\x01\n" +
-	"\x15com.icebath.server.v1B\vServerProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1;serverv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Server.V1\xca\x02\x11Icebath\\Server\\V1\xe2\x02\x1dIcebath\\Server\\V1\\GPBMetadata\xea\x02\x13Icebath::Server::V1b\x06proto3"
+	"\x04Link\x12\x1e.icebath.server.v1.LinkRequest\x1a\x1f.icebath.server.v1.LinkResponse\"\x03\x90\x02\x01B\xcf\x01\n" +
+	"\x15com.icebath.server.v1B\vServerProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1;serverv1\xa2\x02\x03ISX\xaa\x02\x11Icebath.Server.V1\xca\x02\x11Icebath\\Server\\V1\xe2\x02\x1dIcebath\\Server\\V1\\GPBMetadata\xea\x02\x13Icebath::Server::V1b\x06proto3"
 
 var (
 	file_icebath_server_v1_server_proto_rawDescOnce sync.Once

@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/image/draw"
 
-	"github.com/nickheyer/icebath/v2/internal/images"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/images"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 const (

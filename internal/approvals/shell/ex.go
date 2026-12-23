@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Vim's own languages, read for the commands they run: Ex command lines (-c, --cmd, +command and the lines Ex mode reads on standard

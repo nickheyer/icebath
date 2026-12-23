@@ -9,10 +9,10 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals"
-	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/approvals"
+	lex "github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // workdirChars lists punctuation allowed in workdir paths.

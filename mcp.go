@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	mcpv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
+	mcpv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
 )
 
 // MCPOptions say what the MCP session ServeMCP carries gets. A field left at its zero value follows the profile's settings.

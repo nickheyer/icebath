@@ -7,7 +7,7 @@ import (
 	"errors"
 	"slices"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // routing implements full-scope route replacement, retirement checks, route lookup, and route cleanup.

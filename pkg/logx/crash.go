@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Crashes configures the Go runtime to write fatal errors and unrecovered panics to path (in addition to stderr), rotating the file first

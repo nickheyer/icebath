@@ -1,8 +1,8 @@
 package tools
 
 import (
-	codexapptransport "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	codexapptransport "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/transports/codexappserver/transport"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Toolset and group heading for the Codex built-in steps recorded in session history.

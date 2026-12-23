@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // WinGetID is the icebath package identifier in the WinGet repository.
-const WinGetID = "nickheyer.icebath"
+const WinGetID = "lotekrelay.icebath"
 
 // Held describes package-manager metadata for an externally managed icebath installation.
 type Held struct {

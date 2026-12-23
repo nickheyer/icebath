@@ -1,13 +1,13 @@
 package onepassword
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/terminal"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/vault"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/vault"
 )
 
 func Register(registries *plugins.Registries) {

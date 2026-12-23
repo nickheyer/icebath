@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestShrunkRefusesImagesItCannotRead feeds the photo converter AVIF files with boxes that make the AVIF reader panic and a PNG past the

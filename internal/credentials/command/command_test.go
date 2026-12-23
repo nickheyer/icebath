@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/pkg/clock"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/clock"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // file writes data into a temporary directory file and returns its path.

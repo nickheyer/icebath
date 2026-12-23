@@ -10,8 +10,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	launchconfig "github.com/lotekrelay/icebath/v2/internal/launch/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 const (

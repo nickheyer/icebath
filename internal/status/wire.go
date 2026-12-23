@@ -3,8 +3,8 @@ package status
 import (
 	"sync"
 
-	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	statusv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 var depths = sync.OnceValue(func() map[statusv1.Depth]Depth {

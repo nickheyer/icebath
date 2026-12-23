@@ -5,10 +5,10 @@ import (
 	"errors"
 	"strings"
 
-	bdconfig "github.com/nickheyer/icebath/v2/internal/botdesktop/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	bdconfig "github.com/lotekrelay/icebath/v2/internal/botdesktop/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
 )
 
 // Desktop placement targets.

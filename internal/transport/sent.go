@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // attempts tracks outgoing HTTP attempts on the request context for Send to populate Sent records.

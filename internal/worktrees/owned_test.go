@@ -10,12 +10,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	worktreesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1/worktreesv1connect"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	worktreesconfig "github.com/lotekrelay/icebath/v2/internal/worktrees/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	worktreesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/worktrees/v1/worktreesv1connect"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // calling answers Status by running do with the context of the call, which the server counts as one from this computer.

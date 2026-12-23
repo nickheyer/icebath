@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Sandbox path mapping for the skill lock. Every path stays in sandbox space while variables, relative names, cd, globs, and

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	dockerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/docker/config"
-	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	dockerconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/docker/config"
+	terminalconfig "github.com/lotekrelay/icebath/v2/internal/terminal/config"
 )
 
 // settled creates a temporary config with Sandbox and Docker sections on the default profile and cleared env vars.

@@ -10,11 +10,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	proxyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/proxy/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/proxy/v1/proxyv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	proxyconfig "github.com/lotekrelay/icebath/v2/internal/proxy/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	proxyv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/proxy/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/proxy/v1/proxyv1connect"
 )
 
 // TestSharingTheSignInIsGuarded verifies that turning the sign-in proxy on and choosing its upstream need the capability writing its

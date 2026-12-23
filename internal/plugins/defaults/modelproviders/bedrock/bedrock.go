@@ -1,13 +1,13 @@
 package bedrock
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/provider"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/status"
 )
 
 func Register(registries *plugins.Registries) {

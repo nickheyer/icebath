@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // finishScript is the PowerShell cleanup body appended after $log, $wait, $paths, and $prune assignments. It waits for stdin EOF

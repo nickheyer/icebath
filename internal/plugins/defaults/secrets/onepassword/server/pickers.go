@@ -3,10 +3,10 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
-	onepasswordv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	onepasswordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	onepasswordv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/onepassword/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Pickers lists the 1Password accounts the op program on the server's computer knows.

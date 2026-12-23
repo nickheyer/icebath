@@ -3,8 +3,8 @@ package vault
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
 )
 
 // TestReferencesAreKeptAsWritten verifies that env-var references are preserved in config while literal values are left untouched.

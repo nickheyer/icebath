@@ -5,11 +5,11 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/link"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
-	roomsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/link"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/policy"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/rooms/room"
+	roomsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/rooms/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // stamp converts t to a protobuf Timestamp, returning nil for zero values.

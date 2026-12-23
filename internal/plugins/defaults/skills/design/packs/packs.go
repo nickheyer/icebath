@@ -15,15 +15,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/engine"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	designconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/engine"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Pack identifiers and skill namespaces.

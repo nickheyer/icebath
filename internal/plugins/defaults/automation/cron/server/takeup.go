@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // TakeUp decides how a job run cut off by an icebath exit is handled: it is never resumed or repeated, because whether it already did

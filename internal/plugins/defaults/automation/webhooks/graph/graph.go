@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/msgraph"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
-	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/msgraph"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/webhooks/server"
+	graph "github.com/lotekrelay/icebath/v2/pkg/msgraph"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Name is the webhook kind identifier for Microsoft Graph webhooks.

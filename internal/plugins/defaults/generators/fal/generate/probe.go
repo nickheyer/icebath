@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	falconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/fal/config"
 )
 
 // keyCheckWait bounds the live key check.

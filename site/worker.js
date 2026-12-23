@@ -136,7 +136,7 @@ function takesGzip(request) {
 function securityText(request) {
   const expires = new Date(Date.now() + 182 * 24 * 3600 * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
   const text =
-    'Contact: https://github.com/nickheyer/icebath/security/advisories/new\n' +
+    'Contact: https://github.com/lotekrelay/icebath/security/advisories/new\n' +
     `Expires: ${expires}\n` +
     'Preferred-Languages: en\n' +
     'Canonical: https://icebath.app/.well-known/security.txt\n'

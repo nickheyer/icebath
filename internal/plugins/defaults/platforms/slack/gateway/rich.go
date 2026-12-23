@@ -12,9 +12,9 @@ import (
 
 	"github.com/slack-go/slack"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	slackconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	slackconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/slack/config"
 )
 
 // Slack Block Kit limits: 50 blocks per message, 3,000 characters per section, 150 per header block, 12,000 total markdown block chars,

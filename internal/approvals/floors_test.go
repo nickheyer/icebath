@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/detect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // blockedScripts returns the profile cache directory used for saved blocked scripts.

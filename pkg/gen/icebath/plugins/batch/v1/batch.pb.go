@@ -7,7 +7,7 @@
 package batchv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1762,9 +1762,9 @@ const file_icebath_plugins_batch_v1_batch_proto_rawDesc = "" +
 	"\x05Start\x12&.icebath.plugins.batch.v1.StartRequest\x1a'.icebath.plugins.batch.v1.BatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12b\n" +
 	"\x04Stop\x12'.icebath.plugins.batch.v1.ChangeRequest\x1a(.icebath.plugins.batch.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12e\n" +
 	"\bContinue\x12'.icebath.plugins.batch.v1.ChangeRequest\x1a'.icebath.plugins.batch.v1.BatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
-	"\x06Remove\x12'.icebath.plugins.batch.v1.ChangeRequest\x1a(.icebath.plugins.batch.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf7\x01\n" +
+	"\x06Remove\x12'.icebath.plugins.batch.v1.ChangeRequest\x1a(.icebath.plugins.batch.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xf8\x01\n" +
 	"\x1ccom.icebath.plugins.batch.v1B\n" +
-	"BatchProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/batch/v1;batchv1\xa2\x02\x03IPB\xaa\x02\x18Icebath.Plugins.Batch.V1\xca\x02\x18Icebath\\Plugins\\Batch\\V1\xe2\x02$Icebath\\Plugins\\Batch\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Batch::V1b\x06proto3"
+	"BatchProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/batch/v1;batchv1\xa2\x02\x03IPB\xaa\x02\x18Icebath.Plugins.Batch.V1\xca\x02\x18Icebath\\Plugins\\Batch\\V1\xe2\x02$Icebath\\Plugins\\Batch\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Batch::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_batch_v1_batch_proto_rawDescOnce sync.Once

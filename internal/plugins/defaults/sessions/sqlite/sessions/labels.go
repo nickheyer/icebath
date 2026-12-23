@@ -6,8 +6,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
 )
 
 // LabelHidden sets id's title as a user title and hides every session in its conversation under the epoch fence,

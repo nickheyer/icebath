@@ -5,9 +5,9 @@ import (
 	"errors"
 	"maps"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/openai/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/compatible"
 )
 
 // sessions bounds how many models one live voice request opens a session with before it gives up.

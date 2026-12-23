@@ -9,11 +9,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	statusv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
 )
 
 // Some status sections only a client program can build: its version, its permissions, its rendering and its connection. A client

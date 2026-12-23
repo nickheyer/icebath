@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	signalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/signal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	signalconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/signal/config"
 )
 
 // fake simulates signal-cli's SSE stream and JSON-RPC endpoint for tests.

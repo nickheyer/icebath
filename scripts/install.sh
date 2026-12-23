@@ -8,8 +8,8 @@
 set -eu
 
 # Default release repository, channel archive, site URL, PATH marker, and limits
-DEFAULT_REPOSITORY='https://github.com/nickheyer/icebath'
-CHANNEL_ARCHIVE='https://raw.githubusercontent.com/nickheyer/icebath/main/releases'
+DEFAULT_REPOSITORY='https://github.com/lotekrelay/icebath'
+CHANNEL_ARCHIVE='https://raw.githubusercontent.com/lotekrelay/icebath/main/releases'
 SITE='https://icebath.app'
 MARKER='# added by icebath'
 STAMP_NAME='.icebath-install'
@@ -753,13 +753,13 @@ check_launcher() {
 		if [ -n "$owner" ]; then
 			fail "$launcher is managed by $owner. Remove that installation first or pass --bin for a different directory."
 		fi
-		if grep -q -F 'github.com/nickheyer/icebath' "$leads" 2>/dev/null; then
+		if grep -q -F 'github.com/lotekrelay/icebath' "$leads" 2>/dev/null; then
 			note "Replacing icebath symlink at $launcher (previously pointed to $leads)."
 			return 0
 		fi
 		fail "$launcher points to $leads, which is not icebath. Pass --bin to choose another directory."
 	fi
-	if grep -q -F 'github.com/nickheyer/icebath' "$launcher" 2>/dev/null || grep -q -F "$tree" "$launcher" 2>/dev/null; then
+	if grep -q -F 'github.com/lotekrelay/icebath' "$launcher" 2>/dev/null || grep -q -F "$tree" "$launcher" 2>/dev/null; then
 		note "Replacing manually copied icebath binary at $launcher with a symlink."
 		return 0
 	fi

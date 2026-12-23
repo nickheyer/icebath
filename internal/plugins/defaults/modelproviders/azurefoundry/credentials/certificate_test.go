@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	azurefoundryconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
 )
 
 // TestACertificateIsTakenAsItsContentsOrItsPath verifies that the certificate of a service principal sign-in is asked for as a file: a

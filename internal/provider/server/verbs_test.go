@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	providerv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/provider/v1"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
 )
 
 // TestVerbsChangeProvidersThroughTheService verifies the verbs /providers takes: adding a provider, connecting a key to it and refusing a

@@ -10,9 +10,9 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	hooksconfig "github.com/lotekrelay/icebath/v2/internal/hooks/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Spill enforces the profile's hook output character limit by saving oversized text to a session file

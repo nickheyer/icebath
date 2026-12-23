@@ -1,8 +1,8 @@
 package kimicoding
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	kimicodingconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	kimicodingconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/git"
+	"github.com/lotekrelay/icebath/v2/internal/git"
 )
 
 // Inspects git repositories using hardened internal/git environments that disable prompts, pagers, editors, hooks, and external filter drivers.

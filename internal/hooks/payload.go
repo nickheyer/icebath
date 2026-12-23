@@ -9,10 +9,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	hooksconfig "github.com/lotekrelay/icebath/v2/internal/hooks/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // caps bounds nesting depth, string length, and container item counts for sanitized payloads. Zero means unbounded.

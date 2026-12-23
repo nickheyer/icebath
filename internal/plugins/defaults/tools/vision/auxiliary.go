@@ -3,9 +3,9 @@ package vision
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	visionconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/vision/config"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	visionconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/vision/config"
 )
 
 type tasks struct{}

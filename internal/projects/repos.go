@@ -14,9 +14,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	projectsconfig "github.com/nickheyer/icebath/v2/internal/projects/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	projectsconfig "github.com/lotekrelay/icebath/v2/internal/projects/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Found is a repository found on disk or in session history.

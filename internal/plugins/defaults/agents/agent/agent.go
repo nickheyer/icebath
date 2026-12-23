@@ -1,20 +1,20 @@
 package agent
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/extensions"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/migrate"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/profile"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/references"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/setup"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/profile"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/references"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/setup"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/tools"
 )
 
 func Register(registries *plugins.Registries) {

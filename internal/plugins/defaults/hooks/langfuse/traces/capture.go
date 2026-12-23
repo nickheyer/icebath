@@ -14,8 +14,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	langfuseconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // items is the maximum number of elements retained per map or slice.

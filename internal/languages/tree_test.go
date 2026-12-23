@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/languages/internal/guard"
+	"github.com/lotekrelay/icebath/v2/internal/languages/internal/guard"
 )
 
 // read parses and type-checks the repository tree once against the host domains.

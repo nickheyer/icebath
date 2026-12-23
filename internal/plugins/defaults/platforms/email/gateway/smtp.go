@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	emailconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	emailconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/email/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Standard SMTPS port using implicit TLS.

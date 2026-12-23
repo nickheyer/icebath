@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // Owner rules determine whether a stored owner stamp (a history-control binding subject or unrouted session user ID) belongs to a

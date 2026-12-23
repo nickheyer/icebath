@@ -8,15 +8,15 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/generation/shaping"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	metaaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/metaai/config"
-	metaaiprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/metaai/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/generation/shaping"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	metaaiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/metaai/config"
+	metaaiprovider "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/metaai/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // services generates images through the Meta Model API OpenAI-compatible images endpoint.

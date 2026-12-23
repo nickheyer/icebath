@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	webhooksv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
-	"github.com/nickheyer/icebath/v2/pkg/hooksig"
+	webhooksv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/webhooks/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/hooksig"
 )
 
 // TestTheTestNeverFollowsARedirect verifies that Test preserves the X-Gitlab-Token secret, never follows redirects, and returns the

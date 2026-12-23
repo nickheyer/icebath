@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	runnerconfig "github.com/lotekrelay/icebath/v2/internal/runner/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
 )
 
 // Verify that interrupted replies remain eligible for recovery longer than the default run idle timeout.

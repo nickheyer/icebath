@@ -7,10 +7,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	hooksconfig "github.com/lotekrelay/icebath/v2/internal/hooks/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // A client that attaches to a local session it was not attached to opens it: the on_session_open hook fires once per open, never for

@@ -17,9 +17,9 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/diff"
-	"github.com/nickheyer/icebath/v2/internal/tools/document"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/tools/diff"
+	"github.com/lotekrelay/icebath/v2/internal/tools/document"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum byte size for UTF-16 transcoding; larger files are treated as binary.

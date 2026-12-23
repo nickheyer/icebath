@@ -1,9 +1,9 @@
 package qqbot
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/qqbot/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/qqbot/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/qqbot/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/qqbot/gateway"
 )
 
 // Register registers QQ bot configuration and gateway support.

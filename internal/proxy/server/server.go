@@ -10,14 +10,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/proxy"
-	proxyconfig "github.com/nickheyer/icebath/v2/internal/proxy/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	proxyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/proxy/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/proxy/v1/proxyv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/proxy"
+	proxyconfig "github.com/lotekrelay/icebath/v2/internal/proxy/config"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	proxyv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/proxy/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/proxy/v1/proxyv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs runs the sign-in proxy actions, for SignInProxyService and for /signin-proxy.

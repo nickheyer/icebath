@@ -4,8 +4,8 @@ package packages
 import (
 	_ "embed"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	porcupineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/porcupine/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	porcupineconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/porcupine/config"
 )
 
 //go:embed extras.json

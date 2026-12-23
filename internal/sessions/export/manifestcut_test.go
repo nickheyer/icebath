@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Verify a manifest entry noted after a process died partway through noting one is read on its own: the cut line is closed off, so

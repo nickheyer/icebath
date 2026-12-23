@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	checkpointsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1"
+	checkpointsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1"
 )
 
 // said reports whether any of lines contains text.

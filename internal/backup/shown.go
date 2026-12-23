@@ -1,8 +1,8 @@
 package backup
 
 import (
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Shown returns text that names something a backup holds (a member name, the path a member maps to, the ID, version or key of a

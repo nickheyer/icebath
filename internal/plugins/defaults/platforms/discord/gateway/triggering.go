@@ -3,10 +3,10 @@ package gateway
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	discordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
-	discordtools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/tools"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	discordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	discordtools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/tools"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // Triggering names the message a reply answers, so the Discord tools can reply to, react to or pin it, while they are offered. The

@@ -45,4 +45,4 @@ const (
 )
 
 // DefaultArchive is the default channel archive URL.
-const DefaultArchive = "https://raw.githubusercontent.com/nickheyer/icebath/main/releases"
+const DefaultArchive = "https://raw.githubusercontent.com/lotekrelay/icebath/main/releases"

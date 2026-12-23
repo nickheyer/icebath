@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // A database file no connection of this process holds is scanned like any other file, however often and whoever read it before: the

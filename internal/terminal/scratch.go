@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // ScratchIdle is how long a scratch entry stays untouched before the prune removes it.

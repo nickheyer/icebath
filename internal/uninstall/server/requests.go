@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	uninstallv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/uninstall/v1"
+	uninstallv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/uninstall/v1"
 )
 
 // ranMost is how many uninstalls started with a request ID running holds, the oldest forgotten first.

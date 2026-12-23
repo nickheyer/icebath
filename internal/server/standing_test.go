@@ -18,8 +18,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // standingStub implements Registrant, Guarded, and Readable for testing the guarded interceptor.

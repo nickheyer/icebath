@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	agentfailure "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/failure"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // wakesParent reports whether an unattended background unit should wake its delegating agent to retry or report failure.

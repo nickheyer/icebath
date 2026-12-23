@@ -4,13 +4,13 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/install"
 )
 
 // Recovery advice for tampered or unreadable container images.
-const pullAgain = "Pull ghcr.io/nickheyer/icebath again and recreate the container (for example docker compose up -d --force-recreate)."
+const pullAgain = "Pull ghcr.io/lotekrelay/icebath again and recreate the container (for example docker compose up -d --force-recreate)."
 
 // image verifies the container image provenance marker when running inside a container.
 func image(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
@@ -24,7 +24,7 @@ func image(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 			Detail: in.Program, Key: "unmarked"}
 		if in.Method == install.Image {
 			finding.Status = doctor.Warn
-			finding.Fix = "Updates and uninstalls are managed by whoever builds this container image. Run ghcr.io/nickheyer/icebath, " +
+			finding.Fix = "Updates and uninstalls are managed by whoever builds this container image. Run ghcr.io/lotekrelay/icebath, " +
 				"or build FROM it, so icebath can identify the image."
 		}
 		return []doctor.Finding{finding}, nil

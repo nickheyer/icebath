@@ -185,8 +185,8 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/kernel"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/kernel"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
 )
 
 // Main runs the icebath server while the process lives, like the icebath program: it stops the server on a termination signal, writes

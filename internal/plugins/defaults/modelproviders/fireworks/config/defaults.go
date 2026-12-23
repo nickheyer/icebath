@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Register declares what Fireworks AI keys look like, so one is masked wherever it shows up.
 func Register(cfg *config.Config) {

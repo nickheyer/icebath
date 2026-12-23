@@ -9,12 +9,12 @@ import (
 	"strings"
 	"sync"
 
-	coreserver "github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	skillsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	coreserver "github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	skillsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // skillVerb runs a /skills verb that shows a skill, turns skills on or off, or trusts a project folder, through the verb layer

@@ -13,7 +13,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
 )
 
 // TestAnnotationsStripFreeText verifies that annotations strips TAG characters and bidi controls while leaving contract values and unchanged maps intact.

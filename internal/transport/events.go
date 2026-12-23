@@ -1,6 +1,6 @@
 package transport
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import "github.com/lotekrelay/icebath/v2/internal/provider"
 
 // Say emits a single stream event if fn is non-nil.
 func Say(fn provider.StreamFunc, kind provider.EventKind, text string) {

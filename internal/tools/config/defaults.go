@@ -1,7 +1,7 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Register registers tool and tool-search configuration sections. awaying, given once, reports a place name places does not list now that

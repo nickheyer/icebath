@@ -3,8 +3,8 @@ package skills
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/insights"
 )
 
 // Insights returns skill usage and edit counts for the configured profile, returning any usage read error alongside known skills.

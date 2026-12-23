@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	bitwardenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	bitwardenconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/bitwarden/config"
+	"github.com/lotekrelay/icebath/v2/internal/secrets"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
 )
 
 func TestTokenIsNamedAsWritten(t *testing.T) {

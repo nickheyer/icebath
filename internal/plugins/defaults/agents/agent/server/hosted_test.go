@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	runs "github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	runs "github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
 )
 
 // hostedOwner is the principal owning the room in these tests.

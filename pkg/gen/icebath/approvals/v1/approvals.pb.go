@@ -7,7 +7,7 @@
 package approvalsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1521,8 +1521,8 @@ const file_icebath_approvals_v1_approvals_proto_rawDesc = "" +
 	"\bDisallow\x12%.icebath.approvals.v1.DisallowRequest\x1a&.icebath.approvals.v1.DisallowResponse\"\x03\x90\x02\x02\x12\\\n" +
 	"\x06Change\x12#.icebath.approvals.v1.ChangeRequest\x1a$.icebath.approvals.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
 	"\x04Mode\x12!.icebath.approvals.v1.ModeRequest\x1a\".icebath.approvals.v1.ModeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12V\n" +
-	"\x04Skip\x12!.icebath.approvals.v1.SkipRequest\x1a\".icebath.approvals.v1.SkipResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe6\x01\n" +
-	"\x18com.icebath.approvals.v1B\x0eApprovalsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1;approvalsv1\xa2\x02\x03IAX\xaa\x02\x14Icebath.Approvals.V1\xca\x02\x14Icebath\\Approvals\\V1\xe2\x02 Icebath\\Approvals\\V1\\GPBMetadata\xea\x02\x16Icebath::Approvals::V1b\x06proto3"
+	"\x04Skip\x12!.icebath.approvals.v1.SkipRequest\x1a\".icebath.approvals.v1.SkipResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe7\x01\n" +
+	"\x18com.icebath.approvals.v1B\x0eApprovalsProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/approvals/v1;approvalsv1\xa2\x02\x03IAX\xaa\x02\x14Icebath.Approvals.V1\xca\x02\x14Icebath\\Approvals\\V1\xe2\x02 Icebath\\Approvals\\V1\\GPBMetadata\xea\x02\x16Icebath::Approvals::V1b\x06proto3"
 
 var (
 	file_icebath_approvals_v1_approvals_proto_rawDescOnce sync.Once

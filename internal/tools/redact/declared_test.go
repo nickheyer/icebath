@@ -7,7 +7,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // madeUp are token shapes that stand in for what plugins declare. None belongs to a real service; each has the structure of a kind

@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/skills"
+import "github.com/lotekrelay/icebath/v2/internal/skills"
 
 const (
 	Key = "curator"

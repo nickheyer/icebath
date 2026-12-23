@@ -1,17 +1,17 @@
 package langfuse
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/uninstall"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/traces"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/langfuse/uninstall"
 )
 
 // Register wires up Langfuse tracing hooks, background exporter, APIs, diagnostics, and settings.

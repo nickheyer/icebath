@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // keptFolders returns the folders on this computer that hold a persistent container's /root and /workspace once the container for key

@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	yuanbaoconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/config"
-	yuanbao "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/yuanbao/gateway"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	yuanbaoconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/yuanbao/config"
+	yuanbao "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/yuanbao/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // bot is a mock Yuanbao connection for tool unit tests.

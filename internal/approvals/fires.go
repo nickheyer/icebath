@@ -1,6 +1,6 @@
 package approvals
 
-import "github.com/nickheyer/icebath/v2/internal/hooks"
+import "github.com/lotekrelay/icebath/v2/internal/hooks"
 
 // Fires lists the approval hook points emitted during approval checks.
 var Fires = []hooks.Site{

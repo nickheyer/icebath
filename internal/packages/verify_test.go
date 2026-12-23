@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // TestVerifyRepairStaysReadOnly verifies Verify(repair=true) removes corrupt uv cache entries without downloading uv or Python.

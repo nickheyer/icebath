@@ -7,7 +7,7 @@
 package computerusev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1621,8 +1621,8 @@ const file_icebath_plugins_computeruse_v1_computeruse_proto_rawDesc = "" +
 	"\x06Doctor\x12-.icebath.plugins.computeruse.v1.DoctorRequest\x1a..icebath.plugins.computeruse.v1.DoctorResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12}\n" +
 	"\vPermissions\x122.icebath.plugins.computeruse.v1.PermissionsRequest\x1a1.icebath.plugins.computeruse.v1.DriverPermissions\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12q\n" +
 	"\x05Grant\x12,.icebath.plugins.computeruse.v1.GrantRequest\x1a1.icebath.plugins.computeruse.v1.DriverPermissions\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12s\n" +
-	"\aDrivers\x12..icebath.plugins.computeruse.v1.DriversRequest\x1a/.icebath.plugins.computeruse.v1.DriversResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa7\x02\n" +
-	"\"com.icebath.plugins.computeruse.v1B\x10ComputeruseProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
+	"\aDrivers\x12..icebath.plugins.computeruse.v1.DriversRequest\x1a/.icebath.plugins.computeruse.v1.DriversResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa8\x02\n" +
+	"\"com.icebath.plugins.computeruse.v1B\x10ComputeruseProtoP\x01ZUgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1;computerusev1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Computeruse.V1\xca\x02\x1eIcebath\\Plugins\\Computeruse\\V1\xe2\x02*Icebath\\Plugins\\Computeruse\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Computeruse::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_computeruse_v1_computeruse_proto_rawDescOnce sync.Once

@@ -1,11 +1,11 @@
 package provider
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	customconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // specs holds the registry whose declared endpoints pick a custom server's default request format.

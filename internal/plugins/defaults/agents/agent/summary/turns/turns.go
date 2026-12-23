@@ -2,9 +2,9 @@
 package turns
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/summary"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Line builds the summary line a chat app shows from a turn's messages, or returns an empty string if none is warranted.

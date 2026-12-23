@@ -16,9 +16,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/skills/pending"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/skills/pending"
 )
 
 // plantedGuard is a mock Scanner flagging lines containing PLANTED (any file) or HIDDEN (.sh files only).

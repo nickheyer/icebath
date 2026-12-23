@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/browser"
-	browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/browser"
+	browserconfig "github.com/lotekrelay/icebath/v2/internal/browser/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // secretRefusal is the error returned when a URL carries a secret key or token.

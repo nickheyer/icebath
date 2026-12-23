@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	nebiustokenfactoryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/nebiustokenfactory/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	nebiustokenfactoryconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/nebiustokenfactory/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // ExtraQuantization is the Extra map key for the model weight quantization format (e.g., fp8).

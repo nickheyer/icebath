@@ -6,15 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/vault"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
-	vaultserver "github.com/nickheyer/icebath/v2/internal/vault/server"
-	vaultstatus "github.com/nickheyer/icebath/v2/internal/vault/status"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/vault"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
+	vaultserver "github.com/lotekrelay/icebath/v2/internal/vault/server"
+	vaultstatus "github.com/lotekrelay/icebath/v2/internal/vault/status"
 )
 
 // locker is a test password manager that has to be unlocked and holds no item.

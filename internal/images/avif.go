@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/heif"
+	"github.com/lotekrelay/icebath/v2/internal/heic/heif"
 )
 
 const obuSequenceHeader = 1

@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	singularityterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/singularity/terminal"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	singularityterminal "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/singularity/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 type left struct{}

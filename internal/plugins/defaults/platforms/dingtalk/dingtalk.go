@@ -1,9 +1,9 @@
 package dingtalk
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/dingtalk/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/dingtalk/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/dingtalk/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/dingtalk/gateway"
 )
 
 // Register registers the DingTalk platform and its configuration.

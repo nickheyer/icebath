@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // TestCountReadsTheRequestsToolChoice verifies that counted preserves tools, tool_choice, and messages while omitting reply-only fields such as max_tokens.

@@ -8,9 +8,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/v2/pkg/pasted"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/pasted"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Kinds of side work a session asks for: a side question (/btw) and a background task (/bg). Neither is a turn of the session, and

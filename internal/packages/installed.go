@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Dependency describes an installed package tracked by OSV across the store, Python sets, side environments, and Node trees.

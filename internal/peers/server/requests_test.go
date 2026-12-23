@@ -14,9 +14,9 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	peersv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	peersv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1"
 )
 
 // counting is the runs API of another icebath server that starts a run of its own for every run asked, each one already completed, and

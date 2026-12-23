@@ -5,7 +5,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // scoping tracks the prompt-cache key scope and fork compaction baseline for a run.

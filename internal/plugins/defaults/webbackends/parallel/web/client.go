@@ -21,12 +21,12 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	parallelconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/parallel/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	parallelconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/parallel/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 const (

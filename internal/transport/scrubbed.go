@@ -5,7 +5,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // scrubbed wraps a client to strip inline reasoning blocks from streamed text and final messages.

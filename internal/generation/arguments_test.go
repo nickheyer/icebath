@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	generationconfig "github.com/lotekrelay/icebath/v2/internal/generation/config"
 )
 
 // enlarger is a test image service with schema-validated custom arguments and upscale factors.

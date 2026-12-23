@@ -17,10 +17,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	backupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	backupv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/backup/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
 )
 
 // backupsIn returns a backup service client over the in-process transport, for a settings folder holding the profile default with a

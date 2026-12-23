@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // datePrefix matches a timestamp that opens a message: the form dateLine writes, "[Tue 2026-04-28 13:40:53 CEST]", or the ISO form

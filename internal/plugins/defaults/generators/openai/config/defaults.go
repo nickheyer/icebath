@@ -1,9 +1,9 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	generationconfig "github.com/lotekrelay/icebath/v2/internal/generation/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Register adds OpenAI image settings, using qualities to list learned quality options for the active model.

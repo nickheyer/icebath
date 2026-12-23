@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 func bindingEntry(session string) map[string]any {
@@ -1175,7 +1175,7 @@ func TestAdoptCompressionTakesEveryUntrackedStep(t *testing.T) {
 // host and its contracts (upstream test_runtime_storage_modules_import_without_loading_gateway).
 func TestLocalStoreImportsNoGateway(t *testing.T) {
 	t.Parallel()
-	gateway := "github.com/nickheyer/icebath/v2/internal/gateway"
+	gateway := "github.com/lotekrelay/icebath/v2/internal/gateway"
 	names, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

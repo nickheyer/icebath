@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // liveNote is a queued plugin status note keyed by plugin so newer notes replace older ones.

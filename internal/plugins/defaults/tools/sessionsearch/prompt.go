@@ -3,8 +3,8 @@ package sessionsearch
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/sessionsearch/tools"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/sessionsearch/tools"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Instructs the agent to search past sessions before asking the user to repeat context

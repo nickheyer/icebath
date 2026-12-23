@@ -13,11 +13,11 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	trajectoriesconfig "github.com/nickheyer/icebath/v2/internal/trajectories/config"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	trajectoriesconfig "github.com/lotekrelay/icebath/v2/internal/trajectories/config"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 // Prefix prepended to compressed summaries, and fallback text when summarization fails.

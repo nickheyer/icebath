@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // UploadsFolder is the folder of the settings folder root that holds the archives clients upload for an import or a distribution

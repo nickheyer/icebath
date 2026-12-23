@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // TestRequestErrorShowsSafeText verifies that RequestError redacts URL credentials and TAG characters while preserving the wrapped error.

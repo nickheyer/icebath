@@ -3,7 +3,7 @@ package server
 import (
 	"cmp"
 
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // Actions a client may offer on a job (Job.actions), each answered by the RPC its comment names.

@@ -3,7 +3,7 @@ package bridge
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // A declined standing grant is remembered until a call brings a grant or the device is declared again.

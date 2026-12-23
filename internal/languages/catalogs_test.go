@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/languages/internal/guard"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/languages/internal/guard"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // Verify every localized call and whole-folder registry text exists in all 16 language catalogs,

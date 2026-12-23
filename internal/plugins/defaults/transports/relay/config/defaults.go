@@ -1,9 +1,9 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/relay/v1/relayv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/relay/v1/relayv1connect"
 )
 
 func Register(cfg *config.Config) {

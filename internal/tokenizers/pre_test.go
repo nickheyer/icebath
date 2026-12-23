@@ -12,7 +12,7 @@ import (
 	"slices"
 	"testing"
 
-	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
+	tokenize "github.com/lotekrelay/icebath/v2/pkg/tokenizers"
 )
 
 // byteBPE is the tokenizer.ggml.model value the GGUF specification gives byte-level BPE files.

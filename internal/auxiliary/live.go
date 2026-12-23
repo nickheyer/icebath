@@ -1,7 +1,7 @@
 package auxiliary
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // live refreshes credentials on routes targeting the session's main provider and URL in case

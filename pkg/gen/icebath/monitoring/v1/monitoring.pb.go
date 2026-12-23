@@ -7,7 +7,7 @@
 package monitoringv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -1423,8 +1423,8 @@ const file_icebath_monitoring_v1_monitoring_proto_rawDesc = "" +
 	"\bMeasures\x12&.icebath.monitoring.v1.MeasuresRequest\x1a'.icebath.monitoring.v1.MeasuresResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
 	"\x06Events\x12$.icebath.monitoring.v1.EventsRequest\x1a%.icebath.monitoring.v1.EventsResponse\"\x03\x90\x02\x01\x12X\n" +
 	"\x04Test\x12\".icebath.monitoring.v1.TestRequest\x1a#.icebath.monitoring.v1.TestResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12[\n" +
-	"\x05Token\x12#.icebath.monitoring.v1.TokenRequest\x1a$.icebath.monitoring.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xee\x01\n" +
-	"\x19com.icebath.monitoring.v1B\x0fMonitoringProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/monitoring/v1;monitoringv1\xa2\x02\x03IMX\xaa\x02\x15Icebath.Monitoring.V1\xca\x02\x15Icebath\\Monitoring\\V1\xe2\x02!Icebath\\Monitoring\\V1\\GPBMetadata\xea\x02\x17Icebath::Monitoring::V1b\x06proto3"
+	"\x05Token\x12#.icebath.monitoring.v1.TokenRequest\x1a$.icebath.monitoring.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xef\x01\n" +
+	"\x19com.icebath.monitoring.v1B\x0fMonitoringProtoP\x01ZKgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/monitoring/v1;monitoringv1\xa2\x02\x03IMX\xaa\x02\x15Icebath.Monitoring.V1\xca\x02\x15Icebath\\Monitoring\\V1\xe2\x02!Icebath\\Monitoring\\V1\\GPBMetadata\xea\x02\x17Icebath::Monitoring::V1b\x06proto3"
 
 var (
 	file_icebath_monitoring_v1_monitoring_proto_rawDescOnce sync.Once

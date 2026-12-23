@@ -15,10 +15,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	codeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/codeexec/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	codeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/codeexec/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // cellPoll is the polling interval for remote cell result files.

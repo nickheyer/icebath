@@ -15,7 +15,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // ShortEspeak copies eSpeak NG data to a short temp path when its path exceeds 150 bytes, avoiding a C library path limit.

@@ -18,7 +18,7 @@ import (
 
 	"github.com/gen2brain/avif"
 
-	"github.com/nickheyer/icebath/v2/internal/heic"
+	"github.com/lotekrelay/icebath/v2/internal/heic"
 )
 
 // allocLimit is the maximum heap allocation allowed while reading a crafted file.

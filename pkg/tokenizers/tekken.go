@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // tekken implements a tekken.json tokenizer where IDs below shift are special tokens and remaining IDs are shifted vocab ranks.

@@ -3,10 +3,10 @@ package prompt
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	surfaces "github.com/nickheyer/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	surfaces "github.com/lotekrelay/icebath/v2/internal/surface"
 )
 
 // surfaceHint returns the built-in delivery and formatting instructions for a surface, and reports whether the surface has them.

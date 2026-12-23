@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // TestSendKeepsCredentialsOnTheirOrigin verifies that secret headers and query params are sent only on the initial origin and stripped across scheme, host, or port changes.

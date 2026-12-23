@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Minimal D-Bus wire protocol client for Secret Service: little-endian marshaling, EXTERNAL auth, method calls, and prompt signals.

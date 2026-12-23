@@ -1,9 +1,9 @@
 package server
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
 )
 
 // Manages names this service as the one that turns skills on and off and trusts the projects that bring them.

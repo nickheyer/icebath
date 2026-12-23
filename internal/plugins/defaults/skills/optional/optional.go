@@ -1,9 +1,9 @@
 package optional
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/optional/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/optional/skills"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/optional/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/optional/skills"
 )
 
 func Register(registries *plugins.Registries) {

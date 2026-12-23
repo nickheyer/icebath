@@ -11,8 +11,8 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	securityguidanceconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	securityguidanceconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/securityguidance/config"
 )
 
 // matchLimit caps regex matching time per input text.

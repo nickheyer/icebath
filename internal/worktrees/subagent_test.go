@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	worktreesconfig "github.com/lotekrelay/icebath/v2/internal/worktrees/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // TestInspectCountsCommitsOnTheTreesBranch verifies inspectSubagent counts commits on the worktree's own branch even after HEAD detaches,

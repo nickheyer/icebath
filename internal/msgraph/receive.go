@@ -12,11 +12,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	msgraphconfig "github.com/lotekrelay/icebath/v2/internal/msgraph/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	graph "github.com/lotekrelay/icebath/v2/pkg/msgraph"
 )
 
 // keysFresh is the cache duration for Microsoft identity signing keys.

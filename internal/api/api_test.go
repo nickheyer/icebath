@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	apiconfig "github.com/lotekrelay/icebath/v2/internal/api/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // served starts a test HTTP API server using a temporary profile directory and pass-through auth.

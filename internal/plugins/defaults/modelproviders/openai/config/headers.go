@@ -7,7 +7,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // AuthClaim is the JWT claim key containing ChatGPT account metadata.

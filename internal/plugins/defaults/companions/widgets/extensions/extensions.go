@@ -11,11 +11,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/service"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/service"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // tick is the refresh the weather and ticker widgets ask the client that shows them for. A tick fetches again only once the fetched

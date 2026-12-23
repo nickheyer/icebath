@@ -11,10 +11,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	auxiliaryconfig "github.com/lotekrelay/icebath/v2/internal/auxiliary/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	memoryconfig "github.com/lotekrelay/icebath/v2/internal/memory/config"
 )
 
 // Query rewrite bounds: input truncation limits, maximum query runes, and completion token budget.

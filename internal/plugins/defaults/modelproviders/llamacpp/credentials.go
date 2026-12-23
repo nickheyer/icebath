@@ -1,10 +1,10 @@
 package llamacpp
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	llamacppconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	llamacppconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/llamacpp/engine"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // Environment variable for an external llama.cpp server API key.

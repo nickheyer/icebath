@@ -1,19 +1,19 @@
 package bots
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/backup"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/profile"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/relay"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/roster"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/api"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/backup"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/mail"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/profile"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/relay"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/roster"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/bots/tools"
 )
 
 // Register wires the Bots plugin into all runtime registries (config, mail store, roster, relay, tools, API, slash commands, and upkeep).

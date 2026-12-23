@@ -3,8 +3,8 @@ package prompt
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Verifies automatic guidance follows session conduct, while toggles, words, and model ID lists override it.

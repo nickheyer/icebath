@@ -13,8 +13,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // callID returns the pairing prefix before the first '|', or the full trimmed id if none is present.

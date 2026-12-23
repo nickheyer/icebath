@@ -12,11 +12,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	peersv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1/peersv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	peersv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1/peersv1connect"
 )
 
 type service struct {

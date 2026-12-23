@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	projectsconfig "github.com/nickheyer/icebath/v2/internal/projects/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	projectsconfig "github.com/lotekrelay/icebath/v2/internal/projects/config"
 )
 
 // Verify an active project variable reference is validated by its expanded value, while errors cite the raw reference.

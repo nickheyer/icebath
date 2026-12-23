@@ -13,15 +13,15 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	extensionspackages "github.com/nickheyer/icebath/v2/internal/extensions/packages"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	extensionspackages "github.com/lotekrelay/icebath/v2/internal/extensions/packages"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Registrant supplies extension runtimes and registration kinds, and may optionally implement Answerer to handle host requests.

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/connections"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/connections"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // The consent line says what an MCP row will run or contact before the user approves it. The prompt exists so the user consents to what

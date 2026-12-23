@@ -7,7 +7,7 @@
 package toolsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -3618,9 +3618,9 @@ const file_icebath_tools_v1_tools_proto_rawDesc = "" +
 	"\x06Search\x12\x1f.icebath.tools.v1.SearchRequest\x1a .icebath.tools.v1.SearchResponse\"\x03\x90\x02\x01\x12W\n" +
 	"\aArrange\x12 .icebath.tools.v1.ArrangeRequest\x1a!.icebath.tools.v1.ArrangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12O\n" +
 	"\x05Saved\x12\x1e.icebath.tools.v1.SavedRequest\x1a\x1f.icebath.tools.v1.SavedResponse\"\x03\x90\x02\x020\x01\x12h\n" +
-	"\x0eClientEnvRules\x12'.icebath.tools.v1.ClientEnvRulesRequest\x1a(.icebath.tools.v1.ClientEnvRulesResponse\"\x03\x90\x02\x01B\xc6\x01\n" +
+	"\x0eClientEnvRules\x12'.icebath.tools.v1.ClientEnvRulesRequest\x1a(.icebath.tools.v1.ClientEnvRulesResponse\"\x03\x90\x02\x01B\xc7\x01\n" +
 	"\x14com.icebath.tools.v1B\n" +
-	"ToolsProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1;toolsv1\xa2\x02\x03ITX\xaa\x02\x10Icebath.Tools.V1\xca\x02\x10Icebath\\Tools\\V1\xe2\x02\x1cIcebath\\Tools\\V1\\GPBMetadata\xea\x02\x12Icebath::Tools::V1b\x06proto3"
+	"ToolsProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1;toolsv1\xa2\x02\x03ITX\xaa\x02\x10Icebath.Tools.V1\xca\x02\x10Icebath\\Tools\\V1\xe2\x02\x1cIcebath\\Tools\\V1\\GPBMetadata\xea\x02\x12Icebath::Tools::V1b\x06proto3"
 
 var (
 	file_icebath_tools_v1_tools_proto_rawDescOnce sync.Once

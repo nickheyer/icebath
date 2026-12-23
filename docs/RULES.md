@@ -1,6 +1,6 @@
 # Icebath Implementation Rules (`RULES.md`)
 
-> **Applies To:** Every agent, orchestrator, and contributor modifying `/home/nick/code/icebath` (module `github.com/nickheyer/icebath/v2`). Read this entire document before writing a single line of code.
+> **Applies To:** Every agent, orchestrator, and contributor modifying `/home/nick/code/icebath` (module `github.com/lotekrelay/icebath/v2`). Read this entire document before writing a single line of code.
 
 ---
 
@@ -26,7 +26,7 @@
 Icebath is a **Go package that is also a server when built as a standalone program**. Between icebath and any UI there is a ConnectRPC boundary and that is all. A UI is another program: it decides what a screen is and what to do with the data that crosses the wire.
 
 - **The program** (`cmd/icebath`) takes no arguments and starts the server: `func main() { icebath.Main() }`.
-- **The package** (the module root, `github.com/nickheyer/icebath/v2`, package `icebath`) gives a Go program two things: a way to start an icebath server inside its own process (`icebath.Start`), and the client of that server or of any other icebath server (`Server.Client`, `icebath.Local`, `icebath.Remote`, `icebath.Connect`). The program that imports it stays in control: icebath never runs the importing program's main loop, and an embedded server never touches the importing program's process-wide state (signals, exit, environment, working folder, standard streams, resource limits, default HTTP transport).
+- **The package** (the module root, `github.com/lotekrelay/icebath/v2`, package `icebath`) gives a Go program two things: a way to start an icebath server inside its own process (`icebath.Start`), and the client of that server or of any other icebath server (`Server.Client`, `icebath.Local`, `icebath.Remote`, `icebath.Connect`). The program that imports it stays in control: icebath never runs the importing program's main loop, and an embedded server never touches the importing program's process-wide state (signals, exit, environment, working folder, standard streams, resource limits, default HTTP transport).
 - **Every other language** gets the same functionality by generating a Connect client from `proto/icebath/**`, or by calling the HTTP routes of the server directly.
 
 ### 2.1 Hard UI Ban And The Parity Rule
@@ -106,7 +106,7 @@ Every feature exposes its capabilities through standard facet packages:
 
 ## 6. Go Style, Formatting, Naming & Reliability
 
-- **Exact `gofmt` Style:** Use tabs, three sorted import groups (stdlib, third-party, `github.com/nickheyer/icebath/v2/...`), and column-aligned struct fields, `const`/`var` blocks, and consecutive `key: value` entries separated by blank or comment lines.
+- **Exact `gofmt` Style:** Use tabs, three sorted import groups (stdlib, third-party, `github.com/lotekrelay/icebath/v2/...`), and column-aligned struct fields, `const`/`var` blocks, and consecutive `key: value` entries separated by blank or comment lines.
 - **Concise Naming:** Use short plain names (`cfg`, `srv`, `host`, `kept`, `told`), 1-letter receivers, no `Get*` prefixes, no `Impl`, `Manager`, `Helper`, or `Util` suffixes, and standard facet aliases (`<feature>config`, `<feature>server`, `agentv1`, `sessionsv1`).
 - **No Test-Only Seams or Interface Guards:** Do not add `var _ Interface = (*impl)(nil)` assertions or function-valued struct fields or single-method interfaces created solely for mocking.
 - **Standard Repo Primitives:** Use [pkg/fsx](file:///home/nick/code/icebath/pkg/fsx) for atomic writes & advisory locks, [pkg/httpx](file:///home/nick/code/icebath/pkg/httpx) for HTTP transport, [pkg/sqlitex](file:///home/nick/code/icebath/pkg/sqlitex) for SQLite safe copies/locks, and [internal/tools/redact](file:///home/nick/code/icebath/internal/tools/redact) for secret scrubbing. Always propagate `context.Context` and close/unlock resources on every path.

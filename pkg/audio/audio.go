@@ -7,8 +7,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/speech/portaudio"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Rate is the sample rate of the 16-bit mono blocks a capture delivers.

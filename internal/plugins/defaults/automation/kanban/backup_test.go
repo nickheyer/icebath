@@ -7,8 +7,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // TestTallyReadsABoardInAFolderOfAnyName verifies that Tally reads kanban databases in directories containing ?, #, or percent-encoded characters.

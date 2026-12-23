@@ -3,7 +3,7 @@ package gateway
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/memlock"
+	"github.com/lotekrelay/icebath/v2/pkg/memlock"
 )
 
 // A reply's code card goes to the sender of the message the reply answers, not to whoever wrote last, and nothing of that turn is left

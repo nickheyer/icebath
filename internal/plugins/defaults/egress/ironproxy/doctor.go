@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	ironconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/egress/ironproxy/terminal"
 )
 
 type checks struct {

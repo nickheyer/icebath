@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
 )
 
 // PublicPath is the unauthenticated route serving the public cut of Health.

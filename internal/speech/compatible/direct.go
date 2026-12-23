@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
 )
 
 // Wire shapes clients speak when they call an OpenAI-compatible audio service directly.

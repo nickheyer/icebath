@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/pkg/pyast"
+	"github.com/lotekrelay/icebath/v2/pkg/pyast"
 )
 
 // sourceLines indexes joined source lines to map byte offsets to 0-based line and rune columns.

@@ -3,7 +3,7 @@ package authority
 import (
 	"strconv"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // The counters below fence runtime ownership. Stores allocate values, callers pass them back verbatim, and stale values fail with *fault.Stale.

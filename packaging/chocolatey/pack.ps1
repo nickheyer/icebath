@@ -33,7 +33,7 @@ foreach ($line in Get-Content $Checksums) {
   if ($fields[0] -notmatch '^[0-9A-Fa-f]{64}$') { throw "pack: invalid SHA-256 digest for $name." }
   if ($seen.ContainsKey($arch)) { throw "pack: duplicate entry for $name in $Checksums." }
   $seen[$arch] = $true
-  $url = "https://github.com/nickheyer/icebath/releases/download/$Tag/$name"
+  $url = "https://github.com/lotekrelay/icebath/releases/download/$Tag/$name"
   $sum = $fields[0].ToLowerInvariant()
   $built += "'$arch'"
   $cases += "  '$arch' {"

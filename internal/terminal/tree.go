@@ -1,6 +1,6 @@
 package terminal
 
-import "github.com/nickheyer/icebath/v2/pkg/proc"
+import "github.com/lotekrelay/icebath/v2/pkg/proc"
 
 // SameStart reports whether two start times identify the same process instance.
 func SameStart(recorded, current int64) bool { return proc.SameStart(recorded, current) }

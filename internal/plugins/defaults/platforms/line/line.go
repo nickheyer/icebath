@@ -1,9 +1,9 @@
 package line
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/line/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/line/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/line/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/line/gateway"
 )
 
 // Registers LINE config and Messaging API gateway.

@@ -12,7 +12,7 @@ import (
 
 	"github.com/gen2brain/avif"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // avifImage returns an AVIF encoding of an opaque width by height image.

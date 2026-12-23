@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/nickheyer/icebath/v2/internal/extensions/manifests"
+	"github.com/lotekrelay/icebath/v2/internal/extensions/manifests"
 )
 
 // TestStylesAreIgnored verifies that an extension naming style files under the key styles, or holding a styles folder of them, is read

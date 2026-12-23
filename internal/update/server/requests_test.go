@@ -16,13 +16,13 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/update"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	updatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1/updatev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/update"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	updatev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/update/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/update/v1/updatev1connect"
 )
 
 // homed points the home and cache folders at a fresh folder and returns a loaded settings folder inside it, with the updater of its

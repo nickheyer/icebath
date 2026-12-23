@@ -3,8 +3,8 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/feeds"
 )
 
 // WeatherFloor is the minimum refresh interval for weather; two requests per refresh stay well under Open-Meteo's 600/min and 10,000/day limits.

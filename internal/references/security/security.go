@@ -3,12 +3,12 @@ package security
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	referencesconfig "github.com/nickheyer/icebath/v2/internal/references/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	referencesconfig "github.com/lotekrelay/icebath/v2/internal/references/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 type checks struct {

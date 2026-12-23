@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	doctorconfig "github.com/nickheyer/icebath/v2/internal/doctor/config"
-	"github.com/nickheyer/icebath/v2/pkg/registry"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	doctorconfig "github.com/lotekrelay/icebath/v2/internal/doctor/config"
+	"github.com/lotekrelay/icebath/v2/pkg/registry"
 )
 
 // Status indicates how severe a finding is.

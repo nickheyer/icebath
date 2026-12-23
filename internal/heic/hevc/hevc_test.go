@@ -283,7 +283,7 @@ func TestTheCopiesBuildEverywhere(t *testing.T) {
 						}
 					},
 				}
-				conf.Check("github.com/nickheyer/icebath/v2/internal/heic/hevc", fset, files, nil)
+				conf.Check("github.com/lotekrelay/icebath/v2/internal/heic/hevc", fset, files, nil)
 				if len(found) > 0 {
 					t.Errorf("%s: the copies %v do not build: %s", config, ours, strings.Join(found, "; "))
 				}

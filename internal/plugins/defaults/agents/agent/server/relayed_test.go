@@ -6,12 +6,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	agentslash "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/slash"
-	runs "github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	agentslash "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/slash"
+	runs "github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // setupCommand is a slash registrant offering /setup, which counts how often it runs.

@@ -6,7 +6,7 @@ import (
 	"maps"
 	"strings"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // storedCarrier preserves raw JSON blocks so untouched signed blocks remain byte-for-byte identical.

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Exposure describes which host directories a sandbox can write to: read-write bind mounts ordered by sandbox path, plus the

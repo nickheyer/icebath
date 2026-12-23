@@ -3,8 +3,8 @@ package server
 import (
 	"github.com/rs/zerolog/log"
 
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Adopt configures this process as a subreaper for orphaned descendant processes when supported. A program that runs an icebath server

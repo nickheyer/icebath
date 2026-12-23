@@ -13,11 +13,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
-	statusv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	doctorv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
+	statusv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
 )
 
 // answeringAsk is one ask on the fake stream the answering loop reads.

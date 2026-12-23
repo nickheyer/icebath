@@ -7,7 +7,7 @@
 package trajectoriesv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1690,8 +1690,8 @@ const file_icebath_trajectories_v1_trajectories_proto_rawDesc = "" +
 	"\x03Job\x12#.icebath.trajectories.v1.JobRequest\x1a$.icebath.trajectories.v1.JobResponse\"\x03\x90\x02\x01\x12^\n" +
 	"\x04Stop\x12$.icebath.trajectories.v1.StopRequest\x1a'.icebath.trajectories.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12_\n" +
 	"\bContinue\x12(.icebath.trajectories.v1.ContinueRequest\x1a$.icebath.trajectories.v1.JobResponse\"\x03\x90\x02\x02\x12^\n" +
-	"\x06Remove\x12&.icebath.trajectories.v1.RemoveRequest\x1a'.icebath.trajectories.v1.ChangeResponse\"\x03\x90\x02\x02B\xfe\x01\n" +
-	"\x1bcom.icebath.trajectories.v1B\x11TrajectoriesProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/trajectories/v1;trajectoriesv1\xa2\x02\x03ITX\xaa\x02\x17Icebath.Trajectories.V1\xca\x02\x17Icebath\\Trajectories\\V1\xe2\x02#Icebath\\Trajectories\\V1\\GPBMetadata\xea\x02\x19Icebath::Trajectories::V1b\x06proto3"
+	"\x06Remove\x12&.icebath.trajectories.v1.RemoveRequest\x1a'.icebath.trajectories.v1.ChangeResponse\"\x03\x90\x02\x02B\xff\x01\n" +
+	"\x1bcom.icebath.trajectories.v1B\x11TrajectoriesProtoP\x01ZOgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/trajectories/v1;trajectoriesv1\xa2\x02\x03ITX\xaa\x02\x17Icebath.Trajectories.V1\xca\x02\x17Icebath\\Trajectories\\V1\xe2\x02#Icebath\\Trajectories\\V1\\GPBMetadata\xea\x02\x19Icebath::Trajectories::V1b\x06proto3"
 
 var (
 	file_icebath_trajectories_v1_trajectories_proto_rawDescOnce sync.Once

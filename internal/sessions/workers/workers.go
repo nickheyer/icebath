@@ -10,8 +10,8 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // AdmissionPrefix prefixes execution IDs reserved for admitted inputs.

@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Register declares where Google and Antigravity tools store sign-ins in a home folder, plus the shapes of Google API keys and OAuth
 // credentials so sandboxes, exports, and logs mask them automatically.

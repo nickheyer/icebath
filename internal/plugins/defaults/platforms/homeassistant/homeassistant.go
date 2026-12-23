@@ -1,10 +1,10 @@
 package homeassistant
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/homeassistant/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/homeassistant/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/homeassistant/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/homeassistant/tools"
 )
 
 // Registers Home Assistant config, gateway notifications, and entity control tools.

@@ -10,12 +10,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/setup"
-	"github.com/nickheyer/icebath/v2/pkg/firstrun"
-	setupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1/setupv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/setup"
+	"github.com/lotekrelay/icebath/v2/pkg/firstrun"
+	setupv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/setup/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/setup/v1/setupv1connect"
 )
 
 // service is SetupService over the first run of every profile host serves.

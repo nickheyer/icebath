@@ -12,8 +12,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Complete is the reply marker an agent outputs on its own line to end a loop.

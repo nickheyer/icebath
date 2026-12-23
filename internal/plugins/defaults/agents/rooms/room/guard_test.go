@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
 )
 
 // testWriter reports whether another database connection can immediately acquire a write lock.

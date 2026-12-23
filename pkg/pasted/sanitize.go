@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 // wrappers are the bracketed paste markers a terminal sends around a paste, raw and in the caret form some terminals echo, in the

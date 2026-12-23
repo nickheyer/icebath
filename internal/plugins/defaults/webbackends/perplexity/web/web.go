@@ -11,13 +11,13 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	perplexityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/perplexity/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	perplexityconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/perplexity/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (
@@ -78,7 +78,7 @@ func post(ctx context.Context, cfg *config.Config, endpoint string, payload, v a
 		Shown:  shown,
 		Header: map[string]string{
 			"Authorization":      "Bearer " + key,
-			"HTTP-Referer":       "https://github.com/nickheyer/icebath",
+			"HTTP-Referer":       "https://github.com/lotekrelay/icebath",
 			"X-Title":            "icebath",
 			"User-Agent":         provider.UserAgent("IcebathAgent"),
 			"X-Pplx-Integration": "icebath-agent",

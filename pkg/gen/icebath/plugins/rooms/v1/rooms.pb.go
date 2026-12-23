@@ -7,7 +7,7 @@
 package roomsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -9293,9 +9293,9 @@ const file_icebath_plugins_rooms_v1_rooms_proto_rawDesc = "" +
 	"\vEditMembers\x12,.icebath.plugins.rooms.v1.EditMembersRequest\x1a-.icebath.plugins.rooms.v1.EditMembersResponse\"\x03\x90\x02\x02\x12d\n" +
 	"\x06Demote\x12'.icebath.plugins.rooms.v1.DemoteRequest\x1a(.icebath.plugins.rooms.v1.DemoteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12_\n" +
 	"\x05Watch\x12&.icebath.plugins.rooms.v1.WatchRequest\x1a'.icebath.plugins.rooms.v1.WatchResponse\"\x03\x90\x02\x010\x01\x12b\n" +
-	"\x06Follow\x12'.icebath.plugins.rooms.v1.FollowRequest\x1a(.icebath.plugins.rooms.v1.FollowResponse\"\x03\x90\x02\x010\x01B\xf7\x01\n" +
+	"\x06Follow\x12'.icebath.plugins.rooms.v1.FollowRequest\x1a(.icebath.plugins.rooms.v1.FollowResponse\"\x03\x90\x02\x010\x01B\xf8\x01\n" +
 	"\x1ccom.icebath.plugins.rooms.v1B\n" +
-	"RoomsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/rooms/v1;roomsv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Rooms.V1\xca\x02\x18Icebath\\Plugins\\Rooms\\V1\xe2\x02$Icebath\\Plugins\\Rooms\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Rooms::V1b\x06proto3"
+	"RoomsProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/rooms/v1;roomsv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Rooms.V1\xca\x02\x18Icebath\\Plugins\\Rooms\\V1\xe2\x02$Icebath\\Plugins\\Rooms\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Rooms::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_rooms_v1_rooms_proto_rawDescOnce sync.Once

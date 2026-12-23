@@ -3,7 +3,7 @@ package hooks
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Site describes where a hook point fires for display in status and diagnostics.

@@ -7,8 +7,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	nemorelayconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
-	nemorelayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1"
+	nemorelayconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/hooks/nemorelay/config"
+	nemorelayv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/nemorelay/v1"
 )
 
 // TestARestartThatFailedRunsAgainUnderItsRequestID verifies that NemoRelayService.Restart keeps no answer for a request that failed: a

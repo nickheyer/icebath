@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import "github.com/lotekrelay/icebath/v2/internal/provider"
 
 // defaultReasoning defaults Upstage to medium reasoning effort unless the model does not support reasoning.
 func defaultReasoning(call *provider.Call) provider.Ask {

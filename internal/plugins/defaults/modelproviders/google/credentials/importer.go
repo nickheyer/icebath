@@ -17,11 +17,11 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	_ "modernc.org/sqlite"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/codeassist"
-	"github.com/nickheyer/icebath/v2/internal/vault"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/codeassist"
+	"github.com/lotekrelay/icebath/v2/internal/vault"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Local Antigravity credential storage identifiers.

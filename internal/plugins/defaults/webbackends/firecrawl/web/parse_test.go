@@ -14,11 +14,11 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	firecrawlconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	firecrawlconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/firecrawl/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // settings builds a test config with Firecrawl registered, private URLs toggled, and environment overrides cleared.

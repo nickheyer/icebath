@@ -17,8 +17,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/schema"
-	"github.com/nickheyer/icebath/v2/pkg/jsonx"
+	"github.com/lotekrelay/icebath/v2/internal/tools/schema"
+	"github.com/lotekrelay/icebath/v2/pkg/jsonx"
 )
 
 var pointerIndex = lazyRegexp(`^(0|[1-9][0-9]*)$`)

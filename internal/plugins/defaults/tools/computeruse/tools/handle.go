@@ -13,13 +13,13 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/botdesktop"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	cuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/botdesktop"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	cuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum number of elements returned inline per capture.

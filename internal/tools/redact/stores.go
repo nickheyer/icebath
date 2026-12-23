@@ -6,7 +6,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Credential store redaction for non-KEY=value formats: .netrc, .pgpass, .npmrc, and INI stores

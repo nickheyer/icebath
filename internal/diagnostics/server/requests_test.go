@@ -11,10 +11,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/diagnostics"
-	diagnosticsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/diagnostics/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/diagnostics/v1/diagnosticsv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/diagnostics"
+	diagnosticsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/diagnostics/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/diagnostics/v1/diagnosticsv1connect"
 )
 
 // TestDumpsAndProfilesAnswerARepeatOnce verifies that a HeapDump sent again with the same request ID gets the first dump and writes no

@@ -11,7 +11,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/cases"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Shared key/value policy for assignment redaction: determines which key names indicate secrets

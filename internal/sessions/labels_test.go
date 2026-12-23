@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // TestFitTitle verifies FitTitle sanitizes, truncates by rune count, and leaves room for "#999999".

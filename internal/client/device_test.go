@@ -22,9 +22,9 @@ import (
 	"connectrpc.com/connect/v2/connectinprocess"
 	"google.golang.org/protobuf/proto"
 
-	devicev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1/devicev1connect"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
+	devicev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/device/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/device/v1/devicev1connect"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
 )
 
 // testedDeviceID is the ID every tested device declares.

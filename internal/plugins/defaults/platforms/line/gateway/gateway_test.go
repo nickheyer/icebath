@@ -16,9 +16,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	lineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/line/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	lineconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/line/config"
 )
 
 // Mock LINE Messaging API server for gateway tests.

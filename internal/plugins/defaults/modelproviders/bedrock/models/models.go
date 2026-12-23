@@ -10,12 +10,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials/aws"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	bedrockconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
-	bedrockprovider "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/provider"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/internal/credentials/aws"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	bedrockconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/config"
+	bedrockprovider "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/bedrock/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // catalog lists Bedrock foundation models, inference profiles, and Mantle models with metadata and AWS pricing.

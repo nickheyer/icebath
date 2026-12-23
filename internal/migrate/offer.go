@@ -6,9 +6,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	migrateconfig "github.com/nickheyer/icebath/v2/internal/migrate/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	migrateconfig "github.com/lotekrelay/icebath/v2/internal/migrate/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Found pairs a registered Source with its discovered or previously imported locations.

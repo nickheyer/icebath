@@ -5,9 +5,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	mcpv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/rpcerr"
+	mcpv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/rpcerr"
 )
 
 // Types of the code details a server attaches to a refusal, which Refusal.Kinds lists and Refusal.Marked finds: the detail is its type

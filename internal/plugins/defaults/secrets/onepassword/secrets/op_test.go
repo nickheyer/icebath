@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	onepasswordconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	onepasswordconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/onepassword/config"
+	"github.com/lotekrelay/icebath/v2/internal/secrets"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
 )
 
 // TestScrubFollowsTheUpstreamScrub verifies Scrub removes ANSI sequences, stray ESC bytes, and Python-trimmed whitespace.

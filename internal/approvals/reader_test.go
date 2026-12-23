@@ -7,9 +7,9 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/detect"
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/detect"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Payloads every spelling carries: two the hardline rules refuse and the runtime self-protection floor never does, and one only the

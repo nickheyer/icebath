@@ -8,10 +8,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	memoryconfig "github.com/lotekrelay/icebath/v2/internal/memory/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // services exposes tools provided by active external memory services.

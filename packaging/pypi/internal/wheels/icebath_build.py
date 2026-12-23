@@ -13,7 +13,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "icebath_server"
-BUILT = "github.com/nickheyer/icebath/v2/internal/install.built"
+BUILT = "github.com/lotekrelay/icebath/v2/internal/install.built"
 EPOCH = (1980, 1, 1, 0, 0, 0)
 MISSING_GO = (
     "Building icebath-server from source requires Go 1.27+ on PATH (https://go.dev/dl, or `pkg install golang` on Termux). "

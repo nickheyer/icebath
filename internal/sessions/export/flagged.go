@@ -1,8 +1,8 @@
 package export
 
 import (
-	guard "github.com/nickheyer/icebath/v2/internal/prompt"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	guard "github.com/lotekrelay/icebath/v2/internal/prompt"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // flagged returns prompt-injection warnings and any provider refusal notice for m.

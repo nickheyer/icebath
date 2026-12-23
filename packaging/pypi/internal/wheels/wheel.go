@@ -30,7 +30,7 @@ const description = "# icebath\n\n" +
 	"--start` from a client on the same computer.\n\n" +
 	"`uv tool install icebath-server` and `pip install icebath-server` also install it. Each wheel bundles the native binary " +
 	"directly, with no Python wrapper at runtime. When no prebuilt wheel matches your platform, pip compiles from source using Go.\n\n" +
-	"See https://icebath.app for other installation methods, and https://github.com/nickheyer/icebath for how a client connects.\n"
+	"See https://icebath.app for other installation methods, and https://github.com/lotekrelay/icebath for how a client connects.\n"
 
 var classifiers = []string{
 	"Environment :: No Input/Output (Daemon)",
@@ -66,9 +66,9 @@ func metadata(version string) string {
 	}
 	lines = append(lines,
 		"Project-URL: Homepage, https://icebath.app",
-		"Project-URL: Source, https://github.com/nickheyer/icebath",
-		"Project-URL: Issues, https://github.com/nickheyer/icebath/issues",
-		"Project-URL: Release notes, https://github.com/nickheyer/icebath/releases/tag/v"+version,
+		"Project-URL: Source, https://github.com/lotekrelay/icebath",
+		"Project-URL: Issues, https://github.com/lotekrelay/icebath/issues",
+		"Project-URL: Release notes, https://github.com/lotekrelay/icebath/releases/tag/v"+version,
 		"Description-Content-Type: text/markdown",
 		"",
 		description,

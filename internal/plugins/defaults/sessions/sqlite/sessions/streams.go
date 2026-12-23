@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
 )
 
 // Probe read helpers running caller callbacks: store-wide scans yielding rows incrementally, and OneRead preserving a consistent snapshot

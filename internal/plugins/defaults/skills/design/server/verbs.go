@@ -10,16 +10,16 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	designconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/engine"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/packs"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/design/payload"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	designconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/engine"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/packs"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/design/payload"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Slash command names handled by Verbs.

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	agentslash "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/slash"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	agentslash "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
 // TestBusyQueueDecidesTheNextMessageOfARunningReply verifies that /busy queue, the agent's own command registered as compose registers

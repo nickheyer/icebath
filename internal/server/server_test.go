@@ -22,8 +22,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 // telling mounts test routes for open health checks, keyed profile routing, and key ID inspection.

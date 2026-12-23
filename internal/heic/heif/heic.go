@@ -51,7 +51,7 @@ import (
 	"runtime"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/hevc"
+	"github.com/lotekrelay/icebath/v2/internal/heic/hevc"
 )
 
 // ErrUnsupported is returned for a file this package cannot render but which

@@ -12,7 +12,7 @@ import (
 )
 
 // testModule is the repository Go module prefix.
-const testModule = "github.com/nickheyer/icebath/v2"
+const testModule = "github.com/lotekrelay/icebath/v2"
 
 // testContracts lists the session contract packages that package room may import without creating a store dependency.
 var testContracts = []string{testModule + "/internal/sessions/authority", testModule + "/internal/sessions/fault"}

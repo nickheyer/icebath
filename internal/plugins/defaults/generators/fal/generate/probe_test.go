@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
-	falconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/fal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	generationconfig "github.com/lotekrelay/icebath/v2/internal/generation/config"
+	falconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/fal/config"
 )
 
 // probeConfig creates a temporary profile configured with FAL image and video settings.

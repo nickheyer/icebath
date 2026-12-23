@@ -1,7 +1,7 @@
 package traces
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
 )
 
 // usageOf splits token counts for Langfuse, subtracting reasoning from output so parts sum to total.

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
 )
 
 // methods registers an available test backend and an unavailable test backend.

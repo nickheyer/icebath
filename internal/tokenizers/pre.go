@@ -10,8 +10,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	tokenize "github.com/lotekrelay/icebath/v2/pkg/tokenizers"
 )
 
 // learnedPre is a pre-tokenizer read from the tokenizer.json of a GGUF file's source repository, kept for any GGUF file that states the

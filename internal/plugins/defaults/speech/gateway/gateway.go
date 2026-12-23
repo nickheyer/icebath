@@ -1,8 +1,8 @@
 package gateway
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/gateway/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/gateway/gateway"
 )
 
 // Package gateway bridges messaging platforms and speech services for voice messages and live audio.

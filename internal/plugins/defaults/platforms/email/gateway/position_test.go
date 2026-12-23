@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	emailconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	emailconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/email/config"
 )
 
 // positioned returns a mailbox of a configured email link whose folder exists.

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/msgraph"
+	"github.com/lotekrelay/icebath/v2/internal/msgraph"
 )
 
 // NotFound indicates that Microsoft Graph could not find the requested meeting, transcript, or recording.

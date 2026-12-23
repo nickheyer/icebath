@@ -7,7 +7,7 @@
 package promptv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -637,8 +637,8 @@ const file_icebath_prompt_v1_prompt_proto_rawDesc = "" +
 	"\x06caller\x18\x03 \x01(\tR\x06caller2\xbb\x01\n" +
 	"\rPromptService\x12P\n" +
 	"\x04Size\x12\x1e.icebath.prompt.v1.SizeRequest\x1a\x1f.icebath.prompt.v1.SizeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12X\n" +
-	"\bSurfaces\x12\".icebath.prompt.v1.SurfacesRequest\x1a#.icebath.prompt.v1.SurfacesResponse\"\x03\x90\x02\x01B\xce\x01\n" +
-	"\x15com.icebath.prompt.v1B\vPromptProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/prompt/v1;promptv1\xa2\x02\x03IPX\xaa\x02\x11Icebath.Prompt.V1\xca\x02\x11Icebath\\Prompt\\V1\xe2\x02\x1dIcebath\\Prompt\\V1\\GPBMetadata\xea\x02\x13Icebath::Prompt::V1b\x06proto3"
+	"\bSurfaces\x12\".icebath.prompt.v1.SurfacesRequest\x1a#.icebath.prompt.v1.SurfacesResponse\"\x03\x90\x02\x01B\xcf\x01\n" +
+	"\x15com.icebath.prompt.v1B\vPromptProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/prompt/v1;promptv1\xa2\x02\x03IPX\xaa\x02\x11Icebath.Prompt.V1\xca\x02\x11Icebath\\Prompt\\V1\xe2\x02\x1dIcebath\\Prompt\\V1\\GPBMetadata\xea\x02\x13Icebath::Prompt::V1b\x06proto3"
 
 var (
 	file_icebath_prompt_v1_prompt_proto_rawDescOnce sync.Once

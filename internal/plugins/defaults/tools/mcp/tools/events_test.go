@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/events"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/events"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestEventTypesKeepNamesExact verifies that list_event_types strips Unicode TAG characters while preserving exact event names, schema keys, and numeric formats.

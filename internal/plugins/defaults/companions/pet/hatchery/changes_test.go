@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
 )
 
 // keep writes the record of a hatch of the default profile into h's folder.

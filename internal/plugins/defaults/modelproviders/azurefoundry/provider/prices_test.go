@@ -3,7 +3,7 @@ package provider
 import (
 	"testing"
 
-	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
+	azurefoundryconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
 )
 
 // meters builds synthetic meter rows in Azure Retail Prices API naming styles.

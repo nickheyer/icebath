@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/speech/portaudio"
-	"github.com/nickheyer/icebath/v2/pkg/audio"
-	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/lotekrelay/icebath/v2/internal/speech/portaudio"
+	"github.com/lotekrelay/icebath/v2/pkg/audio"
+	speechv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1"
 )
 
 // AudioDevice is a microphone or a speaker of this computer and the value a device setting stores for it.

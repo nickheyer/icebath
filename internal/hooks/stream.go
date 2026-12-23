@@ -9,8 +9,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	hooksconfig "github.com/lotekrelay/icebath/v2/internal/hooks/config"
 )
 
 // Maximum queued events per stream observer before dropping the oldest event.

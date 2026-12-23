@@ -1,6 +1,6 @@
 package provider
 
-import "github.com/nickheyer/icebath/v2/internal/provider"
+import "github.com/lotekrelay/icebath/v2/internal/provider"
 
 // shape returns the relay's thinking toggle and reasoning effort. Because the relay treats effort "none" as turning thinking off,
 // requesting "none" sends both, respecting any refused effort parameters.

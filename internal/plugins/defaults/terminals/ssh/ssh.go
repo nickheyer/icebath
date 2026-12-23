@@ -1,10 +1,10 @@
 package ssh
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/ssh/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/ssh/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/ssh/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/ssh/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/ssh/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/ssh/terminal"
 )
 
 func Register(registries *plugins.Registries) {

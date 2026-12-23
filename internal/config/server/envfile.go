@@ -9,9 +9,9 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/config/credential"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config/credential"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 // envMasked returns data, the text of the profile .env file, with the value of each secret variable replaced by the mask and every

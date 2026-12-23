@@ -1,8 +1,8 @@
 package commands
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/commands/service"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/commands/service"
 )
 
 func Register(registries *plugins.Registries) {

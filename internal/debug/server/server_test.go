@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/debug"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	debugv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/debug/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/debug"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	debugv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/debug/v1"
 )
 
 // twoLogs is a status registrant offering one log inside the profile folder and one in the shared logs folder, each shared whole.

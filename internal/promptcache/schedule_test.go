@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // quietOwner is a no-op Owner stub for scheduler unit tests.
@@ -76,10 +76,10 @@ func schedulerGoroutines() (loops, actions int) {
 		buf = make([]byte, 2*len(buf))
 	}
 	for _, g := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(g, "promptcache.(*Host).loop(") && !strings.Contains(g, "created by github.com/nickheyer/icebath/v2/internal/promptcache.(*Host).loop") {
+		if strings.Contains(g, "promptcache.(*Host).loop(") && !strings.Contains(g, "created by github.com/lotekrelay/icebath/v2/internal/promptcache.(*Host).loop") {
 			loops++
 		}
-		if strings.Contains(g, "created by github.com/nickheyer/icebath/v2/internal/promptcache.(*Host).loop") {
+		if strings.Contains(g, "created by github.com/lotekrelay/icebath/v2/internal/promptcache.(*Host).loop") {
 			actions++
 		}
 	}

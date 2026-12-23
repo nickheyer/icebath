@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // shown redacts secrets in rows according to form and masks any remaining sensitive values in text.

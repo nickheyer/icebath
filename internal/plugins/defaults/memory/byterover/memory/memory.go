@@ -13,15 +13,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	byteroverconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/config"
-	byteroverpackages "github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/packages"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	byteroverconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/byterover/config"
+	byteroverpackages "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/byterover/packages"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (

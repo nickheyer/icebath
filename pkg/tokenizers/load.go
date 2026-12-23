@@ -15,8 +15,8 @@ import (
 	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/sentencepiece"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // Source reads one tokenizer snapshot's files.

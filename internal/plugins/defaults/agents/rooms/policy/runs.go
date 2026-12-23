@@ -3,8 +3,8 @@ package policy
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 // clarify names the tool that asks the user a question and waits for the answer. A room answers approvals only, so a member

@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	processes "github.com/nickheyer/icebath/v2/internal/running"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	processes "github.com/lotekrelay/icebath/v2/internal/running"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Delivery obligations track pending chat replies in the store so failed or interrupted sends retry across reconnects and restarts.

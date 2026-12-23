@@ -3,7 +3,7 @@ package tools
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
 )
 
 // TestRepliesCarryTheStoreSizeAsNumbers verifies that a saved change and a refused one both report how many characters the store holds

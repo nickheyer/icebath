@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
 )
 
 // hooking returns the root host's hook manager, or nil if r is unattached.

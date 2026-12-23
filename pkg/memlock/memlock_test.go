@@ -449,9 +449,9 @@ func TestSplitGenericAndNamed(t *testing.T) {
 		full, pkg, fn string
 	}{
 		{
-			full: "github.com/nickheyer/icebath/v2/pkg/registry.(*List[github.com/nickheyer/icebath/v2/pkg/memlock.Lock]).All",
-			pkg:  "github.com/nickheyer/icebath/v2/pkg/registry",
-			fn:   "(*List[github.com/nickheyer/icebath/v2/pkg/memlock.Lock]).All",
+			full: "github.com/lotekrelay/icebath/v2/pkg/registry.(*List[github.com/lotekrelay/icebath/v2/pkg/memlock.Lock]).All",
+			pkg:  "github.com/lotekrelay/icebath/v2/pkg/registry",
+			fn:   "(*List[github.com/lotekrelay/icebath/v2/pkg/memlock.Lock]).All",
 		},
 		{
 			full: "example.com/a/b.Fn[map[example.com/x/y.K]example.com/z/w.V]",

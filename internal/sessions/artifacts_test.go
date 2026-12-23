@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sessionsconfig "github.com/lotekrelay/icebath/v2/internal/sessions/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // layout returns the standard session file layout (transcripts, snapshot, and request dumps).

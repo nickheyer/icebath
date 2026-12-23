@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/power"
-	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/power"
+	updatesconfig "github.com/lotekrelay/icebath/v2/internal/update/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // failedLookWait is the retry delay after a failed update check.

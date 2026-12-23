@@ -11,10 +11,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	tokenize "github.com/lotekrelay/icebath/v2/pkg/tokenizers"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/chat"
 )
 
 // Model pairs a loaded tokenizer with chat-framing configuration and a token-count cache.

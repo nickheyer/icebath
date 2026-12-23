@@ -15,7 +15,7 @@ import (
 	colllogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	"google.golang.org/grpc"
 
-	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
+	monitoringconfig "github.com/lotekrelay/icebath/v2/internal/monitoring/config"
 )
 
 // TestPostedKeepsTheTelemetryOnItsOrigin verifies that 307/308 redirects on the same origin preserve POST bodies and headers,

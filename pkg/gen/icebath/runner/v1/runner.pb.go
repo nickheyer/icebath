@@ -7,8 +7,8 @@
 package runnerv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -3491,8 +3491,8 @@ const file_icebath_runner_v1_runner_proto_rawDesc = "" +
 	"\x06Resend\x12 .icebath.runner.v1.ResendRequest\x1a!.icebath.runner.v1.ResendResponse\"\x03\x90\x02\x02\x12L\n" +
 	"\x04Drop\x12\x1e.icebath.runner.v1.DropRequest\x1a\x1f.icebath.runner.v1.DropResponse\"\x03\x90\x02\x02\x12a\n" +
 	"\vDeadTargets\x12%.icebath.runner.v1.DeadTargetsRequest\x1a&.icebath.runner.v1.DeadTargetsResponse\"\x03\x90\x02\x01\x12R\n" +
-	"\x06Revive\x12 .icebath.runner.v1.ReviveRequest\x1a!.icebath.runner.v1.ReviveResponse\"\x03\x90\x02\x02B\xce\x01\n" +
-	"\x15com.icebath.runner.v1B\vRunnerProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/runner/v1;runnerv1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Runner.V1\xca\x02\x11Icebath\\Runner\\V1\xe2\x02\x1dIcebath\\Runner\\V1\\GPBMetadata\xea\x02\x13Icebath::Runner::V1b\x06proto3"
+	"\x06Revive\x12 .icebath.runner.v1.ReviveRequest\x1a!.icebath.runner.v1.ReviveResponse\"\x03\x90\x02\x02B\xcf\x01\n" +
+	"\x15com.icebath.runner.v1B\vRunnerProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/runner/v1;runnerv1\xa2\x02\x03IRX\xaa\x02\x11Icebath.Runner.V1\xca\x02\x11Icebath\\Runner\\V1\xe2\x02\x1dIcebath\\Runner\\V1\\GPBMetadata\xea\x02\x13Icebath::Runner::V1b\x06proto3"
 
 var (
 	file_icebath_runner_v1_runner_proto_rawDescOnce sync.Once

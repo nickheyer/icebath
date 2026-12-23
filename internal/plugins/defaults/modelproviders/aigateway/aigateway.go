@@ -1,9 +1,9 @@
 package aigateway
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/aigateway/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/aigateway/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/aigateway/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/aigateway/provider"
 )
 
 func Register(registries *plugins.Registries) {

@@ -1,7 +1,7 @@
 package config
 
 import (
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
 )
 
 const (

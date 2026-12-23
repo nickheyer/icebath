@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"strings"
 
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Withheld says why a caller that reaches one profile only is shown neither the server password nor the connection link.

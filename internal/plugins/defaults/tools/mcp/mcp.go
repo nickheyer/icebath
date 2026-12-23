@@ -1,21 +1,21 @@
 package mcp
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/acp"
-	mcpapi "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/extensions"
-	catalog "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/mcp"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/migrate"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/monitoring"
-	mcpprompt "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/prompt"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/acp"
+	mcpapi "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/api"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/extensions"
+	catalog "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/monitoring"
+	mcpprompt "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/tools"
 )
 
 func Register(registries *plugins.Registries) {

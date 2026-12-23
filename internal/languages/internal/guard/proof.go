@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // Proof runs the guard analyzer on a testdata directory and compares findings against "// want" line annotations.

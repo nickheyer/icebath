@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // ServedRun is the unattended run, such as a scheduled job's run, that a call from icebath acts for.

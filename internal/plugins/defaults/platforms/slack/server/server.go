@@ -6,12 +6,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	slackgateway "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/slack/gateway"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	slackv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/slack/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/slack/v1/slackv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	slackgateway "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/slack/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	slackv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/slack/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/slack/v1/slackv1connect"
 )
 
 type service struct {

@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	languagesconfig "github.com/lotekrelay/icebath/v2/internal/languages/config"
 )
 
 // Pickers lists the languages of a profile for the setting that picks the one icebath speaks.

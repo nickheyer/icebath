@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	feishuconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
-	feishu "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/gateway"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	feishuconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/feishu/config"
+	feishu "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/feishu/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // bot mocks a Feishu Documents connection, recording issued requests and returning canned JSON responses.

@@ -3,12 +3,12 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	secretsconfig "github.com/lotekrelay/icebath/v2/internal/secrets/config"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1/bitwardenv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
 )
 
 func Register(cfg *config.Config) {

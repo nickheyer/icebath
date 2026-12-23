@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	"github.com/nickheyer/icebath/v2/internal/worktrees"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/worktrees"
 )
 
 // look is how often profiles are checked for due worktree upkeep; each profile is pruned at most once per worktrees.UpkeepEvery.

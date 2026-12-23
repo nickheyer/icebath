@@ -1,8 +1,8 @@
 package spotify
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/spotify/account"
-	"github.com/nickheyer/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/spotify/account"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
 )
 
 // Cancels any active Spotify sign-in flow when a profile is deleted or renamed

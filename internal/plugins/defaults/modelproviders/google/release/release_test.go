@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	googleconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	googleconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/google/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)

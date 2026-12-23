@@ -3,11 +3,11 @@ package pet
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	petconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	petconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
 )
 
 type checks struct{}

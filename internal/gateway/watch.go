@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // A chat is told when its running reply has stopped moving, before the agent's liveness limit stops that reply, and a person whose

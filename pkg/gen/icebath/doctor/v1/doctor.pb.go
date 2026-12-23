@@ -7,7 +7,7 @@
 package doctorv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -1455,8 +1455,8 @@ const file_icebath_doctor_v1_doctor_proto_rawDesc = "" +
 	"\aDismiss\x12!.icebath.doctor.v1.DismissRequest\x1a\".icebath.doctor.v1.DismissResponse\"\a\xa0\xbb\x18\x02\x90\x02\x022\xb0\x01\n" +
 	"\x13DoctorClientService\x12E\n" +
 	"\x04Asks\x12\x1e.icebath.doctor.v1.AsksRequest\x1a\x16.icebath.doctor.v1.Ask\"\x03\x90\x02\x020\x01\x12R\n" +
-	"\x06Answer\x12 .icebath.doctor.v1.AnswerRequest\x1a!.icebath.doctor.v1.AnswerResponse\"\x03\x90\x02\x02B\xce\x01\n" +
-	"\x15com.icebath.doctor.v1B\vDoctorProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1;doctorv1\xa2\x02\x03IDX\xaa\x02\x11Icebath.Doctor.V1\xca\x02\x11Icebath\\Doctor\\V1\xe2\x02\x1dIcebath\\Doctor\\V1\\GPBMetadata\xea\x02\x13Icebath::Doctor::V1b\x06proto3"
+	"\x06Answer\x12 .icebath.doctor.v1.AnswerRequest\x1a!.icebath.doctor.v1.AnswerResponse\"\x03\x90\x02\x02B\xcf\x01\n" +
+	"\x15com.icebath.doctor.v1B\vDoctorProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1;doctorv1\xa2\x02\x03IDX\xaa\x02\x11Icebath.Doctor.V1\xca\x02\x11Icebath\\Doctor\\V1\xe2\x02\x1dIcebath\\Doctor\\V1\\GPBMetadata\xea\x02\x13Icebath::Doctor::V1b\x06proto3"
 
 var (
 	file_icebath_doctor_v1_doctor_proto_rawDescOnce sync.Once

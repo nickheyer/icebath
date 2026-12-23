@@ -1,10 +1,10 @@
 package xai
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/web"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/xai/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/xai/web"
 )
 
 func Register(registries *plugins.Registries) {

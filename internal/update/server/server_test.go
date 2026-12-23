@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/update"
-	updatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1"
+	"github.com/lotekrelay/icebath/v2/internal/update"
+	updatev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/update/v1"
 )
 
 // TestAnUpdateFromAClientIsRecordedAsTheClients verifies that an UpdateService call that names no trigger is recorded as a client's,

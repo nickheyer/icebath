@@ -20,9 +20,9 @@ import (
 
 	"golang.org/x/text/encoding/htmlindex"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/gateway/markup"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/markup"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Maximum MIME multipart nesting depth when parsing emails.

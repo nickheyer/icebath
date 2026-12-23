@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 // result represents a single Exa search or contents entry.

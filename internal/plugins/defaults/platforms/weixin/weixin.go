@@ -1,9 +1,9 @@
 package weixin
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/weixin/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/weixin/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/weixin/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/weixin/gateway"
 )
 
 // Register registers the Weixin config and iLink gateway platform for personal WeChat accounts.

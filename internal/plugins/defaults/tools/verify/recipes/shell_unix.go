@@ -5,7 +5,7 @@ package recipes
 import (
 	"os/exec"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // shellCommand builds an exec.Cmd that runs command via the user shell.

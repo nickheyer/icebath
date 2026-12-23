@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 // Sensitive paths and command-position fragments matched against lowercased, home-folded commands (icebath paths are in store.go).

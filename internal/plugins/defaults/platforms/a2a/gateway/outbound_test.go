@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	a2aconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	a2aconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/a2a/config"
 )
 
 // TestRedactedMasksWhatAnotherAgentReads verifies that outbound egress scrubbing redacts secrets, bearer tokens, phones, and emails.

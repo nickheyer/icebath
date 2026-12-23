@@ -7,7 +7,7 @@
 package protocolv1
 
 import (
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -28696,9 +28696,9 @@ const file_icebath_extensions_protocol_v1_kinds_proto_rawDesc = "" +
 	"\x13SUPPORT_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vSUPPORT_YES\x10\x01\x12\x0e\n" +
 	"\n" +
-	"SUPPORT_NO\x10\x02B\x9e\x02\n" +
+	"SUPPORT_NO\x10\x02B\x9f\x02\n" +
 	"\"com.icebath.extensions.protocol.v1B\n" +
-	"KindsProtoP\x01ZQgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1;protocolv1\xa2\x02\x03IEP\xaa\x02\x1eIcebath.Extensions.Protocol.V1\xca\x02\x1eIcebath\\Extensions\\Protocol\\V1\xe2\x02*Icebath\\Extensions\\Protocol\\V1\\GPBMetadata\xea\x02!Icebath::Extensions::Protocol::V1b\x06proto3"
+	"KindsProtoP\x01ZRgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1;protocolv1\xa2\x02\x03IEP\xaa\x02\x1eIcebath.Extensions.Protocol.V1\xca\x02\x1eIcebath\\Extensions\\Protocol\\V1\xe2\x02*Icebath\\Extensions\\Protocol\\V1\\GPBMetadata\xea\x02!Icebath::Extensions::Protocol::V1b\x06proto3"
 
 var (
 	file_icebath_extensions_protocol_v1_kinds_proto_rawDescOnce sync.Once

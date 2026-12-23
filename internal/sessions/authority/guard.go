@@ -3,7 +3,7 @@ package authority
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // GuardSubmit and GuardExecute require the target room task to be running; other operations also allow a stopping task.

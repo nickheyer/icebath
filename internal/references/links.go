@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/references/preview"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/references/preview"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // links offers @pr and @linear, which attach a pull request or an issue a person names by link.

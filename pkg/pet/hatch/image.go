@@ -5,8 +5,8 @@ import (
 	"image"
 	"math"
 
-	"github.com/nickheyer/icebath/v2/pkg/pet"
-	"github.com/nickheyer/icebath/v2/pkg/pictures"
+	"github.com/lotekrelay/icebath/v2/pkg/pet"
+	"github.com/lotekrelay/icebath/v2/pkg/pictures"
 )
 
 // Box represents a pixel rectangle [left, top, right, bottom) with exclusive right and bottom bounds.

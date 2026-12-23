@@ -1,11 +1,11 @@
 package projects
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/extensions"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/prompt"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/projects/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/projects/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/projects/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/projects/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/projects/tools"
 )
 
 // Register wires up the projects plugin service, slash commands, tools, prompt section, and extension hooks.

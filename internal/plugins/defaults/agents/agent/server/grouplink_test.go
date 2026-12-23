@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	configslash "github.com/nickheyer/icebath/v2/internal/config/slash"
-	delegationconfig "github.com/nickheyer/icebath/v2/internal/delegation/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/surface"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	configslash "github.com/lotekrelay/icebath/v2/internal/config/slash"
+	delegationconfig "github.com/lotekrelay/icebath/v2/internal/delegation/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/surface"
 )
 
 // A client that cannot show the settings where the subagent tools are managed offers the link's slash command instead. That command has

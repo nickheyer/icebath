@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // Secret and EnvKey classify credential paths and .env variable names, excluding address/user/id suffixes and index segments.

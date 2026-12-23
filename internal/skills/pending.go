@@ -18,12 +18,12 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	"github.com/nickheyer/icebath/v2/internal/skills/pending"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/tools/diff"
-	"github.com/nickheyer/icebath/v2/internal/tools/fuzzy"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	"github.com/lotekrelay/icebath/v2/internal/skills/pending"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools/diff"
+	"github.com/lotekrelay/icebath/v2/internal/tools/fuzzy"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // waitingNotice is shown once to notify the user of staged skill changes awaiting approval.

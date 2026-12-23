@@ -1,9 +1,9 @@
 package modal
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/modal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/modal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/modal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/modal/terminal"
 )
 
 func Register(registries *plugins.Registries) {

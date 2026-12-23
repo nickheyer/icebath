@@ -5,8 +5,8 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Test secret used across masking tests.

@@ -3,8 +3,8 @@ package status
 import (
 	"context"
 
-	acpconfig "github.com/nickheyer/icebath/v2/internal/acp/config"
-	"github.com/nickheyer/icebath/v2/internal/status"
+	acpconfig "github.com/lotekrelay/icebath/v2/internal/acp/config"
+	"github.com/lotekrelay/icebath/v2/internal/status"
 )
 
 type report struct{}

@@ -17,8 +17,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/speech/native"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/speech/native"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Direction specifies audio flow through a device or stream.

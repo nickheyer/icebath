@@ -1,20 +1,20 @@
 package kanban
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/api"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/notify"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/profile"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/prompt"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/status"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/tools"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/api"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/dispatch"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/notify"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/profile"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/triage"
 )
 
 // Register initializes and wires the shared kanban board, dispatcher, tools, slash commands, HTTP API, and integrations.

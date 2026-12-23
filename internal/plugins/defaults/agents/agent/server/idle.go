@@ -8,9 +8,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	contextsconfig "github.com/nickheyer/icebath/v2/internal/contexts/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	contextsconfig "github.com/lotekrelay/icebath/v2/internal/contexts/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // idling is the background summary of a session left idle (compression.idle_compact_after_seconds), guarded by r.mu. Once the

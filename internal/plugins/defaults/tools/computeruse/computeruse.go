@@ -1,17 +1,17 @@
 package computeruse
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/security"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/cua"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/drivers"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/computeruse/tools"
 )
 
 func Register(registries *plugins.Registries) {

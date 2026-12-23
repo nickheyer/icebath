@@ -13,7 +13,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	optionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	optionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 )
 
 const (

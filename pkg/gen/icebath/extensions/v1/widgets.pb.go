@@ -7,7 +7,7 @@
 package extensionsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -32,8 +32,8 @@ const file_icebath_extensions_v1_widgets_proto_rawDesc = "" +
 	"\x04Open\x12(.icebath.extensions.v1.OpenWidgetRequest\x1a).icebath.extensions.v1.OpenWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12g\n" +
 	"\x05Press\x12).icebath.extensions.v1.PressWidgetRequest\x1a*.icebath.extensions.v1.PressWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12d\n" +
 	"\x04Tick\x12(.icebath.extensions.v1.TickWidgetRequest\x1a).icebath.extensions.v1.TickWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
-	"\x06Render\x12*.icebath.extensions.v1.RenderWidgetRequest\x1a+.icebath.extensions.v1.RenderWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xeb\x01\n" +
-	"\x19com.icebath.extensions.v1B\fWidgetsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
+	"\x06Render\x12*.icebath.extensions.v1.RenderWidgetRequest\x1a+.icebath.extensions.v1.RenderWidgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xec\x01\n" +
+	"\x19com.icebath.extensions.v1B\fWidgetsProtoP\x01ZKgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
 
 var file_icebath_extensions_v1_widgets_proto_goTypes = []any{
 	(*WidgetsRequest)(nil),       // 0: icebath.extensions.v1.WidgetsRequest

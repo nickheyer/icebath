@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cast"
 
-	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
+	auxiliaryconfig "github.com/lotekrelay/icebath/v2/internal/auxiliary/config"
 )
 
 // settings holds resolved task configuration values for a call.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestVisionShrinkKeepsCapturesItCannotRead feeds the vision downscaler captures with boxes that make the AVIF reader panic, a PNG header

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Verify a sandbox mounts the pastes folder ProfileService.CollapsePaste writes to, that a sandbox path in it maps back to the file on

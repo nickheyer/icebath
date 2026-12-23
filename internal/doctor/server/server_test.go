@@ -9,8 +9,8 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
 
-	doctorv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
+	doctorv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
 )
 
 // TestRunStreamsThePlanThenResultsThenASummaryWithDismissedCounts verifies DoctorService.Run, which every client draws a report from:

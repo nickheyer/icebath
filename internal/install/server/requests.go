@@ -9,10 +9,10 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	installv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/install/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	installv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/install/v1"
 )
 
 const (

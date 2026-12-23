@@ -7,13 +7,13 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Provenance describes metadata from the container image's provenance marker written at build time.
 type Provenance struct {
 	Schema int `json:"schema"`
-	// Published image reference, such as ghcr.io/nickheyer/icebath.
+	// Published image reference, such as ghcr.io/lotekrelay/icebath.
 	Image string `json:"image"`
 	// Binary version (without leading v) and commit hash, or empty if unspecified.
 	Version  string `json:"version"`
@@ -28,7 +28,7 @@ type Provenance struct {
 const provenance = "/etc/icebath/image-provenance.json"
 
 // Default published image reference when a marker omits Image.
-const publishedImage = "ghcr.io/nickheyer/icebath"
+const publishedImage = "ghcr.io/lotekrelay/icebath"
 
 // Marker reads the container image provenance file, returning whether it exists and any parse error.
 func Marker() (Provenance, bool, error) {

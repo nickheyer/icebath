@@ -17,9 +17,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/diff"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/tools/diff"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // optOutMarker is the profile file that limits seeded skill syncing to essential skills.
@@ -1212,7 +1212,7 @@ func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *
 func (s *Scope) BundledFor(identifier string) string {
 	ident := strings.Trim(strings.TrimSpace(identifier), "/")
 	lowered := strings.ToLower(ident)
-	if strings.Contains(ident, "/") && !strings.HasPrefix(lowered, "nickheyer/icebath/pkg/skills/bundled/") && !strings.HasPrefix(lowered, "skills-sh/nickheyer/icebath/") {
+	if strings.Contains(ident, "/") && !strings.HasPrefix(lowered, "lotekrelay/icebath/pkg/skills/bundled/") && !strings.HasPrefix(lowered, "skills-sh/lotekrelay/icebath/") {
 		return ""
 	}
 	name := ident[strings.LastIndex(ident, "/")+1:]

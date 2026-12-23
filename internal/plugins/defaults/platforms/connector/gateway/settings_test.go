@@ -4,10 +4,10 @@ import (
 	"slices"
 	"testing"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
-	connectorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway/gatewaytest"
+	connectorconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/connector/wire"
 )
 
 // TestBotTableReadsEitherSpelling verifies that the shared bot table reads the connector's camelCase fields (botId, waNumber) the same

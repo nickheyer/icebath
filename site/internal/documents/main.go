@@ -20,12 +20,12 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/extensions"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	optional "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/optional/skills"
-	hub "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/skills/skills"
-	"github.com/nickheyer/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	optional "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/optional/skills"
+	hub "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/skills/skills"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
 )
 
 // defaultOut is the output directory served by the worker unless ICEBATH_SITE_OUT overrides it.

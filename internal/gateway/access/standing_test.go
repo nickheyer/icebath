@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	accessconfig "github.com/nickheyer/icebath/v2/internal/gateway/access/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	accessconfig "github.com/lotekrelay/icebath/v2/internal/gateway/access/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // TestStandingJudgesACommandByItsSender verifies that a command is the local user's only with no sender on a local surface, that a

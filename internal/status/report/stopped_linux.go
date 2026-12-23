@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // stopped reports whether the process recorded as a lock holder is stopped by a signal or a tracer (state T or t in /proc/<pid>/stat).

@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // every is the polling interval for idle memory trimming.

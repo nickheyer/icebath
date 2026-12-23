@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+	gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 )
 
 // TestVerboseStepsTheToolProgressOfTheChatApp verifies /verbose in a chat app: it is refused with the setting that turns it on while

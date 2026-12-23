@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	opencodezenconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
+	opencodezenconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/opencodezen/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	transportconfig "github.com/lotekrelay/icebath/v2/internal/transport/config"
 )
 
 type specs struct{}

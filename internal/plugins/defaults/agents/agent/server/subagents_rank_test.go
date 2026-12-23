@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
 // TestSubagentsRankActiveAndFailedFirst verifies the order in which the server lists subagents (SubagentsResponse.subagents and

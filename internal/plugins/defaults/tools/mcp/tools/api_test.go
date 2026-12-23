@@ -12,7 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
 )
 
 // TestRedirectedReportsWhetherTheClientReceives verifies that a client's redirect replaces the server's unless the server's OAuth client

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/vault"
+	"github.com/lotekrelay/icebath/v2/internal/vault"
 )
 
 // Verify runError maps lock/session messages to vault.ErrLocked and strips CSI/OSC ANSI sequences.

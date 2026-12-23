@@ -7,7 +7,7 @@
 package webv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -772,8 +772,8 @@ const file_icebath_plugins_web_v1_web_proto_rawDesc = "" +
 	"\n" +
 	"WebService\x12Z\n" +
 	"\x04List\x12#.icebath.plugins.web.v1.ListRequest\x1a$.icebath.plugins.web.v1.ListResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12`\n" +
-	"\x06Choose\x12%.icebath.plugins.web.v1.ChooseRequest\x1a&.icebath.plugins.web.v1.ChooseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe7\x01\n" +
-	"\x1acom.icebath.plugins.web.v1B\bWebProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/web/v1;webv1\xa2\x02\x03IPW\xaa\x02\x16Icebath.Plugins.Web.V1\xca\x02\x16Icebath\\Plugins\\Web\\V1\xe2\x02\"Icebath\\Plugins\\Web\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Web::V1b\x06proto3"
+	"\x06Choose\x12%.icebath.plugins.web.v1.ChooseRequest\x1a&.icebath.plugins.web.v1.ChooseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe8\x01\n" +
+	"\x1acom.icebath.plugins.web.v1B\bWebProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/web/v1;webv1\xa2\x02\x03IPW\xaa\x02\x16Icebath.Plugins.Web.V1\xca\x02\x16Icebath\\Plugins\\Web\\V1\xe2\x02\"Icebath\\Plugins\\Web\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Web::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_web_v1_web_proto_rawDescOnce sync.Once

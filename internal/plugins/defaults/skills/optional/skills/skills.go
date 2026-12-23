@@ -7,10 +7,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	optionalconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/optional/config"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	optionalconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/skills/optional/config"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Embedded archive of official optional skills organized by category.

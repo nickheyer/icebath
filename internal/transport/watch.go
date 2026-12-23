@@ -12,9 +12,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	transportconfig "github.com/lotekrelay/icebath/v2/internal/transport/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 const (

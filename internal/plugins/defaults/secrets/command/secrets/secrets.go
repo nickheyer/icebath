@@ -8,9 +8,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	commandconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/config"
-	"github.com/nickheyer/icebath/v2/internal/secrets"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	commandconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/command/config"
+	"github.com/lotekrelay/icebath/v2/internal/secrets"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // maxOutput caps helper stdout at 1 MiB.

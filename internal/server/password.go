@@ -5,8 +5,8 @@ import (
 	"maps"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 )
 
 // Varied is how many different characters a server password needs at least, so it is not easy to guess.

@@ -16,8 +16,8 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/rs/zerolog"
 
-	gatewaywire "github.com/nickheyer/icebath/v2/internal/gateway/wire"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	gatewaywire "github.com/lotekrelay/icebath/v2/internal/gateway/wire"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Link timing.

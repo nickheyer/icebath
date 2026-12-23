@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/runner"
-	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
+	runnerconfig "github.com/lotekrelay/icebath/v2/internal/runner/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // unreadyFor is how long a running service may remain unready before Doctor flags it.

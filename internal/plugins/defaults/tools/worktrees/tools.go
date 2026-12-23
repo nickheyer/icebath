@@ -3,10 +3,10 @@ package worktrees
 import (
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/internal/worktrees"
-	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/worktrees"
+	worktreesconfig "github.com/lotekrelay/icebath/v2/internal/worktrees/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // registrant recreates missing session worktrees during tool initialization.

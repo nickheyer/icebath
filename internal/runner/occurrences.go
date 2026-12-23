@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Skew is how early a run may legitimately serve its occurrence, for a clock that fires a little before the scheduled instant. A run

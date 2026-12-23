@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	loopsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	loopsconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/loops/config"
 )
 
 // Verify that writtenOr returns the raw ${VAR} reference while GetDuration resolves the env var.

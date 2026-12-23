@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // rfbRelay splices its stdin and stdout onto the sandbox desktop's RFB socket so a viewer can reach an Xvnc socket outside the local

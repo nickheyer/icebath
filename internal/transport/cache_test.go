@@ -5,7 +5,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Cache scopes persist across summary continuations under the lineage root, while new chats, subagents,

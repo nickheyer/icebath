@@ -16,14 +16,14 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/sherpa/models"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/sherpa"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/sentencepiece"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/sherpa/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/sherpa/models"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech/sherpa"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/sentencepiece"
 )
 
 // frame is the number of 16 kHz samples per 80 ms frame.

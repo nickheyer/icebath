@@ -8,10 +8,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	sqliteconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/memlock"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	sqliteconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/sessions/sqlite/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/memlock"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // Retention window for inter-process change notifications and polling fallback interval.

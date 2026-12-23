@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	skillsconfig "github.com/lotekrelay/icebath/v2/internal/skills/config"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 // TestShownHoldsNoPassword verifies that the text ConfigService hands a client to show (List and Get), which the settings screen and

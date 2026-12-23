@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	runnerconfig "github.com/nickheyer/icebath/v2/internal/runner/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	runnerconfig "github.com/lotekrelay/icebath/v2/internal/runner/config"
 )
 
 // Pickers lists the places a run can deliver to for settings that pick one.

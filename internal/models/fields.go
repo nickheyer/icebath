@@ -1,7 +1,7 @@
 package models
 
 import (
-	modelsconfig "github.com/nickheyer/icebath/v2/internal/models/config"
+	modelsconfig "github.com/lotekrelay/icebath/v2/internal/models/config"
 )
 
 // OverrideKind is what an override field holds.

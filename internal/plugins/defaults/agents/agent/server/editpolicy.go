@@ -9,10 +9,10 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
 // editPolicies are the edit approval policies a session can be given: confirm every edit, confirm edits outside the session's

@@ -3,7 +3,7 @@ package shell
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Package runners, environment managers, and secret loaders that prepare an environment and execute a trailing command: npx, uvx, bunx,

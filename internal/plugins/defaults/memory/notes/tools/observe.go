@@ -1,7 +1,7 @@
 package tools
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Ran records a provider-managed tool call as a step toward the next skill review.

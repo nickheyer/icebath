@@ -1,10 +1,10 @@
 package porcupine
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/porcupine/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/porcupine/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/porcupine/service"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/porcupine/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/porcupine/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/porcupine/service"
 )
 
 func Register(registries *plugins.Registries) {

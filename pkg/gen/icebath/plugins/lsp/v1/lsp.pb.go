@@ -7,7 +7,7 @@
 package lspv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1714,8 +1714,8 @@ const file_icebath_plugins_lsp_v1_lsp_proto_rawDesc = "" +
 	"\x03Add\x12\".icebath.plugins.lsp.v1.AddRequest\x1a#.icebath.plugins.lsp.v1.AddResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12Z\n" +
 	"\x04Turn\x12#.icebath.plugins.lsp.v1.TurnRequest\x1a$.icebath.plugins.lsp.v1.TurnResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\\\n" +
 	"\x06Remove\x12%.icebath.plugins.lsp.v1.RemoveRequest\x1a&.icebath.plugins.lsp.v1.RemoveResponse\"\x03\x90\x02\x02\x12]\n" +
-	"\x05Trust\x12$.icebath.plugins.lsp.v1.TrustRequest\x1a%.icebath.plugins.lsp.v1.TrustResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe7\x01\n" +
-	"\x1acom.icebath.plugins.lsp.v1B\bLspProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/lsp/v1;lspv1\xa2\x02\x03IPL\xaa\x02\x16Icebath.Plugins.Lsp.V1\xca\x02\x16Icebath\\Plugins\\Lsp\\V1\xe2\x02\"Icebath\\Plugins\\Lsp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Lsp::V1b\x06proto3"
+	"\x05Trust\x12$.icebath.plugins.lsp.v1.TrustRequest\x1a%.icebath.plugins.lsp.v1.TrustResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe8\x01\n" +
+	"\x1acom.icebath.plugins.lsp.v1B\bLspProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/lsp/v1;lspv1\xa2\x02\x03IPL\xaa\x02\x16Icebath.Plugins.Lsp.V1\xca\x02\x16Icebath\\Plugins\\Lsp\\V1\xe2\x02\"Icebath\\Plugins\\Lsp\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Lsp::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_lsp_v1_lsp_proto_rawDescOnce sync.Once

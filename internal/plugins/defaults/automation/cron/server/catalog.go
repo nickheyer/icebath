@@ -1,6 +1,6 @@
 package server
 
-import "github.com/nickheyer/icebath/v2/internal/runner"
+import "github.com/lotekrelay/icebath/v2/internal/runner"
 
 // catalog defines built-in automation blueprints with user-facing descriptions and agent prompts.
 var catalog = []runner.Blueprint{

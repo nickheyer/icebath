@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestMaskHidesSecretArgumentsOnly verifies that mask redacts credential fields and secret headers while preserving empty and non-secret values.

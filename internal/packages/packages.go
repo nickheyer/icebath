@@ -11,9 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	packagesconfig "github.com/nickheyer/icebath/v2/internal/packages/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	packagesconfig "github.com/lotekrelay/icebath/v2/internal/packages/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Core package names managed by icebath.

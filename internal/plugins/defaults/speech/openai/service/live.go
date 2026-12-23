@@ -10,10 +10,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/openai/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	"github.com/nickheyer/icebath/v2/internal/speech/compatible"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/openai/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	"github.com/lotekrelay/icebath/v2/internal/speech/compatible"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
 )
 
 // realtimeRate is the sample rate expected by the OpenAI realtime transcription API.

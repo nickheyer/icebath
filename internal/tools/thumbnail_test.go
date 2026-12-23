@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/images/imagestest"
+	"github.com/lotekrelay/icebath/v2/internal/images/imagestest"
 )
 
 // TestThumbnailRefusesImagesItCannotRead feeds Thumbnail AVIF files with boxes that make the AVIF reader panic, a PNG header declaring

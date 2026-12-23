@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 const browseShAPI = "https://browse.sh/api/skills"

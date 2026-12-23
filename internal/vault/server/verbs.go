@@ -10,11 +10,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/vault"
-	vaultv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/vault"
+	vaultv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/vault/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Verbs is what VaultService and /vault do with the autofill vault of a profile: list its items, password managers and key, save,

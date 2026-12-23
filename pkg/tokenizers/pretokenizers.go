@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/pattern"
 )
 
 // piece is a segment of input text, either fixed to an added-token ID or open for further splitting.

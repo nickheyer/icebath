@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/text/cases"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // urlHead matches the scheme, authority (group 1), and path of a URL.

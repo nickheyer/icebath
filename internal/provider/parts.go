@@ -3,9 +3,9 @@ package provider
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	promptconfig "github.com/nickheyer/icebath/v2/internal/prompt/config"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	promptconfig "github.com/lotekrelay/icebath/v2/internal/prompt/config"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // PromptParts returns the parts of icebath's system prompt route's provider receives

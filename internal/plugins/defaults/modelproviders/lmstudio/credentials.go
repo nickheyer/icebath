@@ -1,8 +1,8 @@
 package lmstudio
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	lmstudioconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	lmstudioconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/lmstudio/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

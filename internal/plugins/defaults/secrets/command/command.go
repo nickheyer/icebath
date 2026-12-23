@@ -1,10 +1,10 @@
 package command
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/secrets"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/secrets/command/security"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/command/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/command/secrets"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/secrets/command/security"
 )
 
 func Register(registries *plugins.Registries) {

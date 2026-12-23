@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/contexts"
-	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/contexts"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
 )
 
 // Fires lists the gateway's hook points, for the hooks listing and doctor output.

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // Verify that fetched secrets are registered for redaction before config freshness listeners run,

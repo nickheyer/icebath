@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // listeners stores live-announcement callbacks in registration order.

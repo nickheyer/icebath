@@ -1,9 +1,9 @@
 package photon
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/photon/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/photon/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/photon/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/photon/gateway"
 )
 
 // Register registers Photon config and iMessage gateway integration.

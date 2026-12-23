@@ -1,8 +1,8 @@
 package server
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/pet/store"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/pet/store"
 )
 
 // changed raises a pet change naming the pets that moved, for every profile since installed pets are shared, and records their sheets

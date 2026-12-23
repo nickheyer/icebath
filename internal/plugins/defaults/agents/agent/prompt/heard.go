@@ -3,7 +3,7 @@ package prompt
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Registers the agent's prompt-injection hearer without adding prompt sections.

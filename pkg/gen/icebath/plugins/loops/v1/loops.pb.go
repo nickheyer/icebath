@@ -7,7 +7,7 @@
 package loopsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -911,9 +911,9 @@ const file_icebath_plugins_loops_v1_loops_proto_rawDesc = "" +
 	"\vSetWritable\x12,.icebath.plugins.loops.v1.SetWritableRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
 	"\x05Pause\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\"\x03\x90\x02\x02\x12^\n" +
 	"\x06Resume\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\"\x03\x90\x02\x02\x12\\\n" +
-	"\x04Stop\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\"\x03\x90\x02\x02B\xf7\x01\n" +
+	"\x04Stop\x12%.icebath.plugins.loops.v1.LoopRequest\x1a(.icebath.plugins.loops.v1.ChangeResponse\"\x03\x90\x02\x02B\xf8\x01\n" +
 	"\x1ccom.icebath.plugins.loops.v1B\n" +
-	"LoopsProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/loops/v1;loopsv1\xa2\x02\x03IPL\xaa\x02\x18Icebath.Plugins.Loops.V1\xca\x02\x18Icebath\\Plugins\\Loops\\V1\xe2\x02$Icebath\\Plugins\\Loops\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Loops::V1b\x06proto3"
+	"LoopsProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/loops/v1;loopsv1\xa2\x02\x03IPL\xaa\x02\x18Icebath.Plugins.Loops.V1\xca\x02\x18Icebath\\Plugins\\Loops\\V1\xe2\x02$Icebath\\Plugins\\Loops\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Loops::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_loops_v1_loops_proto_rawDescOnce sync.Once

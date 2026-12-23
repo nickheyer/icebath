@@ -1,8 +1,8 @@
 package commandcode
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	commandcodeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	commandcodeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/commandcode/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

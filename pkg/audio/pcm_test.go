@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/vad"
+	"github.com/lotekrelay/icebath/v2/pkg/vad"
 )
 
 func TestG711KnownCodes(t *testing.T) {

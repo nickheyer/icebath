@@ -3,7 +3,7 @@ package transport
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // counted queries client for the request token count, returning provider.ErrNoCount if unsupported.

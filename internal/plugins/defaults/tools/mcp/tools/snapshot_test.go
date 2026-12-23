@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/mcp"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
 )
 
 // TestLocalServerToolIsSnapshottedWhateverItDeclares builds the definitions of a tool that marks itself read-only and of one that

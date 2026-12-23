@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	logsconfig "github.com/nickheyer/icebath/v2/internal/logs/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	logsconfig "github.com/lotekrelay/icebath/v2/internal/logs/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/logx"
 )
 
 // Log describes a readable log target, either an icebath log spanning profile and shared folders or a feature log.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares nickheyer/icebath for .github/workflows/release.yml: generates missing signing keys in .env,
+# Prepares lotekrelay/icebath for .github/workflows/release.yml: generates missing signing keys in .env,
 # creates Homebrew tap and Scoop bucket repositories with deploy keys, verifies AUR/Cloudflare/token access,
 # writes public keys into the repo, and sets GitHub Actions secrets. Reports remaining manual steps at the end.
 # Run via `make setup` (or `make setup DRY_RUN=1` / `--dry-run` to preview changes).
@@ -39,7 +39,7 @@ done
 
 cd "$(dirname "$0")/../.."
 root=$(pwd)
-repo=nickheyer/icebath
+repo=lotekrelay/icebath
 owner=${repo%%/*}
 env_file=$root/.env
 left=()
@@ -305,7 +305,7 @@ fork() {
     would "fork $1 to $owner/$name"
     return 1
   fi
-  gh repo fork "$1" --clone=false > /dev/null 2>&1 || fail "Failed to fork $1 to $owner/$name. Fork it manually on GitHub and retry."
+  gh repo fork "$1" --org "$owner" --clone=false > /dev/null 2>&1 || fail "Failed to fork $1 to $owner/$name. Fork it manually on GitHub and retry."
 }
 
 # Verify token has push permission on the fork
@@ -350,7 +350,7 @@ for name in "${required[@]}" "${optional[@]}"; do
     would "set GitHub secret $name on $repo to the generated value"
   elif [[ " ${required[*]} " == *" $name "* ]]; then
     case "$name" in
-      WINGET_TOKEN) left+=("add WINGET_TOKEN to .env: classic GitHub token for $owner with public_repo scope (for microsoft/winget-pkgs PRs)") ;;
+      WINGET_TOKEN) left+=("add WINGET_TOKEN to .env: classic GitHub token with public_repo scope from an account that can push to $owner/winget-pkgs (for microsoft/winget-pkgs PRs)") ;;
       PYPI_API_TOKEN) left+=("add PYPI_API_TOKEN to .env: PyPI API token from https://pypi.org/manage/account/token/ (for icebath-server)") ;;
       CHOCOLATEY_API_KEY) left+=("add CHOCOLATEY_API_KEY to .env: API key from https://community.chocolatey.org/account") ;;
       CLOUDFLARE_API_TOKEN) left+=("add CLOUDFLARE_API_TOKEN to .env: Cloudflare API token with Workers edit permissions (for icebath.app)") ;;
@@ -361,9 +361,9 @@ done
 
 # Check GHCR package visibility (requires read:packages scope; 404 means unpublished)
 for image in icebath icebath-sandbox; do
-  if visibility=$(gh api "users/$owner/packages/container/$image" -q .visibility 2> "$work/gh.err"); then
-    if [ "$visibility" = private ]; then
-      left+=("set ghcr.io/$owner/$image visibility to public: https://github.com/users/$owner/packages/container/$image/settings -> Danger Zone -> Change visibility")
+  if visibility=$(gh api "orgs/$owner/packages/container/$image" -q .visibility 2> "$work/gh.err"); then
+    if [ "$visibility" != public ]; then
+      left+=("set ghcr.io/$owner/$image visibility to public: https://github.com/orgs/$owner/packages/container/$image/settings -> Danger Zone -> Change visibility")
     fi
   elif grep -qF 'HTTP 404' "$work/gh.err"; then
     echo "setup: ghcr.io/$owner/$image will be created private on the first release. Make it public in its package settings afterward." >&2

@@ -1,10 +1,10 @@
 package whispercpp
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/packages"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/whispercpp/service"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/whispercpp/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/whispercpp/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/whispercpp/service"
 )
 
 func Register(registries *plugins.Registries) {

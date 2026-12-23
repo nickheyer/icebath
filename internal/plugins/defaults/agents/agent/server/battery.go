@@ -1,8 +1,8 @@
 package server
 
 import (
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // Battery reports the battery of the machine this server runs on, for a client on another machine that shows it. A machine without a

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/backup"
+	"github.com/lotekrelay/icebath/v2/internal/backup"
 )
 
 func TestRestoreTextSeparatesPreservedLocalFilesAndRelinkedSentence(t *testing.T) {

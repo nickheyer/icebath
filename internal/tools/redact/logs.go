@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 // Logged redacts text for log storage: strips invisible Unicode TAG characters first,

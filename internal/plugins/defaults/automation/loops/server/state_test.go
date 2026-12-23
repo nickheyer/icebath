@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // Verify that loops and heartbeats migrate to the continuation session unless the continuation already has a loop or heartbeat.

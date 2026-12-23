@@ -9,10 +9,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/references"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/tools/document"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/references"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/tools/document"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Extracts text from document files (PDF, Word, Excel, EPUB) using the read_file document reader, returning false for non-documents.

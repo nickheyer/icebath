@@ -1,9 +1,9 @@
 package nvidia
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/nvidia/provider"
 )
 
 func Register(registries *plugins.Registries) {

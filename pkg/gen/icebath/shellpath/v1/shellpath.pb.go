@@ -7,7 +7,7 @@
 package shellpathv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -454,8 +454,8 @@ const file_icebath_shellpath_v1_shellpath_proto_rawDesc = "" +
 	"\arunning\x18\x02 \x01(\tR\arunning2\xcb\x01\n" +
 	"\x10ShellPathService\x12\\\n" +
 	"\x06Report\x12#.icebath.shellpath.v1.ReportRequest\x1a$.icebath.shellpath.v1.ReportResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12Y\n" +
-	"\x05SetUp\x12\".icebath.shellpath.v1.SetUpRequest\x1a#.icebath.shellpath.v1.SetUpResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe6\x01\n" +
-	"\x18com.icebath.shellpath.v1B\x0eShellpathProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/shellpath/v1;shellpathv1\xa2\x02\x03ISX\xaa\x02\x14Icebath.Shellpath.V1\xca\x02\x14Icebath\\Shellpath\\V1\xe2\x02 Icebath\\Shellpath\\V1\\GPBMetadata\xea\x02\x16Icebath::Shellpath::V1b\x06proto3"
+	"\x05SetUp\x12\".icebath.shellpath.v1.SetUpRequest\x1a#.icebath.shellpath.v1.SetUpResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xe7\x01\n" +
+	"\x18com.icebath.shellpath.v1B\x0eShellpathProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/shellpath/v1;shellpathv1\xa2\x02\x03ISX\xaa\x02\x14Icebath.Shellpath.V1\xca\x02\x14Icebath\\Shellpath\\V1\xe2\x02 Icebath\\Shellpath\\V1\\GPBMetadata\xea\x02\x16Icebath::Shellpath::V1b\x06proto3"
 
 var (
 	file_icebath_shellpath_v1_shellpath_proto_rawDescOnce sync.Once

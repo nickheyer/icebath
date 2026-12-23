@@ -7,7 +7,7 @@
 package browserv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1453,8 +1453,8 @@ const file_icebath_plugins_browser_v1_browser_proto_rawDesc = "" +
 	"\bServices\x12+.icebath.plugins.browser.v1.ServicesRequest\x1a,.icebath.plugins.browser.v1.ServicesResponse\"\x03\x90\x02\x01\x12q\n" +
 	"\tInstalled\x12,.icebath.plugins.browser.v1.InstalledRequest\x1a-.icebath.plugins.browser.v1.InstalledResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12X\n" +
 	"\x05Codes\x12(.icebath.plugins.browser.v1.CodesRequest\x1a#.icebath.plugins.browser.v1.CodeAsk0\x01\x12[\n" +
-	"\x04Code\x12'.icebath.plugins.browser.v1.CodeRequest\x1a%.icebath.plugins.browser.v1.CodeReply\"\x03\x90\x02\x02B\x87\x02\n" +
-	"\x1ecom.icebath.plugins.browser.v1B\fBrowserProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1;browserv1\xa2\x02\x03IPB\xaa\x02\x1aIcebath.Plugins.Browser.V1\xca\x02\x1aIcebath\\Plugins\\Browser\\V1\xe2\x02&Icebath\\Plugins\\Browser\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Browser::V1b\x06proto3"
+	"\x04Code\x12'.icebath.plugins.browser.v1.CodeRequest\x1a%.icebath.plugins.browser.v1.CodeReply\"\x03\x90\x02\x02B\x88\x02\n" +
+	"\x1ecom.icebath.plugins.browser.v1B\fBrowserProtoP\x01ZMgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/browser/v1;browserv1\xa2\x02\x03IPB\xaa\x02\x1aIcebath.Plugins.Browser.V1\xca\x02\x1aIcebath\\Plugins\\Browser\\V1\xe2\x02&Icebath\\Plugins\\Browser\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Browser::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_browser_v1_browser_proto_rawDescOnce sync.Once

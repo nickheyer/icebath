@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // markBackfill sets high_water and progress markers for the given index prefix.

@@ -10,7 +10,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/cases"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Digest algorithm prefixes in NAME=algo:digest pairs, excluded from basicPair user:pass matching.

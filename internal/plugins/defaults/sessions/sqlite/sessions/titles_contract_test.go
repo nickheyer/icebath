@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // TitleHolder matches exact titles rather than numbered continuations (unlike Titled), and SetTitle returns ErrNotFound for missing ids

@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/nickheyer/icebath/v2/internal/migrate"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
 )
 
 // lazyRegexp compiles expr the first time it is asked for and returns that regexp on every call.

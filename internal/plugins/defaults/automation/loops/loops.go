@@ -1,11 +1,11 @@
 package loops
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/loops/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/loops/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/loops/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/loops/status"
 )
 
 // Register registers recurring session loops and heartbeats, slash commands, session controls, status, metrics, backup, and pause

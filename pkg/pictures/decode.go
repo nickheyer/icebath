@@ -21,7 +21,7 @@ import (
 	"golang.org/x/image/tiff"
 	"golang.org/x/image/webp"
 
-	"github.com/nickheyer/icebath/v2/internal/images"
+	"github.com/lotekrelay/icebath/v2/internal/images"
 )
 
 // maxDecodeBytes caps the working memory of a Decode at 40 megapixels of 4 bytes each.

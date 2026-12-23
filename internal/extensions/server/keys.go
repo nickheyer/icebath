@@ -9,7 +9,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // keyNames maps each name a client may send for a key, lowercased with spaces, dashes and underscores taken out, to its name in the

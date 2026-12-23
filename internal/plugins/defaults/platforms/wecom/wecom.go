@@ -1,9 +1,9 @@
 package wecom
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/wecom/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/wecom/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/wecom/gateway"
 )
 
 // Register registers the WeCom bot and callback app config and gateway platforms.

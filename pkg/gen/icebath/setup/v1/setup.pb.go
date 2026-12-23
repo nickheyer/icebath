@@ -7,7 +7,7 @@
 package setupv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -2046,9 +2046,9 @@ const file_icebath_setup_v1_setup_proto_rawDesc = "" +
 	"\x05State\x12\x1e.icebath.setup.v1.StateRequest\x1a\x1f.icebath.setup.v1.StateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12P\n" +
 	"\x05Start\x12\x1e.icebath.setup.v1.StartRequest\x1a\x1e.icebath.setup.v1.PlanResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12N\n" +
 	"\x04Skip\x12\x1d.icebath.setup.v1.SkipRequest\x1a\x1e.icebath.setup.v1.SkipResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12O\n" +
-	"\x05Watch\x12\x1e.icebath.setup.v1.WatchRequest\x1a\x1f.icebath.setup.v1.StateResponse\"\x03\x90\x02\x020\x01B\xc6\x01\n" +
+	"\x05Watch\x12\x1e.icebath.setup.v1.WatchRequest\x1a\x1f.icebath.setup.v1.StateResponse\"\x03\x90\x02\x020\x01B\xc7\x01\n" +
 	"\x14com.icebath.setup.v1B\n" +
-	"SetupProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1;setupv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Setup.V1\xca\x02\x10Icebath\\Setup\\V1\xe2\x02\x1cIcebath\\Setup\\V1\\GPBMetadata\xea\x02\x12Icebath::Setup::V1b\x06proto3"
+	"SetupProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/setup/v1;setupv1\xa2\x02\x03ISX\xaa\x02\x10Icebath.Setup.V1\xca\x02\x10Icebath\\Setup\\V1\xe2\x02\x1cIcebath\\Setup\\V1\\GPBMetadata\xea\x02\x12Icebath::Setup::V1b\x06proto3"
 
 var (
 	file_icebath_setup_v1_setup_proto_rawDescOnce sync.Once

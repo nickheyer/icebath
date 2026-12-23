@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Formats the active profile name and directory notice for the turn prompt.

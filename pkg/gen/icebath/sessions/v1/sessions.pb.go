@@ -7,8 +7,8 @@
 package sessionsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -14950,8 +14950,8 @@ const file_icebath_sessions_v1_sessions_proto_rawDesc = "" +
 	"\bInsights\x12$.icebath.sessions.v1.InsightsRequest\x1a%.icebath.sessions.v1.InsightsResponse\"\x03\x90\x02\x01\x12_\n" +
 	"\tAnalytics\x12%.icebath.sessions.v1.AnalyticsRequest\x1a&.icebath.sessions.v1.AnalyticsResponse\"\x03\x90\x02\x01\x12W\n" +
 	"\x05Recap\x12!.icebath.sessions.v1.RecapRequest\x1a\".icebath.sessions.v1.RecapResponse\"\a\xa8\xbb\x18\x01\x90\x02\x01\x12c\n" +
-	"\tInventory\x12%.icebath.sessions.v1.InventoryRequest\x1a&.icebath.sessions.v1.InventoryResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xde\x01\n" +
-	"\x17com.icebath.sessions.v1B\rSessionsProtoP\x01ZFgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1;sessionsv1\xa2\x02\x03ISX\xaa\x02\x13Icebath.Sessions.V1\xca\x02\x13Icebath\\Sessions\\V1\xe2\x02\x1fIcebath\\Sessions\\V1\\GPBMetadata\xea\x02\x15Icebath::Sessions::V1b\x06proto3"
+	"\tInventory\x12%.icebath.sessions.v1.InventoryRequest\x1a&.icebath.sessions.v1.InventoryResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xdf\x01\n" +
+	"\x17com.icebath.sessions.v1B\rSessionsProtoP\x01ZGgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1;sessionsv1\xa2\x02\x03ISX\xaa\x02\x13Icebath.Sessions.V1\xca\x02\x13Icebath\\Sessions\\V1\xe2\x02\x1fIcebath\\Sessions\\V1\\GPBMetadata\xea\x02\x15Icebath::Sessions::V1b\x06proto3"
 
 var (
 	file_icebath_sessions_v1_sessions_proto_rawDescOnce sync.Once

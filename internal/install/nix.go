@@ -1,6 +1,6 @@
 package install
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // nixRemoval explains how to remove icebath from a declarative Nix config or Nix profile.
 func nixRemoval() string {

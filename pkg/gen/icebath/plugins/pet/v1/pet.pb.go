@@ -7,7 +7,7 @@
 package petv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -2747,8 +2747,8 @@ const file_icebath_plugins_pet_v1_pet_proto_rawDesc = "" +
 	"\x04Keep\x12#.icebath.plugins.pet.v1.KeepRequest\x1a$.icebath.plugins.pet.v1.KeepResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
 	"\aDiscard\x12&.icebath.plugins.pet.v1.HatchIdRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12a\n" +
 	"\x06Resume\x12'.icebath.plugins.pet.v1.HatchRunRequest\x1a%.icebath.plugins.pet.v1.HatchResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12]\n" +
-	"\x05Thumb\x12$.icebath.plugins.pet.v1.ThumbRequest\x1a%.icebath.plugins.pet.v1.ThumbResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xe7\x01\n" +
-	"\x1acom.icebath.plugins.pet.v1B\bPetProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/pet/v1;petv1\xa2\x02\x03IPP\xaa\x02\x16Icebath.Plugins.Pet.V1\xca\x02\x16Icebath\\Plugins\\Pet\\V1\xe2\x02\"Icebath\\Plugins\\Pet\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Pet::V1b\x06proto3"
+	"\x05Thumb\x12$.icebath.plugins.pet.v1.ThumbRequest\x1a%.icebath.plugins.pet.v1.ThumbResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xe8\x01\n" +
+	"\x1acom.icebath.plugins.pet.v1B\bPetProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/pet/v1;petv1\xa2\x02\x03IPP\xaa\x02\x16Icebath.Plugins.Pet.V1\xca\x02\x16Icebath\\Plugins\\Pet\\V1\xe2\x02\"Icebath\\Plugins\\Pet\\V1\\GPBMetadata\xea\x02\x19Icebath::Plugins::Pet::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_pet_v1_pet_proto_rawDescOnce sync.Once

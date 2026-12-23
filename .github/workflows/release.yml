@@ -4,7 +4,7 @@
 #   COSIGN_PRIVATE_KEY, COSIGN_PASSWORD  cosign release signing key (public key in internal/install/keys.go)
 #   REPO_GPG_KEY, REPO_GPG_PASSPHRASE    OpenPGP key for RPM packages (empty passphrase if unencrypted)
 #   APK_RSA_KEY                          RSA key for APK packages
-#   HOMEBREW_TAP_KEY, SCOOP_BUCKET_KEY   deploy keys for nickheyer/homebrew-tap and nickheyer/scoop-bucket (stable)
+#   HOMEBREW_TAP_KEY, SCOOP_BUCKET_KEY   deploy keys for lotekrelay/homebrew-tap and lotekrelay/scoop-bucket (stable)
 #   AUR_KEY                              SSH key for AUR packages icebath-bin and icebath (stable)
 #   WINGET_TOKEN, CHOCOLATEY_API_KEY     WinGet PRs and Chocolatey push (stable). WINGET_TOKEN also submits Termux PRs unless TERMUX_TOKEN is set
 #   PYPI_API_TOKEN                       PyPI token for icebath-server (stable)
@@ -309,7 +309,7 @@ jobs:
         run: |
           set -euo pipefail
           digest=$(sha256sum internal/terminal/sandbox/Dockerfile | cut -d ' ' -f 1)
-          image="ghcr.io/nickheyer/icebath-sandbox:$digest"
+          image="ghcr.io/lotekrelay/icebath-sandbox:$digest"
           if docker buildx imagetools inspect "$image" > /dev/null 2>&1; then
             echo "$image already published."
             exit 0
@@ -541,7 +541,7 @@ jobs:
       - name: Verify container provenance, labels, and binary
         run: |
           set -euo pipefail
-          image="ghcr.io/nickheyer/icebath:$VERSION"
+          image="ghcr.io/lotekrelay/icebath:$VERSION"
           docker pull "$image"
           marker=$(docker run --rm --entrypoint cat "$image" /etc/icebath/image-provenance.json)
           printf '%s\n' "$marker"

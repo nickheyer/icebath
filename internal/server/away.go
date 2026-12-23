@@ -6,7 +6,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // ProfileHere resolves the request's profile like Profile and refuses one a plugin runs elsewhere. Procedures that start programs, reach

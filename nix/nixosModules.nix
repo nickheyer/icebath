@@ -125,7 +125,7 @@
 
               image = mkOption {
                 type = types.str;
-                default = "ghcr.io/nickheyer/icebath:latest";
+                default = "ghcr.io/lotekrelay/icebath:latest";
                 description = "Container image reference to pull and run.";
               };
 

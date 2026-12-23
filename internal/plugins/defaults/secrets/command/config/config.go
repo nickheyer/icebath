@@ -1,6 +1,6 @@
 package config
 
-import secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+import secretsconfig "github.com/lotekrelay/icebath/v2/internal/secrets/config"
 
 // Name identifies the command secret store and its configuration section.
 const Name = "command"

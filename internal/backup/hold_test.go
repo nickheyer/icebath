@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	backupconfig "github.com/nickheyer/icebath/v2/internal/backup/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	backupconfig "github.com/lotekrelay/icebath/v2/internal/backup/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // guarded is a registrant whose store, the folder store of each profile, must be copied and put back whole: its file ref names the file

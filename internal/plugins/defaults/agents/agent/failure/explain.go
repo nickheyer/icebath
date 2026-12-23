@@ -4,8 +4,8 @@ import (
 	"cmp"
 	"strings"
 
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 )
 
 // noReply prefixes explanations appended when a turn ends without an answer.

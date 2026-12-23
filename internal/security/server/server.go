@@ -8,12 +8,12 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	securityv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/security/v1/securityv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	securityv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1/securityv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // service is SecurityService over the audits of every profile the server hosts.

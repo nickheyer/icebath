@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	projectsconfig "github.com/nickheyer/icebath/v2/internal/projects/config"
-	projectsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/projects/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	projectsconfig "github.com/lotekrelay/icebath/v2/internal/projects/config"
+	projectsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/projects/v1"
 )
 
 // Pickers lists the projects of a profile for the setting that picks the one new sessions start in.

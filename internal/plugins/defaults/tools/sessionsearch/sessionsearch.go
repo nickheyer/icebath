@@ -1,8 +1,8 @@
 package sessionsearch
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/sessionsearch/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/sessionsearch/tools"
 )
 
 func Register(registries *plugins.Registries) {

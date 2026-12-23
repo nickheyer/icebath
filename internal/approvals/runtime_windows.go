@@ -6,7 +6,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
+	"github.com/lotekrelay/icebath/v2/pkg/sqlitex"
 )
 
 // enterable reports whether path resolves to an existing directory that this process can open.

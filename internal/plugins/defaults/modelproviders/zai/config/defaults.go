@@ -6,8 +6,8 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // key matches an API key: 32 lowercase hex digits, a dot, and 16 or more letters and digits, apart from the characters of a file

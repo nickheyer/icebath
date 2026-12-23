@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	securityconfig "github.com/nickheyer/icebath/v2/internal/security/config"
-	securityserver "github.com/nickheyer/icebath/v2/internal/security/server"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	securityconfig "github.com/lotekrelay/icebath/v2/internal/security/config"
+	securityserver "github.com/lotekrelay/icebath/v2/internal/security/server"
 )
 
 type checks struct {

@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	msgraphconfig "github.com/lotekrelay/icebath/v2/internal/msgraph/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	graph "github.com/lotekrelay/icebath/v2/pkg/msgraph"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // certificateTurn rotates new encryption certificates after 180 days.

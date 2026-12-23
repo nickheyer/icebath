@@ -3,7 +3,7 @@ package provider
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // classify maps Z.AI error code 1210 to "unsupported_parameter" so callers can retry without unsupported parameters such as max_tokens

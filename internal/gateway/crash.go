@@ -9,7 +9,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/pkg/memlock"
+	"github.com/lotekrelay/icebath/v2/pkg/memlock"
 )
 
 // The chat app service runs every profile's chats in one process, beside every other session icebath serves. A panic while one

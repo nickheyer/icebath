@@ -7,8 +7,8 @@
 package checkpointsv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1522,8 +1522,8 @@ const file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDesc = "" +
 	"\x06Status\x12-.icebath.plugins.checkpoints.v1.StatusRequest\x1a..icebath.plugins.checkpoints.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12m\n" +
 	"\x05Prune\x12,.icebath.plugins.checkpoints.v1.PruneRequest\x1a-.icebath.plugins.checkpoints.v1.PruneResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
 	"\x05Clear\x12,.icebath.plugins.checkpoints.v1.ClearRequest\x1a-.icebath.plugins.checkpoints.v1.ClearResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12\x7f\n" +
-	"\vClearLegacy\x122.icebath.plugins.checkpoints.v1.ClearLegacyRequest\x1a3.icebath.plugins.checkpoints.v1.ClearLegacyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa7\x02\n" +
-	"\"com.icebath.plugins.checkpoints.v1B\x10CheckpointsProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1;checkpointsv1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Checkpoints.V1\xca\x02\x1eIcebath\\Plugins\\Checkpoints\\V1\xe2\x02*Icebath\\Plugins\\Checkpoints\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Checkpoints::V1b\x06proto3"
+	"\vClearLegacy\x122.icebath.plugins.checkpoints.v1.ClearLegacyRequest\x1a3.icebath.plugins.checkpoints.v1.ClearLegacyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa8\x02\n" +
+	"\"com.icebath.plugins.checkpoints.v1B\x10CheckpointsProtoP\x01ZUgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/checkpoints/v1;checkpointsv1\xa2\x02\x03IPC\xaa\x02\x1eIcebath.Plugins.Checkpoints.V1\xca\x02\x1eIcebath\\Plugins\\Checkpoints\\V1\xe2\x02*Icebath\\Plugins\\Checkpoints\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Checkpoints::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_checkpoints_v1_checkpoints_proto_rawDescOnce sync.Once

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/insights"
 )
 
 // Verify that reported includes stored message and tool result breakdowns only when stored exceeds shown.

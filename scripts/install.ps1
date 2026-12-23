@@ -38,8 +38,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 # Default release repository, channel archive, site URL, and limits (in sync with internal/install)
-$DefaultRepository = 'https://github.com/nickheyer/icebath'
-$ChannelArchive = 'https://raw.githubusercontent.com/nickheyer/icebath/main/releases'
+$DefaultRepository = 'https://github.com/lotekrelay/icebath'
+$ChannelArchive = 'https://raw.githubusercontent.com/lotekrelay/icebath/main/releases'
 $Site = 'https://icebath.app'
 $StampName = '.icebath-install'
 # Registry key name under HKCU\...\Uninstall (referenced by stamp 'apps=' line)

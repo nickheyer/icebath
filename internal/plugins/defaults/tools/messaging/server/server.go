@@ -7,12 +7,12 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/messaging/send"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	messagingv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/messaging/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/messaging/v1/messagingv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/messaging/send"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	messagingv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/messaging/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/messaging/v1/messagingv1connect"
 )
 
 type service struct {

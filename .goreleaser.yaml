@@ -95,7 +95,7 @@ changelog:
 
 release:
   github:
-    owner: nickheyer
+    owner: lotekrelay
     name: icebath
   # Mark vX.Y.Z as latest, and prerelease tags (main.N, <channel>.N) as prereleases.
   prerelease: auto
@@ -108,16 +108,16 @@ release:
 
     Linux, macOS, WSL: `curl -fsSL https://icebath.app | sh`{{ if .Prerelease }} (this build: `curl -fsSL https://icebath.app | sh -s -- --version {{ .Version }}`){{ end }}
     Windows, in PowerShell: `irm https://icebath.app | iex`
-    Container: `docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=<password> -v icebath:/opt/data ghcr.io/nickheyer/icebath:{{ .Version }}`
-    Nix: `nix profile install github:nickheyer/icebath/{{ .Tag }}`
+    Container: `docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=<password> -v icebath:/opt/data ghcr.io/lotekrelay/icebath:{{ .Version }}`
+    Nix: `nix profile install github:lotekrelay/icebath/{{ .Tag }}`
     {{ if not .Prerelease }}
-    Homebrew: `brew install --cask nickheyer/tap/icebath`
-    Scoop: `scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket && scoop install nickheyer/icebath`
+    Homebrew: `brew install --cask lotekrelay/tap/icebath`
+    Scoop: `scoop bucket add lotekrelay https://github.com/lotekrelay/scoop-bucket && scoop install lotekrelay/icebath`
     AUR: `paru -S icebath-bin`
     The deb, rpm, apk, and Arch packages are below.
     {{ end }}
 
-    Run `icebath` to start the icebath server. It takes no arguments and listens on `127.0.0.1:7433` unless its `server.address` setting gives another address. Your icebath client connects to it, a Go program through the `github.com/nickheyer/icebath/v2` package, and any other program through the protos in `proto/icebath`, as the README describes.
+    Run `icebath` to start the icebath server. It takes no arguments and listens on `127.0.0.1:7433` unless its `server.address` setting gives another address. Your icebath client connects to it, a Go program through the `github.com/lotekrelay/icebath/v2` package, and any other program through the protos in `proto/icebath`, as the README describes.
   footer: |
     ## Verifying a download
 
@@ -129,7 +129,7 @@ release:
     sha256sum --ignore-missing -c checksums.txt
     ```
 
-    Container images use the same key: `cosign verify --key release.pub ghcr.io/nickheyer/icebath:{{ .Version }}`.
+    Container images use the same key: `cosign verify --key release.pub ghcr.io/lotekrelay/icebath:{{ .Version }}`.
 
 # Linux packages
 nfpms:
@@ -210,7 +210,7 @@ dockers_v2:
   - id: image
     ids: [full]
     dockerfile: Dockerfile
-    images: [ghcr.io/nickheyer/icebath]
+    images: [ghcr.io/lotekrelay/icebath]
     tags:
       - "{{ .Version }}"
       - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
@@ -259,7 +259,7 @@ homebrew_casks:
     license: MIT
     skip_upload: auto
     commit_author:
-      name: nickheyer
+      name: lotekrelay
       email: nick@heyer.app
     hooks:
       post:
@@ -268,11 +268,11 @@ homebrew_casks:
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/icebath"]
           end
     repository:
-      owner: nickheyer
+      owner: lotekrelay
       name: homebrew-tap
       branch: main
       git:
-        url: git@github.com:nickheyer/homebrew-tap.git
+        url: git@github.com:lotekrelay/homebrew-tap.git
         private_key: "{{ .Env.HOMEBREW_TAP_KEY }}"
 
 # Scoop manifest (stable releases only).
@@ -284,14 +284,14 @@ scoops:
     license: MIT
     skip_upload: auto
     commit_author:
-      name: nickheyer
+      name: lotekrelay
       email: nick@heyer.app
     repository:
-      owner: nickheyer
+      owner: lotekrelay
       name: scoop-bucket
       branch: main
       git:
-        url: git@github.com:nickheyer/scoop-bucket.git
+        url: git@github.com:lotekrelay/scoop-bucket.git
         private_key: "{{ .Env.SCOOP_BUCKET_KEY }}"
 
 # AUR binary package (stable releases only).
@@ -309,11 +309,11 @@ aurs:
     private_key: "{{ .Env.AUR_KEY }}"
     git_url: ssh://aur@aur.archlinux.org/icebath-bin.git
     commit_author:
-      name: nickheyer
+      name: lotekrelay
       email: nick@heyer.app
     package: |-
       install -Dm755 ./icebath "${pkgdir}/usr/lib/icebath/icebath"
-      printf 'method=pacman\npackage=icebath-bin\nrepository=https://github.com/nickheyer/icebath\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.icebath-install"
+      printf 'method=pacman\npackage=icebath-bin\nrepository=https://github.com/lotekrelay/icebath\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.icebath-install"
       install -dm755 "${pkgdir}/usr/bin"
       ln -s /usr/lib/icebath/icebath "${pkgdir}/usr/bin/icebath"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"
@@ -334,7 +334,7 @@ aur_sources:
     private_key: "{{ .Env.AUR_KEY }}"
     git_url: ssh://aur@aur.archlinux.org/icebath.git
     commit_author:
-      name: nickheyer
+      name: lotekrelay
       email: nick@heyer.app
     prepare: |-
       go mod download
@@ -344,10 +344,10 @@ aur_sources:
       export CGO_CXXFLAGS="${CXXFLAGS}"
       export CGO_LDFLAGS="${LDFLAGS}"
       export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
-      go build -tags goolm -o icebath -ldflags="-linkmode=external -X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v${pkgver},{{ .FullCommit }},{{ .CommitDate }}," ./cmd/icebath
+      go build -tags goolm -o icebath -ldflags="-linkmode=external -X github.com/lotekrelay/icebath/v2/internal/install.built=icebath-build,v${pkgver},{{ .FullCommit }},{{ .CommitDate }}," ./cmd/icebath
     package: |-
       install -Dm755 ./icebath "${pkgdir}/usr/lib/icebath/icebath"
-      printf 'method=pacman\npackage=icebath\nrepository=https://github.com/nickheyer/icebath\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.icebath-install"
+      printf 'method=pacman\npackage=icebath\nrepository=https://github.com/lotekrelay/icebath\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/icebath/.icebath-install"
       install -dm755 "${pkgdir}/usr/bin"
       ln -s /usr/lib/icebath/icebath "${pkgdir}/usr/bin/icebath"
       install -Dm644 ./LICENSE "${pkgdir}/usr/share/licenses/icebath/LICENSE"

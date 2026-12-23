@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mediacache"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mediacache"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // System and home directories excluded from host delivery in addition to credential locations (config.Secrets), since user config

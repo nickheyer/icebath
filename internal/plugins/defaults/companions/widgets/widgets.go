@@ -1,12 +1,12 @@
 package widgets
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/doctor"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/extensions"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/service"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/companions/widgets/status"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/extensions"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/service"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/companions/widgets/status"
 )
 
 func Register(registries *plugins.Registries) {

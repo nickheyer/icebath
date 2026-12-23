@@ -18,8 +18,8 @@ import (
 	"maunium.net/go/mautrix/id"
 	"maunium.net/go/mautrix/sqlstatestore"
 
-	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	matrixconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Wait durations for Megolm room keys: short initial wait before requesting keys, then extended wait.

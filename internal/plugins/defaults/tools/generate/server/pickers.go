@@ -5,10 +5,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
-	generatev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/generate/v1"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	generationconfig "github.com/lotekrelay/icebath/v2/internal/generation/config"
+	generatev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/generate/v1"
 )
 
 // Pickers lists the image models and the video models of the generation services.

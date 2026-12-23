@@ -5,12 +5,12 @@ import (
 
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/acp"
-	acpconfig "github.com/nickheyer/icebath/v2/internal/acp/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/internal/acp"
+	acpconfig "github.com/lotekrelay/icebath/v2/internal/acp/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Editor option ID for file edit approval policy.

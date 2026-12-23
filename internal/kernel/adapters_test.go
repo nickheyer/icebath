@@ -8,7 +8,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // TestErrorLinesPrintSafely verifies that FormatErrors strips escape sequences, control characters, and Unicode TAG characters, converts

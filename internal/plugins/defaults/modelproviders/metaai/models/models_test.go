@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/models"
 )
 
 // Read sets Trains only when a boolean input-training field says so.

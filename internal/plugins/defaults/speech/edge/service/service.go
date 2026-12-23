@@ -12,14 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/languages"
-	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/edge/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/edge/edgetts"
-	"github.com/nickheyer/icebath/v2/internal/speech"
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/internal/speech/listing"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/languages"
+	languagesconfig "github.com/lotekrelay/icebath/v2/internal/languages/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/edge/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/speech/edge/edgetts"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech/listing"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // deadline is the timeout for a single Edge synthesis request.

@@ -1,8 +1,8 @@
 package kilocode
 
 import (
-	kilocodeconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	kilocodeconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/kilocode/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct{}

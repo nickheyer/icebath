@@ -9,10 +9,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	githubcopilotconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/config"
-	copilotcredentials "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	githubcopilotconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/config"
+	copilotcredentials "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/githubcopilot/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 const timeout = 8 * time.Second

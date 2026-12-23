@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // Unknown is the empty key used to group sessions without a model or source; its table cells render blank.

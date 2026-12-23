@@ -14,8 +14,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cast"
 
-	"github.com/nickheyer/icebath/v2/internal/config/credential"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config/credential"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Mask displayed for a stored secret. Writers preserve the existing secret instead of overwriting it.

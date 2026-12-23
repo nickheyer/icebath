@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
-	uninstallconfig "github.com/nickheyer/icebath/v2/internal/uninstall/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
+	uninstallconfig "github.com/lotekrelay/icebath/v2/internal/uninstall/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // look is the polling interval when waiting for target processes to exit.

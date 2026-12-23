@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // TestProxyOnlyNetworkArgsAndEnv verifies proxy-only network flags and gateway/forwarder proxy variables when Required is on,

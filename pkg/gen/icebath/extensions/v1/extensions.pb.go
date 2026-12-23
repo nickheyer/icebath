@@ -7,8 +7,8 @@
 package extensionsv1
 
 import (
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	structpb "google.golang.org/protobuf/types/known/structpb"
@@ -7870,8 +7870,8 @@ const file_icebath_extensions_v1_extensions_proto_rawDesc = "" +
 	"\x06Events\x12$.icebath.extensions.v1.EventsRequest\x1a%.icebath.extensions.v1.ExtensionEvent\"\x03\x90\x02\x010\x01\x12d\n" +
 	"\bPresence\x12&.icebath.extensions.v1.PresenceRequest\x1a'.icebath.extensions.v1.PresenceResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12h\n" +
 	"\n" +
-	"Onboarding\x12(.icebath.extensions.v1.OnboardingRequest\x1a'.icebath.extensions.v1.PresenceResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xee\x01\n" +
-	"\x19com.icebath.extensions.v1B\x0fExtensionsProtoP\x01ZJgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
+	"Onboarding\x12(.icebath.extensions.v1.OnboardingRequest\x1a'.icebath.extensions.v1.PresenceResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xef\x01\n" +
+	"\x19com.icebath.extensions.v1B\x0fExtensionsProtoP\x01ZKgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/v1;extensionsv1\xa2\x02\x03IEX\xaa\x02\x15Icebath.Extensions.V1\xca\x02\x15Icebath\\Extensions\\V1\xe2\x02!Icebath\\Extensions\\V1\\GPBMetadata\xea\x02\x17Icebath::Extensions::V1b\x06proto3"
 
 var (
 	file_icebath_extensions_v1_extensions_proto_rawDescOnce sync.Once

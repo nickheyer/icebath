@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/kernel"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/internal/kernel"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 // EventKind says what an Event reports.

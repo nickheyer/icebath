@@ -11,9 +11,9 @@ import (
 	"github.com/daytona/clients/sdk-go/pkg/daytona"
 	sdkerrors "github.com/daytona/clients/sdk-go/pkg/errors"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Labels applied to icebath-managed Daytona sandboxes: the task, the profile on this computer that made the sandbox (terminal.ProfileTag)

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	generationconfig "github.com/nickheyer/icebath/v2/internal/generation/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	generationconfig "github.com/lotekrelay/icebath/v2/internal/generation/config"
 )
 
 // painter is a test image service.

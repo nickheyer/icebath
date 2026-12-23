@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	terminalv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/terminal/v1"
+	terminalv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/terminal/v1"
 )
 
 // TestASudoAnswerSentAgainIsTakenOnce verifies that a sudo password sent again with the same request ID gets the first answer and reaches

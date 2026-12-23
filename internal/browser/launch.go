@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Launch configures a local Chromium launch for an external feature.

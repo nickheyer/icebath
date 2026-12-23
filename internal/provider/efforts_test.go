@@ -3,7 +3,7 @@ package provider_test
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // TestPerModelEfforts checks effort parsing and per-model override matching (exact ID, case-insensitive ID, and suffix after the last slash).

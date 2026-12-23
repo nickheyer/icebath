@@ -9,7 +9,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	devicev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/device/v1"
+	devicev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/device/v1"
 )
 
 // NotRunPrefix opens the output of an exec the user's computer never ran (refused, no grant, nothing answered). A process's own output

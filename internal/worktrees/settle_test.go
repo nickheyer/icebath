@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // TestSettleKeepsABranchItsTreeLeft verifies Settle preserves a worktree's branch when the worktree detached onto main while the branch

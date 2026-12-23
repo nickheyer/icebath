@@ -1,6 +1,6 @@
 package sessions
 
-import "github.com/nickheyer/icebath/v2/internal/sessions"
+import "github.com/lotekrelay/icebath/v2/internal/sessions"
 
 // Capabilities returns the declared capability flags for the SQLite store without touching disk or configuration,
 // returning identical values before Open, while open, and after LetGo.

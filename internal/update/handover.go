@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	processes "github.com/nickheyer/icebath/v2/internal/running"
-	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	processes "github.com/lotekrelay/icebath/v2/internal/running"
+	updatesconfig "github.com/lotekrelay/icebath/v2/internal/update/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // stepStart identifies the user action of starting again a server the update stopped, which no restart of the fleet discharges.

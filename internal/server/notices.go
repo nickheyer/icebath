@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
 )
 
 // noticesKept is the maximum number of notices retained in memory.

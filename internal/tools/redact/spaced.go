@@ -9,7 +9,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 	"golang.org/x/text/cases"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Spaced config assignment redaction ("key = value") for INI and TOML files.

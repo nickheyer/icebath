@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
 // Verify every route an agent command has to the server running it is refused with what it would do, and that a near miss of each
@@ -84,9 +84,9 @@ func TestTheGuardRefusesEveryRouteAnAgentCommandHas(t *testing.T) {
 		{"env ICEBATH_HOME=/tmp/x icebath", TargetStart, "env | grep ICEBATH_HOME"},
 		{"icebath curator unlock locked-skill", TargetStart, "/srv/icebath/bin/backup"},
 		{"go run ./cmd/icebath", TargetStart, "go build -o icebath ./cmd/icebath"},
-		{"go run github.com/nickheyer/icebath/v2/cmd/icebath@latest", TargetStart, "go test ./..."},
-		{"docker run -d ghcr.io/nickheyer/icebath:latest", TargetStart, "docker run -v icebath:/data alpine"},
-		{"docker run --rm -v /srv/icebath:/data ghcr.io/nickheyer/icebath", TargetStart, "docker run --name icebath -v /srv/icebath:/data alpine"},
+		{"go run github.com/lotekrelay/icebath/v2/cmd/icebath@latest", TargetStart, "go test ./..."},
+		{"docker run -d ghcr.io/lotekrelay/icebath:latest", TargetStart, "docker run -v icebath:/data alpine"},
+		{"docker run --rm -v /srv/icebath:/data ghcr.io/lotekrelay/icebath", TargetStart, "docker run --name icebath -v /srv/icebath:/data alpine"},
 		{"work", TargetStart, "tool --version"},
 		{"fast --profile work", TargetStart, "notes"},
 		// Calls of the protected routes of the server, from every kind of client and however the path is spelled.

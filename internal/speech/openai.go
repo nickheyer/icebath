@@ -22,8 +22,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // OpenAI calls OpenAI-compatible audio endpoints with SDK-style retries and timeouts.

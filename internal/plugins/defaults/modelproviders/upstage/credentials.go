@@ -1,8 +1,8 @@
 package upstage
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	upstageconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/upstage/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	upstageconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/upstage/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

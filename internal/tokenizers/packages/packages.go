@@ -1,9 +1,9 @@
 package packages
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/tokenizers"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/tokenizers"
 )
 
 // kept exposes cached tokenizers to the package manager so users can inspect, verify, and remove them.

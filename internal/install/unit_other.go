@@ -6,7 +6,7 @@ import (
 	"context"
 	"os/exec"
 
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 func serviceCommand(ctx context.Context, argv ...string) *exec.Cmd {

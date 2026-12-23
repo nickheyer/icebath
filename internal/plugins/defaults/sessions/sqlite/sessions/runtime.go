@@ -3,7 +3,7 @@ package sessions
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
 )
 
 // runtimes implements authority.Runtime by delegating each operation to the matching *store method.

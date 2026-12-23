@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // declared registers synthetic kinds whose Endpoints cover every declaration shape: exact hosts, domains, path endings, a host narrowed by

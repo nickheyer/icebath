@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
 )
 
 // now is the fixed reference timestamp used across insights tests.

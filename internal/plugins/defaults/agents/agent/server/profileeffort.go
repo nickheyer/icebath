@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
 )
 
 // SetProfileEffort sets the reasoning effort new sessions of the profile start with, or clears it, and lets session id follow the

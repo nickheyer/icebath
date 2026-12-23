@@ -7,7 +7,7 @@
 package diskcleanupv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1337,8 +1337,8 @@ const file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDesc = "" +
 	"\x05Track\x12,.icebath.plugins.diskcleanup.v1.TrackRequest\x1a-.icebath.plugins.diskcleanup.v1.TrackResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12p\n" +
 	"\x06Forget\x12-.icebath.plugins.diskcleanup.v1.ForgetRequest\x1a..icebath.plugins.diskcleanup.v1.ForgetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12m\n" +
 	"\x06Delete\x12-.icebath.plugins.diskcleanup.v1.DeleteRequest\x1a+.icebath.plugins.diskcleanup.v1.RunResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12s\n" +
-	"\aCommand\x12..icebath.plugins.diskcleanup.v1.CommandRequest\x1a/.icebath.plugins.diskcleanup.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa7\x02\n" +
-	"\"com.icebath.plugins.diskcleanup.v1B\x10DiskcleanupProtoP\x01ZTgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/diskcleanup/v1;diskcleanupv1\xa2\x02\x03IPD\xaa\x02\x1eIcebath.Plugins.Diskcleanup.V1\xca\x02\x1eIcebath\\Plugins\\Diskcleanup\\V1\xe2\x02*Icebath\\Plugins\\Diskcleanup\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Diskcleanup::V1b\x06proto3"
+	"\aCommand\x12..icebath.plugins.diskcleanup.v1.CommandRequest\x1a/.icebath.plugins.diskcleanup.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xa8\x02\n" +
+	"\"com.icebath.plugins.diskcleanup.v1B\x10DiskcleanupProtoP\x01ZUgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/diskcleanup/v1;diskcleanupv1\xa2\x02\x03IPD\xaa\x02\x1eIcebath.Plugins.Diskcleanup.V1\xca\x02\x1eIcebath\\Plugins\\Diskcleanup\\V1\xe2\x02*Icebath\\Plugins\\Diskcleanup\\V1\\GPBMetadata\xea\x02!Icebath::Plugins::Diskcleanup::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_diskcleanup_v1_diskcleanup_proto_rawDescOnce sync.Once

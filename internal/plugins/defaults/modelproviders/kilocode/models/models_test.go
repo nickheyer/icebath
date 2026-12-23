@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/models"
 )
 
 func items(t *testing.T, raw string) []any {

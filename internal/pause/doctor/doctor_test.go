@@ -9,13 +9,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/pause"
-	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/server/servertest"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/pause"
+	pauseconfig "github.com/lotekrelay/icebath/v2/internal/pause/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server/servertest"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestDoctorFixLiftsTheEmergencyStopOnlyForWhoeverUnpauseLetsLiftIt verifies that the repair /doctor fix and DoctorService.Run offer

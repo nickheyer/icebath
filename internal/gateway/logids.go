@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // saltFile names the file under the icebath folder that keeps the key log digests are made with.

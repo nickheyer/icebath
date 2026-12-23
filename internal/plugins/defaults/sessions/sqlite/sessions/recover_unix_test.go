@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // Partial recovery from an unreadable schema rebuilds rows from raw pages via sqlite3 .recover.

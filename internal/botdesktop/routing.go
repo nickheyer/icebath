@@ -3,8 +3,8 @@ package botdesktop
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // Variables a running local desktop gives the agent's commands so the GUI programs they start open on its screen. The desktop's XDG

@@ -5,10 +5,10 @@ import (
 	"slices"
 	"testing"
 
-	agentfailure "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/failure"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/ladder"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	agentfailure "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/failure"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/ladder"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
 )
 
 // storedResult settles a synthetic turn exit and returns the stored turn result alongside the end report.

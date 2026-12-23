@@ -1,8 +1,8 @@
 package monitoring
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	agenttools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/tools"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	agenttools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/tools"
 )
 
 // Event name for folder instruction hint delivery.

@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"time"
 
-	kanbanconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/config"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	kanbanconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Task lifecycle statuses. The first eight are the board columns.

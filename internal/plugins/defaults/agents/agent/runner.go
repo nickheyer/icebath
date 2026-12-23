@@ -1,8 +1,8 @@
 package agent
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/server"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 // registerRunner registers the agent as the runner for non-interactive jobs and /bg background tasks.

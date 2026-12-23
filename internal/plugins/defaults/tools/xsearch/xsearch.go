@@ -1,10 +1,10 @@
 package xsearch
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/xsearch/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/xsearch/tools"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/xsearch/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/xsearch/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/xai/hosted"
 )
 
 func Register(registries *plugins.Registries) {

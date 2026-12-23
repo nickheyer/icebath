@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	meetconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
-	"github.com/nickheyer/icebath/v2/internal/speech"
+	meetconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/googlemeet/config"
+	"github.com/lotekrelay/icebath/v2/internal/speech"
 )
 
 // Maximum audio payload bytes passed to the page per evaluation.

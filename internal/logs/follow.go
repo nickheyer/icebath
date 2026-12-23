@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/logx"
+	"github.com/lotekrelay/icebath/v2/pkg/logx"
 )
 
 // Point is where a follow of one log path goes on: a byte offset in a file of the path's rotation chain, which is the file at the path and

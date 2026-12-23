@@ -7,11 +7,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	xaiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/config"
-	xaigenerate "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/xai/generate"
-	"github.com/nickheyer/icebath/v2/internal/tools"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	xaiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/xai/config"
+	xaigenerate "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/xai/generate"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Tool names for xAI video editing and extension.

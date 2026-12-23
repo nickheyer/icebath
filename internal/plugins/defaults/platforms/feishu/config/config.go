@@ -1,6 +1,6 @@
 package config
 
-import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
+import gatewayconfig "github.com/lotekrelay/icebath/v2/internal/gateway/config"
 
 // Name is the platform identifier recorded on Feishu sessions.
 const Name = "feishu"

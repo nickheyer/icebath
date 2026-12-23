@@ -1,8 +1,8 @@
 package stepfun
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	stepfunconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/stepfun/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	stepfunconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/stepfun/config"
 )
 
 func registerCredentials(registry *credentials.Registry) {

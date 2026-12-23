@@ -3,8 +3,8 @@ package server
 import (
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	agentconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/config"
 )
 
 // NeedsModel reports whether a new run under settings needs a model of its own: not while a mixture answers every reply, which is

@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Hold takes the store lock of cfg's profile, waiting for it as long as a checkpoint operation waits for another (LockWait), and returns

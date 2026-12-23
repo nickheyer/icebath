@@ -1,11 +1,11 @@
 package verify
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/tools"
 )
 
 func Register(registries *plugins.Registries) {

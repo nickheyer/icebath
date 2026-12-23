@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	apiconfig "github.com/nickheyer/icebath/v2/internal/api/config"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/doctor"
-	"github.com/nickheyer/icebath/v2/internal/msgraph"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	apiconfig "github.com/lotekrelay/icebath/v2/internal/api/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/doctor"
+	"github.com/lotekrelay/icebath/v2/internal/msgraph"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // reachLimit caps how long connectivity checks wait for Microsoft and the webhook URL.

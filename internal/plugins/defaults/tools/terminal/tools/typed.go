@@ -9,8 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	lex "github.com/nickheyer/icebath/v2/internal/approvals/shell"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	lex "github.com/lotekrelay/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Line-editing simulation for background process stdin. Models emacs-mode editing (readline, zle, fish, PSReadLine, cmd),

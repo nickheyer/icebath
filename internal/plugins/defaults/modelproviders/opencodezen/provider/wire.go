@@ -3,8 +3,8 @@ package provider
 import (
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // keyHeaders specifies x-api-key authentication for OpenCode's Anthropic Messages endpoint, built on first use.

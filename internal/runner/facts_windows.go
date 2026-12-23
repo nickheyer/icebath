@@ -5,7 +5,7 @@ package runner
 import (
 	"os"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // factsOf returns metadata for the regular file at path (following symlinks), or false if missing or not a regular file. Windows does not

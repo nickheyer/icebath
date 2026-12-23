@@ -4,8 +4,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // prepareTools prepares request tool definitions by aliasing reserved names and simplifying schemas after model schema refusals.

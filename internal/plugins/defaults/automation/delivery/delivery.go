@@ -1,8 +1,8 @@
 package delivery
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/delivery/runner"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/delivery/runner"
 )
 
 // Register adds built-in result delivery targets (session note, notice to the profile's clients, file, webhook, and GitHub pull request

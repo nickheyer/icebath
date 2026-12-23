@@ -9,9 +9,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	minimaxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/minimax/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	minimaxconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/minimax/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 const (

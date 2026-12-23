@@ -1,8 +1,8 @@
 package provider
 
 import (
-	kimicodingconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	kimicodingconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/kimicoding/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 type specs struct{}
@@ -27,7 +27,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{kimicodingconfig.GlobalAPIKeyEnv, kimicodingconfig.GlobalCodingAPIKeyEnv},
 		Aliases:            []string{"kimi", "moonshot"},
-		Headers:            map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent", "User-Agent": provider.UserAgent("IcebathAgent"), "Accept-Encoding": "gzip"},
+		Headers:            map[string]string{"HTTP-Referer": "https://github.com/lotekrelay/icebath", "X-Title": "Icebath Agent", "User-Agent": provider.UserAgent("IcebathAgent"), "Accept-Encoding": "gzip"},
 		VisionToolMessages: true,
 		OmitTemperature:    true,
 		DefaultMaxTokens:   32000,
@@ -49,7 +49,7 @@ func (specs) Specs() []provider.Spec {
 		Auth:               provider.AuthAPIKey,
 		KeyEnv:             []string{kimicodingconfig.CNAPIKeyEnv},
 		Aliases:            []string{"kimi-cn", "moonshot-cn"},
-		Headers:            map[string]string{"HTTP-Referer": "https://github.com/nickheyer/icebath", "X-Title": "Icebath Agent", "User-Agent": provider.UserAgent("IcebathAgent"), "Accept-Encoding": "gzip"},
+		Headers:            map[string]string{"HTTP-Referer": "https://github.com/lotekrelay/icebath", "X-Title": "Icebath Agent", "User-Agent": provider.UserAgent("IcebathAgent"), "Accept-Encoding": "gzip"},
 		VisionToolMessages: true,
 		OmitTemperature:    true,
 		DefaultMaxTokens:   32000,

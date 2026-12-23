@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // File is a multi-process append-only log file that rotates when a write would exceed its size limit. Rotated backups are numbered .1

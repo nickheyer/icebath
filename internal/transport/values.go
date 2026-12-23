@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Text returns v as a string, or empty if v is not a string.

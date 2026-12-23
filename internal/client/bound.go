@@ -10,8 +10,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 )
 
 // Pinger checks within ctx whether the server behind conn answers. Without one, quiet streams rely on transport keepalives alone.

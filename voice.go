@@ -16,14 +16,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	speechvoice "github.com/nickheyer/icebath/v2/internal/speech/voice"
-	"github.com/nickheyer/icebath/v2/pkg/audio"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
-	speechv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/vad"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	speechvoice "github.com/lotekrelay/icebath/v2/internal/speech/voice"
+	"github.com/lotekrelay/icebath/v2/pkg/audio"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
+	speechv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/vad"
 )
 
 // The waits of the voice helpers, which a program changes through their options.

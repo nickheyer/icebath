@@ -6,7 +6,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	configv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1"
+	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
 )
 
 // TestTextThatIsNoDurationIsRefused verifies that a duration setting refuses text that is neither a duration nor a ${NAME} reference:

@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	agentsummary "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/summary/turns"
-	"github.com/nickheyer/icebath/v2/internal/sessions"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	agentsummary "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/summary"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/summary/turns"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // charge accumulates token usage and cost for the next stored assistant reply.

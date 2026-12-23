@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	braveconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/brave/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	braveconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/brave/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
 )
 
 const endpoint = "https://api.search.brave.com/res/v1/web/search"

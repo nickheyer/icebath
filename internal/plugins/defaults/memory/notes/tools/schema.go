@@ -4,7 +4,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/memory"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
 )
 
 const description = "Save lasting facts to memory, included at the start of every later session. Memory is included in every turn, so keep " +

@@ -9,11 +9,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/generation/shape"
-	kreaconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/generators/krea/config"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/generation/shape"
+	kreaconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/generators/krea/config"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // imageTakes returns supported edit capabilities, controls, arguments, and upscale factors from the active model schema.

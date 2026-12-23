@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // TestCapabilitiesMatchTheWire verifies Capabilities matches sessionsv1.Capabilities field-for-field.

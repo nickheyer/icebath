@@ -7,7 +7,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Lowercase substring patterns and error codes the failure classifier matches on every route. Each is wording of the request formats or

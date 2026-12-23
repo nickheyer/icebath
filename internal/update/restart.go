@@ -10,9 +10,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/launch"
-	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
+	updatesconfig "github.com/lotekrelay/icebath/v2/internal/update/config"
 )
 
 const (

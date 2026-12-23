@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 )
 
 // Every value loses control characters below space, DEL, and Unicode line breaks; non-credentials retain other C1 controls and invalid UTF-8 bytes.

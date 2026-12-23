@@ -4,7 +4,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions"
 )
 
 // movedAway notifies a chat when its linked session moves to another profile.

@@ -16,11 +16,11 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/peers"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	peersv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1/peersv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/peers"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	peersv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1/peersv1connect"
 )
 
 // remote serves the runs API of another icebath server: POST /v1/runs starts run_1, GET /v1/runs/run_1 answers its status, and GET

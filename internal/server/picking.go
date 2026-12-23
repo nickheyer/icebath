@@ -1,6 +1,6 @@
 package server
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Picking is a registrant whose feature owns picker kinds and lists their choices for ConfigService.Options.
 type Picking interface {

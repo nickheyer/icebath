@@ -1,9 +1,9 @@
 package monitoring
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/server"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/reach"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/agents/agent/server"
 )
 
 // Event name for user-initiated model switches.

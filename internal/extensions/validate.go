@@ -20,21 +20,21 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	"github.com/nickheyer/icebath/v2/internal/extensions/manifests"
-	"github.com/nickheyer/icebath/v2/internal/extensions/packs"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/pkg/extensionsdk/wire"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
-	extensionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	"github.com/lotekrelay/icebath/v2/internal/extensions/manifests"
+	"github.com/lotekrelay/icebath/v2/internal/extensions/packs"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/pkg/extensionsdk/wire"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	extensionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Go module path required by Go extensions using the extensionsdk.
-const sdkModule = "github.com/nickheyer/icebath/v2"
+const sdkModule = "github.com/lotekrelay/icebath/v2"
 
 // Report summarizes validation findings for an extension directory or pack file.
 type Report struct {

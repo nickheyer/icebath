@@ -14,15 +14,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	extensionsconfig "github.com/nickheyer/icebath/v2/internal/extensions/config"
-	extensionspackages "github.com/nickheyer/icebath/v2/internal/extensions/packages"
-	"github.com/nickheyer/icebath/v2/internal/git"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/skills"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	extensionsconfig "github.com/lotekrelay/icebath/v2/internal/extensions/config"
+	extensionspackages "github.com/lotekrelay/icebath/v2/internal/extensions/packages"
+	"github.com/lotekrelay/icebath/v2/internal/git"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/skills"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Expiration lifetimes for pending install reviews and orphaned cache staging/replaced folders.
@@ -31,7 +31,7 @@ const (
 	leftLife   = 24 * time.Hour
 )
 
-// GitHub owner/repository shorthand, such as nickheyer/clock-widget.
+// GitHub owner/repository shorthand, such as lotekrelay/clock-widget.
 var shorthand = lazyRegexp(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
 // Review summarizes a staged extension source before installation.

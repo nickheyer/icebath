@@ -7,7 +7,7 @@
 package spotifyv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1374,8 +1374,8 @@ const file_icebath_plugins_spotify_v1_spotify_proto_rawDesc = "" +
 	"\x05Paste\x12(.icebath.plugins.spotify.v1.PasteRequest\x1a).icebath.plugins.spotify.v1.PasteResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12v\n" +
 	"\fCancelSignIn\x12/.icebath.plugins.spotify.v1.CancelSignInRequest\x1a0.icebath.plugins.spotify.v1.CancelSignInResponse\"\x03\x90\x02\x02\x12k\n" +
 	"\aSignOut\x12*.icebath.plugins.spotify.v1.SignOutRequest\x1a+.icebath.plugins.spotify.v1.SignOutResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
-	"\aCommand\x12*.icebath.plugins.spotify.v1.CommandRequest\x1a+.icebath.plugins.spotify.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x87\x02\n" +
-	"\x1ecom.icebath.plugins.spotify.v1B\fSpotifyProtoP\x01ZLgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/spotify/v1;spotifyv1\xa2\x02\x03IPS\xaa\x02\x1aIcebath.Plugins.Spotify.V1\xca\x02\x1aIcebath\\Plugins\\Spotify\\V1\xe2\x02&Icebath\\Plugins\\Spotify\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Spotify::V1b\x06proto3"
+	"\aCommand\x12*.icebath.plugins.spotify.v1.CommandRequest\x1a+.icebath.plugins.spotify.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x88\x02\n" +
+	"\x1ecom.icebath.plugins.spotify.v1B\fSpotifyProtoP\x01ZMgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/spotify/v1;spotifyv1\xa2\x02\x03IPS\xaa\x02\x1aIcebath.Plugins.Spotify.V1\xca\x02\x1aIcebath\\Plugins\\Spotify\\V1\xe2\x02&Icebath\\Plugins\\Spotify\\V1\\GPBMetadata\xea\x02\x1dIcebath::Plugins::Spotify::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_spotify_v1_spotify_proto_rawDescOnce sync.Once

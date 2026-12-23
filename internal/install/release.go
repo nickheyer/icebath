@@ -16,7 +16,7 @@ import (
 )
 
 // Repository is the upstream GitHub URL for icebath releases.
-const Repository = "https://github.com/nickheyer/icebath"
+const Repository = "https://github.com/lotekrelay/icebath"
 
 // Checksums is the release asset filename containing SHA-256 digests.
 const Checksums = "checksums.txt"

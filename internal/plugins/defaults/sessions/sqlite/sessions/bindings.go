@@ -6,7 +6,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
 )
 
 // bindings implements receipted binding management over session_receipts, session_receipt_segments, history_controls,

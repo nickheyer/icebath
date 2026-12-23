@@ -162,7 +162,7 @@ footer .v { color: var(--red); }
 
   <div class="label">package managers</div>
   <ul class="pm">
-    <li><span class="name">homebrew<small>macos linux</small></span><pre>brew install --cask nickheyer/tap/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">homebrew<small>macos linux</small></span><pre>brew install --cask lotekrelay/tap/icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">apt<small>debian ubuntu</small></span><pre>sudo install -dm755 /etc/apt/keyrings
 curl -fsSL https://icebath.app/keys/icebath.gpg | sudo tee /etc/apt/keyrings/icebath.gpg > /dev/null
 echo "deb [signed-by=/etc/apt/keyrings/icebath.gpg] https://icebath.app/apt stable main" | sudo tee /etc/apt/sources.list.d/icebath.list
@@ -173,15 +173,15 @@ sudo dnf install icebath</pre><button class="copy">copy</button></li>
 echo https://icebath.app/apk >> /etc/apk/repositories
 apk add icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">aur<small>arch</small></span><pre>yay -S icebath-bin</pre><button class="copy">copy</button></li>
-    <li><span class="name">nix<small>nixos nix</small></span><pre>nix profile add github:nickheyer/icebath</pre><button class="copy">copy</button></li>
-    <li><span class="name">winget<small>windows</small></span><pre>winget install nickheyer.icebath</pre><button class="copy">copy</button></li>
-    <li><span class="name">scoop<small>windows</small></span><pre>scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket
-scoop install nickheyer/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">nix<small>nixos nix</small></span><pre>nix profile add github:lotekrelay/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">winget<small>windows</small></span><pre>winget install lotekrelay.icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">scoop<small>windows</small></span><pre>scoop bucket add lotekrelay https://github.com/lotekrelay/scoop-bucket
+scoop install lotekrelay/icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">chocolatey<small>windows</small></span><pre>choco install icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">pipx<small>python</small></span><pre>pipx install icebath-server</pre><button class="copy">copy</button></li>
-    <li><span class="name">go<small>source</small></span><pre>go install -tags goolm github.com/nickheyer/icebath/v2/cmd/icebath@latest</pre><button class="copy">copy</button></li>
-    <li><span class="name">mise<small>any</small></span><pre>mise use -g github:nickheyer/icebath</pre><button class="copy">copy</button></li>
-    <li><span class="name">docker<small>container</small></span><pre>docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=&lt;password&gt; -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.config/icebath:/opt/data ghcr.io/nickheyer/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">go<small>source</small></span><pre>go install -tags goolm github.com/lotekrelay/icebath/v2/cmd/icebath@latest</pre><button class="copy">copy</button></li>
+    <li><span class="name">mise<small>any</small></span><pre>mise use -g github:lotekrelay/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">docker<small>container</small></span><pre>docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=&lt;password&gt; -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.config/icebath:/opt/data ghcr.io/lotekrelay/icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">termux<small>android</small></span><pre>pkg install -y openssl-tool && curl -fsSL https://icebath.app | sh</pre><button class="copy">copy</button></li>
   </ul>
 
@@ -190,24 +190,24 @@ scoop install nickheyer/icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">server<small>no arguments</small></span><pre>icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">headless<small>your password</small></span><pre>ICEBATH_SERVER_TOKEN=&lt;password&gt; icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">background<small>from a client</small></span><pre>/service install --start</pre><button class="copy">copy</button></li>
-    <li><span class="name">go<small>package</small></span><pre>go get github.com/nickheyer/icebath/v2</pre><button class="copy">copy</button></li>
-    <li><span class="name">protos<small>any language</small></span><pre>https://github.com/nickheyer/icebath/tree/main/proto/icebath</pre><button class="copy">copy</button></li>
+    <li><span class="name">go<small>package</small></span><pre>go get github.com/lotekrelay/icebath/v2</pre><button class="copy">copy</button></li>
+    <li><span class="name">protos<small>any language</small></span><pre>https://github.com/lotekrelay/icebath/tree/main/proto/icebath</pre><button class="copy">copy</button></li>
     <li><span class="name">uninstall<small>from a client</small></span><pre>/uninstall program</pre><button class="copy">copy</button></li>
   </ul>
-  <p class="about">The icebath program starts the icebath server for the settings folder that ICEBATH_HOME names, or the icebath folder in your user config folder. The server listens on 127.0.0.1:7433 unless its server.address setting gives another address. Your icebath client connects to it, a Go program runs or reaches a server through the icebath package, and a program in any other language calls the same typed Connect RPCs from the protos, or posts JSON to them over HTTP. A client on another computer sends the server password. /server shows it to a client on the server's computer, and when no client runs there, as in a container, you choose it with ICEBATH_SERVER_TOKEN in the server's environment. <a href="https://github.com/nickheyer/icebath#readme">The README</a> says how.</p>
+  <p class="about">The icebath program starts the icebath server for the settings folder that ICEBATH_HOME names, or the icebath folder in your user config folder. The server listens on 127.0.0.1:7433 unless its server.address setting gives another address. Your icebath client connects to it, a Go program runs or reaches a server through the icebath package, and a program in any other language calls the same typed Connect RPCs from the protos, or posts JSON to them over HTTP. A client on another computer sends the server password. /server shows it to a client on the server's computer, and when no client runs there, as in a container, you choose it with ICEBATH_SERVER_TOKEN in the server's environment. <a href="https://github.com/lotekrelay/icebath#readme">The README</a> says how.</p>
 
   <!-- signed -->
   <div class="label">verify</div>
   <ul class="pm">
-    <li><span class="name">openssl</span><pre>curl -fsSLO https://github.com/nickheyer/icebath/releases/latest/download/checksums.txt
-curl -fsSLO https://github.com/nickheyer/icebath/releases/latest/download/checksums.txt.sig
+    <li><span class="name">openssl</span><pre>curl -fsSLO https://github.com/lotekrelay/icebath/releases/latest/download/checksums.txt
+curl -fsSLO https://github.com/lotekrelay/icebath/releases/latest/download/checksums.txt.sig
 curl -fsSLO https://icebath.app/keys/release.pub
 openssl base64 -d -A -in checksums.txt.sig -out checksums.txt.der
 openssl dgst -sha256 -verify release.pub -signature checksums.txt.der checksums.txt
 sha256sum --check --ignore-missing checksums.txt</pre><button class="copy">copy</button></li>
     <li><span class="name">openssl<small>apt dnf apk</small></span><pre>apt download icebath || dnf download icebath || apk fetch icebath
-curl -fsSLO https://github.com/nickheyer/icebath/releases/latest/download/checksums.txt
-curl -fsSLO https://github.com/nickheyer/icebath/releases/latest/download/checksums.txt.sig
+curl -fsSLO https://github.com/lotekrelay/icebath/releases/latest/download/checksums.txt
+curl -fsSLO https://github.com/lotekrelay/icebath/releases/latest/download/checksums.txt.sig
 curl -fsSLO https://icebath.app/keys/release.pub
 openssl base64 -d -A -in checksums.txt.sig -out checksums.txt.der
 openssl dgst -sha256 -verify release.pub -signature checksums.txt.der checksums.txt
@@ -217,9 +217,9 @@ grep -F "$(sha256sum icebath[-_]* | cut -d ' ' -f 1)" checksums.txt</pre><button
 </main>
 
 <footer>
-  <a class="v" data-release href="https://github.com/nickheyer/icebath/releases/latest"><span data-version>latest</span></a>
-  <a href="https://github.com/nickheyer/icebath">github</a>
-  <a href="https://github.com/nickheyer/icebath/releases">releases</a>
+  <a class="v" data-release href="https://github.com/lotekrelay/icebath/releases/latest"><span data-version>latest</span></a>
+  <a href="https://github.com/lotekrelay/icebath">github</a>
+  <a href="https://github.com/lotekrelay/icebath/releases">releases</a>
   <a href="/install.sh">install.sh</a>
   <a href="/install.ps1">install.ps1</a>
   <a href="/install.cmd">install.cmd</a>

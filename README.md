@@ -32,7 +32,7 @@ program in any other language calls.
 You use it in two ways:
 
 - **The icebath program** takes no arguments and runs the icebath server.
-- **The Go package** `github.com/nickheyer/icebath/v2` runs the same server inside your own program, and gives your program a client
+- **The Go package** `github.com/lotekrelay/icebath/v2` runs the same server inside your own program, and gives your program a client
   for that server or for any other icebath server.
 
 ## Install
@@ -65,7 +65,7 @@ PATH yet, start it by the path the installer prints and send `/path setup --yes`
 Homebrew, on macOS and Linux:
 
 ```sh
-brew install --cask nickheyer/tap/icebath
+brew install --cask lotekrelay/tap/icebath
 ```
 
 Debian and Ubuntu:
@@ -94,29 +94,29 @@ apk add icebath
 
 Arch, from the AUR: `yay -S icebath-bin`, or `yay -S icebath` to build it from source.
 
-Nix: `nix profile add github:nickheyer/icebath`
+Nix: `nix profile add github:lotekrelay/icebath`
 
-WinGet: `winget install nickheyer.icebath`
+WinGet: `winget install lotekrelay.icebath`
 
 Scoop:
 
 ```powershell
-scoop bucket add nickheyer https://github.com/nickheyer/scoop-bucket
-scoop install nickheyer/icebath
+scoop bucket add lotekrelay https://github.com/lotekrelay/scoop-bucket
+scoop install lotekrelay/icebath
 ```
 
 Chocolatey: `choco install icebath`
 
 PyPI, with the program inside the wheel: `pipx install icebath-server` (or `uv tool install icebath-server`)
 
-mise: `mise use -g github:nickheyer/icebath`
+mise: `mise use -g github:lotekrelay/icebath`
 
-Go 1.27 or later: `go install -tags goolm github.com/nickheyer/icebath/v2/cmd/icebath@latest`
+Go 1.27 or later: `go install -tags goolm github.com/lotekrelay/icebath/v2/cmd/icebath@latest`
 
 ### Container
 
 ```sh
-docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=<password> -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.config/icebath:/opt/data ghcr.io/nickheyer/icebath
+docker run -d --name icebath -p 127.0.0.1:7433:7433 -e ICEBATH_SERVER_ADDRESS=0.0.0.0:7433 -e ICEBATH_SERVER_TOKEN=<password> -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) -v ~/.config/icebath:/opt/data ghcr.io/lotekrelay/icebath
 ```
 
 The image runs the icebath program with no arguments. Its settings folder is `/opt/data`, here your own `~/.config/icebath`.
@@ -141,7 +141,7 @@ the server password your clients send.
 ### From source
 
 ```sh
-git clone https://github.com/nickheyer/icebath
+git clone https://github.com/lotekrelay/icebath
 cd icebath
 ./setup-icebath.sh
 ```
@@ -224,9 +224,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nickheyer/icebath/v2"
-	serverv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
+	"github.com/lotekrelay/icebath/v2"
+	serverv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/server/v1/serverv1connect"
 )
 
 func main() {
@@ -262,7 +262,7 @@ Build it with `-tags goolm`, which the release builds use too. The package gives
   computer, or failing that an embedded server it starts, and moves between them while your program keeps one connection.
 
 `icebath.Main` is the icebath program itself: `cmd/icebath` is `func main() { icebath.Main() }`. The package comment in `icebath.go`
-and `go doc github.com/nickheyer/icebath/v2` cover events, waits, the window a client is, and what an embedded server leaves alone.
+and `go doc github.com/lotekrelay/icebath/v2` cover events, waits, the window a client is, and what an embedded server leaves alone.
 
 ### From any other language
 
@@ -297,7 +297,7 @@ input and output relays that host to the server with `Client.ServeMCP`.
 - **Install script, on Windows:** use Apps and Features, which removes the program, the background service that starts it, its profile
   launchers and the PATH entry, or send `/uninstall program` as above.
 - **Package managers:** `brew uninstall --cask icebath`, `sudo apt remove icebath`, `sudo dnf remove icebath`, `apk del icebath`,
-  `sudo pacman -R icebath-bin`, `nix profile remove icebath`, `winget uninstall --id nickheyer.icebath --exact`,
+  `sudo pacman -R icebath-bin`, `nix profile remove icebath`, `winget uninstall --id lotekrelay.icebath --exact`,
   `scoop uninstall icebath`, `choco uninstall icebath`, `pipx uninstall icebath-server`.
 - **Settings, sessions and keys** stay in the settings folder after the program goes. `/uninstall data` removes them and keeps the
   program, `/uninstall everything` removes both, and `@profile` limits either to the profiles you name. Send them before you remove the

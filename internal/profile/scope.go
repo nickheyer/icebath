@@ -3,8 +3,8 @@ package profile
 import (
 	"slices"
 
-	profileconfig "github.com/nickheyer/icebath/v2/internal/profile/config"
-	"github.com/nickheyer/icebath/v2/internal/running"
+	profileconfig "github.com/lotekrelay/icebath/v2/internal/profile/config"
+	"github.com/lotekrelay/icebath/v2/internal/running"
 )
 
 // Scope returns the only profile this process advertises, or empty when it lists every profile. A server started on a named profile

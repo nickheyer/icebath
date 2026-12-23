@@ -14,8 +14,8 @@
   },
   "routes": [{ "pattern": "icebath.app", "custom_domain": true }],
   "vars": {
-    "RELEASES": "https://github.com/nickheyer/icebath/releases/download",
-    "REPOSITORY": "https://github.com/nickheyer/icebath",
+    "RELEASES": "https://github.com/lotekrelay/icebath/releases/download",
+    "REPOSITORY": "https://github.com/lotekrelay/icebath",
     "VERSION": ""
   }
 }

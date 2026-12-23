@@ -3,8 +3,8 @@ package tools
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/generation"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/generation"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestVideoResultsStayWholeInPreviews verifies that edit and extend tools use the video view kind and preserve full preview output.

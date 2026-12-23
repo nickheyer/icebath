@@ -5,8 +5,8 @@ import (
 	"errors"
 	"maps"
 
-	"github.com/nickheyer/icebath/v2/internal/browser"
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/browser"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // launching implements browser.Registrant to launch, reuse, and stop dedicated Chromium instances.

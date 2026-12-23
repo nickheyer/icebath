@@ -6,8 +6,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	verifyserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	verifyserver "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // TestVerifyRunsThroughVerifyService checks that /verify reads its words and options before it runs anything, answering a wrong call

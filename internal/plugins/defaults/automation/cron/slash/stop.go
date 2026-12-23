@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // stop stops the in-flight runs of the job named first in rest, giving the rest of the words as the reason.

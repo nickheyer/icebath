@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // standalone is whether this process runs the icebath program, read once from its build metadata by the rule Read applies to another

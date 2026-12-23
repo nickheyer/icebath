@@ -8,10 +8,10 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/nickheyer/icebath/v2/internal/diagnostics"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	diagnosticsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/diagnostics/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/diagnostics/v1/diagnosticsv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/diagnostics"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	diagnosticsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/diagnostics/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/diagnostics/v1/diagnosticsv1connect"
 )
 
 type service struct {

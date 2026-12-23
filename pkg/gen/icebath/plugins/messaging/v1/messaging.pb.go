@@ -7,7 +7,7 @@
 package messagingv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -600,8 +600,8 @@ const file_icebath_plugins_messaging_v1_messaging_proto_rawDesc = "" +
 	"\x10MessagingService\x12f\n" +
 	"\x04Send\x12).icebath.plugins.messaging.v1.SendRequest\x1a*.icebath.plugins.messaging.v1.SendResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12o\n" +
 	"\aTargets\x12,.icebath.plugins.messaging.v1.TargetsRequest\x1a-.icebath.plugins.messaging.v1.TargetsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12i\n" +
-	"\x05React\x12*.icebath.plugins.messaging.v1.ReactRequest\x1a+.icebath.plugins.messaging.v1.ReactResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
-	" com.icebath.plugins.messaging.v1B\x0eMessagingProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/messaging/v1;messagingv1\xa2\x02\x03IPM\xaa\x02\x1cIcebath.Plugins.Messaging.V1\xca\x02\x1cIcebath\\Plugins\\Messaging\\V1\xe2\x02(Icebath\\Plugins\\Messaging\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Messaging::V1b\x06proto3"
+	"\x05React\x12*.icebath.plugins.messaging.v1.ReactRequest\x1a+.icebath.plugins.messaging.v1.ReactResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x98\x02\n" +
+	" com.icebath.plugins.messaging.v1B\x0eMessagingProtoP\x01ZQgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/messaging/v1;messagingv1\xa2\x02\x03IPM\xaa\x02\x1cIcebath.Plugins.Messaging.V1\xca\x02\x1cIcebath\\Plugins\\Messaging\\V1\xe2\x02(Icebath\\Plugins\\Messaging\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Messaging::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_messaging_v1_messaging_proto_rawDescOnce sync.Once

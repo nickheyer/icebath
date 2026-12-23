@@ -3,8 +3,8 @@ package kanban
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/kanban/board"
-	"github.com/nickheyer/icebath/v2/internal/projects"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
+	"github.com/lotekrelay/icebath/v2/internal/projects"
 )
 
 // registrant integrates shared task boards with the project registry.

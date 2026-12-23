@@ -7,7 +7,7 @@
 package gatewayv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
@@ -1938,8 +1938,8 @@ const file_icebath_gateway_v1_gateway_proto_rawDesc = "" +
 	"\fHandoffState\x12'.icebath.gateway.v1.HandoffStateRequest\x1a(.icebath.gateway.v1.HandoffStateResponse\"\x03\x90\x02\x01\x12c\n" +
 	"\vHandoffFail\x12&.icebath.gateway.v1.HandoffFailRequest\x1a'.icebath.gateway.v1.HandoffFailResponse\"\x03\x90\x02\x02\x12N\n" +
 	"\x04Mute\x12\x1f.icebath.gateway.v1.MuteRequest\x1a .icebath.gateway.v1.MuteResponse\"\x03\x90\x02\x02\x12U\n" +
-	"\x05Pause\x12 .icebath.gateway.v1.PauseRequest\x1a!.icebath.gateway.v1.PauseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xd6\x01\n" +
-	"\x16com.icebath.gateway.v1B\fGatewayProtoP\x01ZDgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1;gatewayv1\xa2\x02\x03IGX\xaa\x02\x12Icebath.Gateway.V1\xca\x02\x12Icebath\\Gateway\\V1\xe2\x02\x1eIcebath\\Gateway\\V1\\GPBMetadata\xea\x02\x14Icebath::Gateway::V1b\x06proto3"
+	"\x05Pause\x12 .icebath.gateway.v1.PauseRequest\x1a!.icebath.gateway.v1.PauseResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xd7\x01\n" +
+	"\x16com.icebath.gateway.v1B\fGatewayProtoP\x01ZEgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/gateway/v1;gatewayv1\xa2\x02\x03IGX\xaa\x02\x12Icebath.Gateway.V1\xca\x02\x12Icebath\\Gateway\\V1\xe2\x02\x1eIcebath\\Gateway\\V1\\GPBMetadata\xea\x02\x14Icebath::Gateway::V1b\x06proto3"
 
 var (
 	file_icebath_gateway_v1_gateway_proto_rawDescOnce sync.Once

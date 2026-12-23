@@ -11,7 +11,7 @@ import (
 	"github.com/ebitengine/purego"
 	"golang.org/x/sys/windows"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // Supported reports whether this build can load shared libraries.

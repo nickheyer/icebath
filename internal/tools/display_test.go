@@ -3,8 +3,8 @@ package tools
 import (
 	"testing"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
 // TestIconMappingsCoverEveryIcon verifies that each Icon constant has its own wire ToolIcon, ASCII badge, and the emoji the server's

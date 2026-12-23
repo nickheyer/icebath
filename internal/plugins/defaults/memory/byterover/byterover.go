@@ -1,10 +1,10 @@
 package byterover
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/memory"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/memory/byterover/packages"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/byterover/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/byterover/memory"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/memory/byterover/packages"
 )
 
 func Register(registries *plugins.Registries) {

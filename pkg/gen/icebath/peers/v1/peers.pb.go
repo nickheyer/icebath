@@ -7,7 +7,7 @@
 package peersv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1848,9 +1848,9 @@ const file_icebath_peers_v1_peers_proto_rawDesc = "" +
 	"\x04Runs\x12\x1d.icebath.peers.v1.RunsRequest\x1a\x1e.icebath.peers.v1.RunsResponse\"\x03\x90\x02\x02\x12W\n" +
 	"\x05Watch\x12\".icebath.peers.v1.WatchRunsRequest\x1a#.icebath.peers.v1.WatchRunsResponse\"\x03\x90\x02\x020\x01\x12P\n" +
 	"\x06Forget\x12\x1f.icebath.peers.v1.ForgetRequest\x1a .icebath.peers.v1.ForgetResponse\"\x03\x90\x02\x02\x12W\n" +
-	"\aCommand\x12 .icebath.peers.v1.CommandRequest\x1a!.icebath.peers.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc6\x01\n" +
+	"\aCommand\x12 .icebath.peers.v1.CommandRequest\x1a!.icebath.peers.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc7\x01\n" +
 	"\x14com.icebath.peers.v1B\n" +
-	"PeersProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/peers/v1;peersv1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Peers.V1\xca\x02\x10Icebath\\Peers\\V1\xe2\x02\x1cIcebath\\Peers\\V1\\GPBMetadata\xea\x02\x12Icebath::Peers::V1b\x06proto3"
+	"PeersProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1;peersv1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Peers.V1\xca\x02\x10Icebath\\Peers\\V1\xe2\x02\x1cIcebath\\Peers\\V1\\GPBMetadata\xea\x02\x12Icebath::Peers::V1b\x06proto3"
 
 var (
 	file_icebath_peers_v1_peers_proto_rawDescOnce sync.Once

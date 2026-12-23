@@ -3,8 +3,8 @@ package sessions
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
-	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/workers"
 )
 
 // ClaimTurn atomically claims, reserves, and adopts a queued admission, rolling back if reservation fails or the queue head moved.

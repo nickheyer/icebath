@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
-	toolsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
+	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
 )
 
 // TestRepeatReadsWhatRepeatedWrote verifies that Repeat recognises every notice Repeated writes and gives back the earlier call's ID

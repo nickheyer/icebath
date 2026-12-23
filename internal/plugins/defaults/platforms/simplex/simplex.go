@@ -1,9 +1,9 @@
 package simplex
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/simplex/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/simplex/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/simplex/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/simplex/gateway"
 )
 
 // Register registers SimpleX Chat configuration and gateway support.

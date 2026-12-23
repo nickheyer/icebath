@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/monitoring"
-	"github.com/nickheyer/icebath/v2/internal/update"
+	"github.com/lotekrelay/icebath/v2/internal/monitoring"
+	"github.com/lotekrelay/icebath/v2/internal/update"
 )
 
 // Interval between checks for update status changes.

@@ -3,7 +3,7 @@ package tools
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Absentee is implemented by registrants whose tools and toolsets are listed only while they run, such as the MCP servers and the

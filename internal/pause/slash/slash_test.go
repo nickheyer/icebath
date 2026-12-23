@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/pause"
-	pauseconfig "github.com/nickheyer/icebath/v2/internal/pause/config"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/pause"
+	pauseconfig "github.com/lotekrelay/icebath/v2/internal/pause/config"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // TestASenderWhoMayNotLowerAProtectionDoesNotLiftTheEmergencyStop verifies that /unpause, and /pause with each of the words that lift

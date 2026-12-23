@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
 )
 
 // Pausing registers a callback returning the active pause reason for a profile, or empty when unpaused.

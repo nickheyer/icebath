@@ -8,15 +8,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	verifyserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/server"
-	verifytools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/verify/tools"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/slash/views"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	verifyv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	verifyserver "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/server"
+	verifytools "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/verify/tools"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash/views"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	verifyv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/verify/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // usage lists what /verify takes.

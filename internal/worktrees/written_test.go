@@ -3,9 +3,9 @@ package worktrees
 import (
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
-	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	toolsconfig "github.com/lotekrelay/icebath/v2/internal/tools/config"
+	worktreesconfig "github.com/lotekrelay/icebath/v2/internal/worktrees/config"
 )
 
 // TestRetentionIsSaidAsWritten verifies that env-var archive retention parses to days while preserving the unexpanded variable for display.

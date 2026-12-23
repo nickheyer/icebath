@@ -6,8 +6,8 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/kernel"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/kernel"
 )
 
 // ErrRunning refuses a second icebath server in a process that runs one already, embedded or standalone. Stop that server first.

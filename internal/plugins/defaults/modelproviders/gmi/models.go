@@ -1,8 +1,8 @@
 package gmi
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/models"
-	gmiconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/gmi/config"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	gmiconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/gmi/config"
 )
 
 // registerModels registers GMI Cloud's OpenAI-compatible model listing.

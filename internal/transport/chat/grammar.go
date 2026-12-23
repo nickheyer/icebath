@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/tools/schema"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/tools/schema"
 )
 
 // RefusesGrammar reports whether the server rejected a tool schema pattern or format it could not compile into a grammar.

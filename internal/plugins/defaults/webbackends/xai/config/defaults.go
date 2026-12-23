@@ -3,9 +3,9 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 func Register(cfg *config.Config) {

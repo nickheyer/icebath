@@ -3,7 +3,7 @@ package slash
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
 )
 
 // Handles /rewind: lists the messages, says what one holds, takes it back with everything after it and sends new text in its place, or

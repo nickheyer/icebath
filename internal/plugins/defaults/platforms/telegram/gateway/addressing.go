@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/nickheyer/icebath/v2/internal/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
 )
 
 // Identity rechecks: a message naming other bots but not this one refreshes the bot's handle at most once per recheckEvery.

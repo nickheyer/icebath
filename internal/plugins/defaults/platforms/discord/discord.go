@@ -1,10 +1,10 @@
 package discord
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/gateway"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/discord/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/gateway"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/platforms/discord/tools"
 )
 
 // Register registers the Discord platform, configuration, and server management tools.

@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // AuthError represents a sign-in or credential refresh failure.

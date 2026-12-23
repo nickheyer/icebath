@@ -1,6 +1,6 @@
 package config
 
-import "github.com/nickheyer/icebath/v2/internal/config"
+import "github.com/lotekrelay/icebath/v2/internal/config"
 
 // Register adds language settings and available language options to cfg.
 func Register(cfg *config.Config, languages func(values *config.Config) []config.Option) {

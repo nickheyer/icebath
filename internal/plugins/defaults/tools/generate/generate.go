@@ -1,11 +1,11 @@
 package generate
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/tools"
-	coretools "github.com/nickheyer/icebath/v2/internal/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/generate/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/generate/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/generate/tools"
+	coretools "github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 func Register(registries *plugins.Registries) {

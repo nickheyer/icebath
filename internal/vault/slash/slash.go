@@ -6,16 +6,16 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/slash/views"
-	"github.com/nickheyer/icebath/v2/internal/status"
-	"github.com/nickheyer/icebath/v2/internal/vault"
-	vaultserver "github.com/nickheyer/icebath/v2/internal/vault/server"
-	vaultv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/slash/views"
+	"github.com/lotekrelay/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/vault"
+	vaultserver "github.com/lotekrelay/icebath/v2/internal/vault/server"
+	vaultv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/vault/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // usage is how /vault is called.

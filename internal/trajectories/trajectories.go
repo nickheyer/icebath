@@ -6,13 +6,13 @@ import (
 	"context"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/auxiliary"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/internal/tokenizers"
-	trajectoriesconfig "github.com/nickheyer/icebath/v2/internal/trajectories/config"
-	"github.com/nickheyer/icebath/v2/internal/transport"
+	"github.com/lotekrelay/icebath/v2/internal/auxiliary"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/tokenizers"
+	trajectoriesconfig "github.com/lotekrelay/icebath/v2/internal/trajectories/config"
+	"github.com/lotekrelay/icebath/v2/internal/transport"
 )
 
 // Trajectory file categories.

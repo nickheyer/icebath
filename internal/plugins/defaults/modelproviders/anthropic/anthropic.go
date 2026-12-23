@@ -1,11 +1,11 @@
 package anthropic
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	anthropicconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/credentials"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/models"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/provider"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	anthropicconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/credentials"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/models"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/anthropic/provider"
 )
 
 func Register(registries *plugins.Registries) {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	secretsconfig "github.com/lotekrelay/icebath/v2/internal/secrets/config"
 )
 
 // aliasEndings lists suffixes that a profile-scoped secret may precede (for example, ACME_API_KEY_WORK).

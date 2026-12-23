@@ -5,8 +5,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	speechconfig "github.com/lotekrelay/icebath/v2/internal/speech/config"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Verify that Split clones own counters intact and excludes voice chat and tokenless entries from helper totals.

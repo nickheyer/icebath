@@ -16,14 +16,14 @@ import (
 	"golang.org/x/text/feature/plural"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/hooks"
-	"github.com/nickheyer/icebath/v2/internal/languages"
-	languagesconfig "github.com/nickheyer/icebath/v2/internal/languages/config"
-	languagesv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
-	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
-	"github.com/nickheyer/icebath/v2/pkg/lang"
+	"github.com/lotekrelay/icebath/v2/internal/hooks"
+	"github.com/lotekrelay/icebath/v2/internal/languages"
+	languagesconfig "github.com/lotekrelay/icebath/v2/internal/languages/config"
+	languagesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/languages/v1/languagesv1connect"
+	agentv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
+	"github.com/lotekrelay/icebath/v2/pkg/lang"
 )
 
 // What picked the language a window speaks (Picked.By), as LanguageService.Pick says it.

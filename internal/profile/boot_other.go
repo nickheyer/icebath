@@ -5,7 +5,7 @@ package profile
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/server"
 )
 
 // Booted returns a zero Boot on non-Linux platforms where the container image setup does not apply.

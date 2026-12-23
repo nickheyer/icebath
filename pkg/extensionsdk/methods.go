@@ -3,7 +3,7 @@ package extensionsdk
 import (
 	"context"
 
-	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
+	protocolv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
 // DelegationMethod describes a delegation backend listed by /delegation.

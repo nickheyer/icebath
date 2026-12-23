@@ -3,8 +3,8 @@ package status
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/shellpath"
-	"github.com/nickheyer/icebath/v2/internal/status"
+	"github.com/lotekrelay/icebath/v2/internal/shellpath"
+	"github.com/lotekrelay/icebath/v2/internal/status"
 )
 
 // setup is the note on a row for an item that setting up the shell path can change.

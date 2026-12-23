@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	customconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
+	customconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/custom/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 )
 
 // Hosts that reject reasoning fields in replayed assistant messages.

@@ -4,7 +4,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
 )
 
 // Turn constructs a Scope configured for a prompt turn's profile, working directory, platform, session, and offered tools.

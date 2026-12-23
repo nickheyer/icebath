@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	parallelconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/parallel/config"
-	"github.com/nickheyer/icebath/v2/internal/web"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	parallelconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/parallel/config"
+	"github.com/lotekrelay/icebath/v2/internal/web"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // TestPostKeepsCredentialsOnTheirOrigin verifies that redirects preserve API key, custom headers, and query credentials only on the same origin.

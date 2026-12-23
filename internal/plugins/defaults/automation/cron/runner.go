@@ -1,8 +1,8 @@
 package cron
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/server"
-	"github.com/nickheyer/icebath/v2/internal/runner"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/cron/server"
+	"github.com/lotekrelay/icebath/v2/internal/runner"
 )
 
 type cronRunner struct {

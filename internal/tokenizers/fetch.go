@@ -22,17 +22,17 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/models"
-	"github.com/nickheyer/icebath/v2/internal/packages"
-	"github.com/nickheyer/icebath/v2/internal/power"
-	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
-	"github.com/nickheyer/icebath/v2/pkg/httpx"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
-	tokenize "github.com/nickheyer/icebath/v2/pkg/tokenizers"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
-	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/power"
+	tokenizersconfig "github.com/lotekrelay/icebath/v2/internal/tokenizers/config"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/httpx"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
+	tokenize "github.com/lotekrelay/icebath/v2/pkg/tokenizers"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/chat"
+	"github.com/lotekrelay/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
 // repoName matches a Hugging Face repository ID (owner/name) with an optional @revision suffix.

@@ -5,10 +5,10 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/security"
-	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/security"
+	updatesconfig "github.com/lotekrelay/icebath/v2/internal/update/config"
 )
 
 // Register adds update security checks (binary and directory permissions are checked by system.program).

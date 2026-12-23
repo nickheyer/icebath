@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/approvals/shell"
+	"github.com/lotekrelay/icebath/v2/internal/approvals/shell"
 )
 
 // Remote repository write rule descriptions, used as separate allowlist keys so approving one action does not grant others.

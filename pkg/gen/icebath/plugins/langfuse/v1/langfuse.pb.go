@@ -7,8 +7,8 @@
 package langfusev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/status/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -779,8 +779,8 @@ const file_icebath_plugins_langfuse_v1_langfuse_proto_rawDesc = "" +
 	"\x05Watch\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.StatusResponse\"\x03\x90\x02\x010\x01\x12f\n" +
 	"\x06Switch\x12*.icebath.plugins.langfuse.v1.SwitchRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponse\"\x03\x90\x02\x02\x12d\n" +
 	"\x04Test\x12(.icebath.plugins.langfuse.v1.TestRequest\x1a).icebath.plugins.langfuse.v1.TestResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12j\n" +
-	"\x05Flush\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x8f\x02\n" +
-	"\x1fcom.icebath.plugins.langfuse.v1B\rLangfuseProtoP\x01ZNgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1;langfusev1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Langfuse.V1\xca\x02\x1bIcebath\\Plugins\\Langfuse\\V1\xe2\x02'Icebath\\Plugins\\Langfuse\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Langfuse::V1b\x06proto3"
+	"\x05Flush\x12+.icebath.plugins.langfuse.v1.ProfileRequest\x1a+.icebath.plugins.langfuse.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x90\x02\n" +
+	"\x1fcom.icebath.plugins.langfuse.v1B\rLangfuseProtoP\x01ZOgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/langfuse/v1;langfusev1\xa2\x02\x03IPL\xaa\x02\x1bIcebath.Plugins.Langfuse.V1\xca\x02\x1bIcebath\\Plugins\\Langfuse\\V1\xe2\x02'Icebath\\Plugins\\Langfuse\\V1\\GPBMetadata\xea\x02\x1eIcebath::Plugins::Langfuse::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_langfuse_v1_langfuse_proto_rawDescOnce sync.Once

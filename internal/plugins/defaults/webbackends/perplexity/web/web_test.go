@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/mcp"
-	perplexityconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/webbackends/perplexity/config"
-	"github.com/nickheyer/icebath/v2/internal/tools/redact"
-	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/mcp"
+	perplexityconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/webbackends/perplexity/config"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
+	webconfig "github.com/lotekrelay/icebath/v2/internal/web/config"
 )
 
 // secret is the synthetic Perplexity API key used in tests.

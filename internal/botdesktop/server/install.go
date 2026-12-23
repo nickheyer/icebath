@@ -6,8 +6,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nickheyer/icebath/v2/internal/server"
-	botdesktopv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/botdesktop/v1"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	botdesktopv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/botdesktop/v1"
 )
 
 // install is one install DesktopService.Install started: every event it sent so far, which each stream that follows it is sent from

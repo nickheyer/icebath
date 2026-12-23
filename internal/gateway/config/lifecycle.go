@@ -3,7 +3,7 @@ package config
 import (
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Server lifecycle settings, shared by every profile of a settings folder: the restart loop guard, the idle self-suspend and idle exit,

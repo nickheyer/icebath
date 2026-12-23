@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/gateway"
-	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
-	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/gateway"
+	msgraphconfig "github.com/lotekrelay/icebath/v2/internal/msgraph/config"
+	graph "github.com/lotekrelay/icebath/v2/pkg/msgraph"
 )
 
 // Want declares a Graph subscription requested by a feature for a profile.

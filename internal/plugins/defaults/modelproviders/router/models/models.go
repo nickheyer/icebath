@@ -5,9 +5,9 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/models"
-	routerconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/router/config"
-	"github.com/nickheyer/icebath/v2/internal/provider"
+	"github.com/lotekrelay/icebath/v2/internal/models"
+	routerconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/modelproviders/router/config"
+	"github.com/lotekrelay/icebath/v2/internal/provider"
 )
 
 // Register registers Ramp Router's model listing.

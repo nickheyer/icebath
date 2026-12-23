@@ -6,8 +6,8 @@ import (
 
 	modal "github.com/modal-labs/modal-client/go"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // Filename storing persisted Modal sandbox snapshot IDs.

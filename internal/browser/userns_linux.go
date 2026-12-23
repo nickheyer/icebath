@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nickheyer/icebath/v2/pkg/fsx"
+	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
 
 // usernsWait bounds how long the probe's child may take to be reaped once the kernel answered.

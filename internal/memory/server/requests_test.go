@@ -8,9 +8,9 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/memory"
-	memoryconfig "github.com/nickheyer/icebath/v2/internal/memory/config"
-	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
+	"github.com/lotekrelay/icebath/v2/internal/memory"
+	memoryconfig "github.com/lotekrelay/icebath/v2/internal/memory/config"
+	memoryv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/memory/v1"
 )
 
 // sentOnce verifies that send with the request ID request-a takes effect, that the same request sent again after undo put back what it

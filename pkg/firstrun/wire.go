@@ -7,7 +7,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	setupv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/setup/v1"
+	setupv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/setup/v1"
 )
 
 // Answer builds the SetupService plan message for plan and progress. The server that sends it fills what only it knows: whether the

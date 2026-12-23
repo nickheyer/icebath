@@ -1,6 +1,6 @@
 // Command archive updates the channel archive with a release build so the self-updater can read it.
 // The release workflow runs it on main after publishing vX.Y.Z-<channel>.<sequence>, signs each printed file, and commits them.
-// Env vars: RELEASE_TAG, RELEASE_COMMIT, RELEASE_REPOSITORY (owner/name, default nickheyer/icebath), and RELEASE_ARCHIVE (default releases).
+// Env vars: RELEASE_TAG, RELEASE_COMMIT, RELEASE_REPOSITORY (owner/name, default lotekrelay/icebath), and RELEASE_ARCHIVE (default releases).
 package main
 
 import (
@@ -10,10 +10,10 @@ import (
 	"path"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/install"
-	"github.com/nickheyer/icebath/v2/internal/update"
-	"github.com/nickheyer/icebath/v2/pkg/safetext"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/install"
+	"github.com/lotekrelay/icebath/v2/internal/update"
+	"github.com/lotekrelay/icebath/v2/pkg/safetext"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // Archive directory in the checkout served from main via raw.githubusercontent.com (matching updates.archive).

@@ -1,6 +1,6 @@
 package config
 
-import vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
+import vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
 
 // Vault config keys for browser autofill credentials.
 const (

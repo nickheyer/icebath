@@ -11,10 +11,10 @@ import (
 	"connectrpc.com/connect/v2/connectinprocess"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/migrate"
-	migratev1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/migrate"
+	migratev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/migrate/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/migrate/v1/migratev1connect"
 )
 
 // TestCleanAnswersARepeatOnce verifies that moving another app's folder aside sent again with the same request ID gets the first answer

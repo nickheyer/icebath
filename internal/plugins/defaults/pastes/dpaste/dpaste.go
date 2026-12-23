@@ -1,8 +1,8 @@
 package dpaste
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/pastes/dpaste/debug"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/pastes/dpaste/debug"
 )
 
 // Register registers the dpaste.com debug paste fallback service.

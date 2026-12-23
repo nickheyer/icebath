@@ -6,11 +6,11 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	daytonaterminal "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/daytona/terminal"
-	"github.com/nickheyer/icebath/v2/internal/profile"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	daytonaterminal "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/daytona/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/profile"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
 )
 
 // listWait limits how long listing an account's sandboxes can take.

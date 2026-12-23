@@ -11,10 +11,10 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/launch"
-	launchconfig "github.com/nickheyer/icebath/v2/internal/launch/config"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	"github.com/nickheyer/icebath/v2/pkg/proc"
+	"github.com/lotekrelay/icebath/v2/internal/launch"
+	launchconfig "github.com/lotekrelay/icebath/v2/internal/launch/config"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	"github.com/lotekrelay/icebath/v2/pkg/proc"
 )
 
 // bootStep is how often a server still starting asks systemd for more start time, and the margin each request adds.

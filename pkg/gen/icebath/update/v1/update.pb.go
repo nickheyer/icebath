@@ -7,7 +7,7 @@
 package updatev1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -3041,8 +3041,8 @@ const file_icebath_update_v1_update_proto_rawDesc = "" +
 	"\aCommand\x12!.icebath.update.v1.CommandRequest\x1a\".icebath.update.v1.CommandResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12S\n" +
 	"\x05Fleet\x12\x1f.icebath.update.v1.FleetRequest\x1a .icebath.update.v1.FleetResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12Y\n" +
 	"\aRestart\x12!.icebath.update.v1.RestartRequest\x1a\".icebath.update.v1.RestartResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12k\n" +
-	"\rRestartServer\x12'.icebath.update.v1.RestartServerRequest\x1a(.icebath.update.v1.RestartServerResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xce\x01\n" +
-	"\x15com.icebath.update.v1B\vUpdateProtoP\x01ZBgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/update/v1;updatev1\xa2\x02\x03IUX\xaa\x02\x11Icebath.Update.V1\xca\x02\x11Icebath\\Update\\V1\xe2\x02\x1dIcebath\\Update\\V1\\GPBMetadata\xea\x02\x13Icebath::Update::V1b\x06proto3"
+	"\rRestartServer\x12'.icebath.update.v1.RestartServerRequest\x1a(.icebath.update.v1.RestartServerResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xcf\x01\n" +
+	"\x15com.icebath.update.v1B\vUpdateProtoP\x01ZCgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/update/v1;updatev1\xa2\x02\x03IUX\xaa\x02\x11Icebath.Update.V1\xca\x02\x11Icebath\\Update\\V1\xe2\x02\x1dIcebath\\Update\\V1\\GPBMetadata\xea\x02\x13Icebath::Update::V1b\x06proto3"
 
 var (
 	file_icebath_update_v1_update_proto_rawDescOnce sync.Once

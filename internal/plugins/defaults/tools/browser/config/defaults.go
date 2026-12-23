@@ -1,9 +1,9 @@
 package config
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/config"
-	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
-	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	vaultconfig "github.com/lotekrelay/icebath/v2/internal/vault/config"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
 )
 
 func Register(cfg *config.Config) {

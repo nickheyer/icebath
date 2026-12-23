@@ -7,7 +7,7 @@
 package relayv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -920,9 +920,9 @@ const file_icebath_plugins_relay_v1_relay_proto_rawDesc = "" +
 	"\vRenewClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a%.icebath.plugins.relay.v1.KeyResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12v\n" +
 	"\fUpdateClient\x12-.icebath.plugins.relay.v1.UpdateClientRequest\x1a..icebath.plugins.relay.v1.UpdateClientResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12l\n" +
 	"\fRemoveClient\x12'.icebath.plugins.relay.v1.ClientRequest\x1a..icebath.plugins.relay.v1.RemoveClientResponse\"\x03\x90\x02\x02\x12d\n" +
-	"\x06Models\x12'.icebath.plugins.relay.v1.ModelsRequest\x1a(.icebath.plugins.relay.v1.ModelsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xf7\x01\n" +
+	"\x06Models\x12'.icebath.plugins.relay.v1.ModelsRequest\x1a(.icebath.plugins.relay.v1.ModelsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01B\xf8\x01\n" +
 	"\x1ccom.icebath.plugins.relay.v1B\n" +
-	"RelayProtoP\x01ZHgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/relay/v1;relayv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Relay.V1\xca\x02\x18Icebath\\Plugins\\Relay\\V1\xe2\x02$Icebath\\Plugins\\Relay\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Relay::V1b\x06proto3"
+	"RelayProtoP\x01ZIgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/relay/v1;relayv1\xa2\x02\x03IPR\xaa\x02\x18Icebath.Plugins.Relay.V1\xca\x02\x18Icebath\\Plugins\\Relay\\V1\xe2\x02$Icebath\\Plugins\\Relay\\V1\\GPBMetadata\xea\x02\x1bIcebath::Plugins::Relay::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_relay_v1_relay_proto_rawDescOnce sync.Once

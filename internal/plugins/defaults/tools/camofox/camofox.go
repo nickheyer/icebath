@@ -2,11 +2,11 @@
 package camofox
 
 import (
-	"github.com/nickheyer/icebath/v2/internal/plugins"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/server"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/slash"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/tools"
+	"github.com/lotekrelay/icebath/v2/internal/plugins"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/server"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/slash"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/camofox/tools"
 )
 
 func Register(registries *plugins.Registries) {

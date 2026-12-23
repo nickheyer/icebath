@@ -7,8 +7,8 @@
 package bitwardenv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
-	v1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
+	v1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -1135,8 +1135,8 @@ const file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDesc = "" +
 	"\bValidate\x12-.icebath.plugins.bitwarden.v1.ValidateRequest\x1a..icebath.plugins.bitwarden.v1.ValidateResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12r\n" +
 	"\bProjects\x12-.icebath.plugins.bitwarden.v1.ProjectsRequest\x1a..icebath.plugins.bitwarden.v1.ProjectsResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12c\n" +
 	"\x05Setup\x12*.icebath.plugins.bitwarden.v1.SetupRequest\x1a%.icebath.plugins.bitwarden.v1.Preview\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12i\n" +
-	"\x05Token\x12*.icebath.plugins.bitwarden.v1.TokenRequest\x1a+.icebath.plugins.bitwarden.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x97\x02\n" +
-	" com.icebath.plugins.bitwarden.v1B\x0eBitwardenProtoP\x01ZPgithub.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1;bitwardenv1\xa2\x02\x03IPB\xaa\x02\x1cIcebath.Plugins.Bitwarden.V1\xca\x02\x1cIcebath\\Plugins\\Bitwarden\\V1\xe2\x02(Icebath\\Plugins\\Bitwarden\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Bitwarden::V1b\x06proto3"
+	"\x05Token\x12*.icebath.plugins.bitwarden.v1.TokenRequest\x1a+.icebath.plugins.bitwarden.v1.TokenResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\x98\x02\n" +
+	" com.icebath.plugins.bitwarden.v1B\x0eBitwardenProtoP\x01ZQgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/bitwarden/v1;bitwardenv1\xa2\x02\x03IPB\xaa\x02\x1cIcebath.Plugins.Bitwarden.V1\xca\x02\x1cIcebath\\Plugins\\Bitwarden\\V1\xe2\x02(Icebath\\Plugins\\Bitwarden\\V1\\GPBMetadata\xea\x02\x1fIcebath::Plugins::Bitwarden::V1b\x06proto3"
 
 var (
 	file_icebath_plugins_bitwarden_v1_bitwarden_proto_rawDescOnce sync.Once

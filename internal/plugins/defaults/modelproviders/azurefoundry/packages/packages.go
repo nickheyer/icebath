@@ -4,7 +4,7 @@ package packages
 import (
 	_ "embed"
 
-	"github.com/nickheyer/icebath/v2/internal/packages"
+	"github.com/lotekrelay/icebath/v2/internal/packages"
 )
 
 // MSALRuntime is the package name for the msalruntime native library.

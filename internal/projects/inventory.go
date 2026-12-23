@@ -3,8 +3,8 @@ package projects
 import (
 	"context"
 
-	"github.com/nickheyer/icebath/v2/internal/prompt"
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/prompt"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // Inventory is the prompt registrant that names the project owning a session's folder in the session inventory.

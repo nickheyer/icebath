@@ -5,7 +5,7 @@ package terminal
 import (
 	"os/exec"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // scopes is a no-op stub outside Linux, where systemd user scopes are not used.

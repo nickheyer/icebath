@@ -3,7 +3,7 @@ package packages
 import (
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/config"
 )
 
 // Keeping represents feature-managed files stored under icebath's directory and listed alongside programs.

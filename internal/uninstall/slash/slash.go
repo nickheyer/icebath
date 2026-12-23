@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	"github.com/nickheyer/icebath/v2/internal/slash"
-	"github.com/nickheyer/icebath/v2/internal/uninstall"
-	uninstallserver "github.com/nickheyer/icebath/v2/internal/uninstall/server"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	"github.com/lotekrelay/icebath/v2/internal/slash"
+	"github.com/lotekrelay/icebath/v2/internal/uninstall"
+	uninstallserver "github.com/lotekrelay/icebath/v2/internal/uninstall/server"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // usage defines the /uninstall argument syntax.

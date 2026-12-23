@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
+	mcpconfig "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 )
 
 // entries maps enabled server names to their variable-expanded configuration maps.

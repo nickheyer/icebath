@@ -7,7 +7,7 @@
 package proxyv1
 
 import (
-	_ "github.com/nickheyer/icebath/v2/pkg/gen/icebath/options/v1"
+	_ "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/options/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -670,9 +670,9 @@ const file_icebath_proxy_v1_proxy_proto_rawDesc = "" +
 	"\x06Status\x12\x1f.icebath.proxy.v1.StatusRequest\x1a .icebath.proxy.v1.StatusResponse\"\a\xa0\xbb\x18\x02\x90\x02\x01\x12R\n" +
 	"\x05Start\x12\x1e.icebath.proxy.v1.StartRequest\x1a .icebath.proxy.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02\x12L\n" +
 	"\x04Stop\x12\x1d.icebath.proxy.v1.StopRequest\x1a .icebath.proxy.v1.ChangeResponse\"\x03\x90\x02\x02\x12T\n" +
-	"\x06Choose\x12\x1f.icebath.proxy.v1.ChooseRequest\x1a .icebath.proxy.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc6\x01\n" +
+	"\x06Choose\x12\x1f.icebath.proxy.v1.ChooseRequest\x1a .icebath.proxy.v1.ChangeResponse\"\a\xa0\xbb\x18\x02\x90\x02\x02B\xc7\x01\n" +
 	"\x14com.icebath.proxy.v1B\n" +
-	"ProxyProtoP\x01Z@github.com/nickheyer/icebath/v2/pkg/gen/icebath/proxy/v1;proxyv1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Proxy.V1\xca\x02\x10Icebath\\Proxy\\V1\xe2\x02\x1cIcebath\\Proxy\\V1\\GPBMetadata\xea\x02\x12Icebath::Proxy::V1b\x06proto3"
+	"ProxyProtoP\x01ZAgithub.com/lotekrelay/icebath/v2/pkg/gen/icebath/proxy/v1;proxyv1\xa2\x02\x03IPX\xaa\x02\x10Icebath.Proxy.V1\xca\x02\x10Icebath\\Proxy\\V1\xe2\x02\x1cIcebath\\Proxy\\V1\\GPBMetadata\xea\x02\x12Icebath::Proxy::V1b\x06proto3"
 
 var (
 	file_icebath_proxy_v1_proxy_proto_rawDescOnce sync.Once

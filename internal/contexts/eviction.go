@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
+	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
 // Policy constants for retiring old tool images in batches so prompt caches are only rewritten at batch boundaries.

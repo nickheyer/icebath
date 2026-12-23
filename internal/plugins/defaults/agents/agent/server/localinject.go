@@ -5,8 +5,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/authority"
 )
 
 // keylessKey marks the context of an injection the gateway admitted for a local session by its key-less rule: the session the

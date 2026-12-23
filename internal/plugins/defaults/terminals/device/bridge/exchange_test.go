@@ -13,14 +13,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
-	"github.com/nickheyer/icebath/v2/internal/client"
-	"github.com/nickheyer/icebath/v2/internal/config"
-	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/device/bridge"
-	deviceserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/terminals/device/server"
-	"github.com/nickheyer/icebath/v2/internal/server"
-	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
-	serverserver "github.com/nickheyer/icebath/v2/internal/server/server"
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/internal/client"
+	"github.com/lotekrelay/icebath/v2/internal/config"
+	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/device/bridge"
+	deviceserver "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/terminals/device/server"
+	"github.com/lotekrelay/icebath/v2/internal/server"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
+	serverserver "github.com/lotekrelay/icebath/v2/internal/server/server"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // remoteServer serves a server with the device bridge over HTTP/2 on a loopback port, so its clients reach it the way a client on

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/credentials"
-	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
+	"github.com/lotekrelay/icebath/v2/internal/credentials"
+	providerconfig "github.com/lotekrelay/icebath/v2/internal/provider/config"
 )
 
 // TestABrowserSignInListensThroughThePrompter verifies that the ChatGPT sign-in asked to use the browser listens through the prompter,

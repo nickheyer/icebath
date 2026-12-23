@@ -4,7 +4,7 @@ import (
 	"image"
 	"image/color"
 
-	"github.com/nickheyer/icebath/v2/internal/heic/hevc"
+	"github.com/lotekrelay/icebath/v2/internal/heic/hevc"
 )
 
 // colorModelFor is the color model Decode returns an item in. A grid carries no hvcC of its own, so its first tile's says how

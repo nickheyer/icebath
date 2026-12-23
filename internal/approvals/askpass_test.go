@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nickheyer/icebath/v2/internal/terminal"
+	"github.com/lotekrelay/icebath/v2/internal/terminal"
 )
 
 // Verify OwnSudoInput detects -S/--stdin/-A/--askpass across clusters, abbreviations, wrappers, and compound lists (X435 item 1).

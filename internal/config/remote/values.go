@@ -12,7 +12,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/nickheyer/icebath/v2/internal/config/credential"
+	"github.com/lotekrelay/icebath/v2/internal/config/credential"
 )
 
 // maxSafeInteger is the largest integer representable exactly in IEEE-754 float64 / JSON.

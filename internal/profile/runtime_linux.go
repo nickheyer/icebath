@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nickheyer/icebath/v2/pkg/strs"
+	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
 // runtime ensures a private (0700) XDG_RUNTIME_DIR for the image account (trying $XDG_RUNTIME_DIR then /run/user/<uid>),
