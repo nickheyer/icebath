@@ -40,7 +40,8 @@ type asking struct {
 	route modelRoute
 	// Reject interactive approval/clarification prompts instead of waiting for user responses.
 	unattended bool
-	// Record run events for later polling via /v1/runs/{id}/events, and display model name.
+	// Tracked marks a /v1/runs run, which the startRun goroutine follows into its record. The watch callback follows every other run.
+	// Model is the model's name, which the run record shows.
 	tracked bool
 	model   string
 	// Buffer only completed messages instead of streaming text/reasoning deltas.
@@ -57,6 +58,9 @@ type asking struct {
 	// Session overrides and the yolo switch a /v1/runs request gives, which the agent applies as it applies a client's send.
 	launch runner.Launch
 	yolo   bool
+	// Botless lists, in order, what the request sets beyond its message that the Bot Session cannot take. botAdmit refuses a message to
+	// the Bot Session that sets any of it instead of dropping it.
+	botless []string
 }
 
 // runsOrigin marks runs started through /v1/runs.
@@ -96,7 +100,7 @@ func ownerScope(cfg *config.Config, ctx context.Context) string {
 // draining refuses new agent work while the server shuts down, so clients retry against the next process.
 func draining() *failure {
 	return &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "gateway_draining",
-		Message: "The server is shutting down and takes no new requests. Retry shortly.", Headers: map[string]string{"Retry-After": "1"}}
+		Message: "The server is shutting down and does not take new requests. Retry shortly.", Headers: map[string]string{"Retry-After": "1"}}
 }
 
 // pausedProfile refuses new agent work while Emergency Stop holds the profile.
@@ -254,15 +258,17 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 	}
 	// Hold step notifications until t.tracked is initialized with the run ID.
 	ready := make(chan struct{})
+	limit := cfg.GetInt(apiconfig.ToolOutputLimit)
 	// Admit the message under the request's API key principal. Idempotency deduplication happens before begin.
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Origin: ask.origin, Title: ask.title, Session: ask.session, Text: ask.text,
 		Media: ask.media, Author: ask.author, Principal: authority.PrincipalAPI.With(server.KeyID(ctx)), Pinned: ask.pinned,
 		Instructions: ask.system, Provider: ask.route.Provider, Model: ask.route.Model, Effort: strs.Filled(ask.tuning.effort, ask.route.Effort),
 		Speed: strs.Filled(ask.tuning.speed, ask.route.Speed), Unattended: ask.unattended, Launch: ask.launch, Yolo: ask.yolo, Watch: func(step runner.Step) {
 			<-ready
-			// Record run state transitions (such as approvals) even for untracked synchronous/streaming calls so /v1/runs/{id}/approval works.
+			// A run other than a /v1/runs run is followed here, so its status, its events and its approval, clarify, steer and stop routes
+			// work through /v1/runs while it runs.
 			if t.tracked != nil && !ask.tracked {
-				t.tracked.note(step, 0)
+				t.tracked.note(step, limit)
 			}
 			if !ask.whole || step.Message != nil {
 				t.steps.put(step)
@@ -271,15 +277,18 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 	run, err := a.runner.Dispatch(ctx, request, func(*runner.Run) {
 		<-ready
 		release()
-		// Remove ephemeral live tracking on completion. Recent runner records handle post-run status lookups.
+		used := t.used(context.WithoutCancel(ctx))
+		// A run other than a /v1/runs run ends its record here, so a client that follows its events hears how it ended and its stream
+		// closes. It then leaves live tracking, and the runner's records answer status reads after that.
 		if t.tracked != nil && !ask.tracked {
+			reply := t.reply()
+			t.tracked.end(reply, a.inlined(cfg, reply.Text), &used)
 			a.mu.Lock()
 			delete(a.live, t.tracked.id)
 			a.mu.Unlock()
 		}
 		t.steps.end()
 		close(t.done)
-		used := t.used(context.WithoutCancel(ctx))
 		a.record(cfg.Profile(), used.Input+used.Output, time.Since(started))
 	})
 	if err != nil {
@@ -290,7 +299,7 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 		return nil, err
 	}
 	t.run = run
-	t.tracked = a.track(cfg, t, strs.Filled(ask.model, modelName(cfg)), ask.session, ownerScope(cfg, ctx), ask.tracked)
+	t.tracked = a.track(cfg, t, strs.Filled(ask.model, modelName(cfg)), ask.session, ownerScope(cfg, ctx))
 	close(ready)
 	return t, nil
 }
@@ -363,12 +372,13 @@ func (t *turn) used(ctx context.Context) usage {
 	return out
 }
 
-// finished maps a runner.Reply to an OpenAI finish_reason and completion flag.
+// finished maps a runner.Reply to an OpenAI finish_reason and completion flag. A stopped reply is cancelled even with a failure text,
+// which the runner gives every stopped reply (Runner.finish). A reply that stopped because an unattended run met a prompt is an error.
 func finished(reply runner.Reply) (reason string, completed bool) {
 	switch {
-	case reply.Stopped && reply.Failure == "":
+	case reply.Stopped && !reply.Waiting:
 		return "cancelled", false
-	case reply.Failure != "":
+	case reply.Stopped, reply.Failure != "":
 		return "error", false
 	}
 	return "stop", true

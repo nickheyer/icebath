@@ -1,9 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"mime"
 	"net/http"
 	"os"
@@ -14,6 +14,7 @@ import (
 	"github.com/lotekrelay/icebath/v2/internal/config"
 	kanbanboard "github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/board"
 	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/kanban/server"
+	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
 	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
 
@@ -100,13 +101,20 @@ func (b board) structured(w http.ResponseWriter, r *http.Request, cfg *config.Co
 		refused(w, err.Error())
 		return nil
 	}
+	// A --json verb answers JSON, but a line that asks for help, such as a create line holding --help, gets the verb's usage in words,
+	// which this route cannot return as JSON.
+	if !json.Valid([]byte(output)) {
+		refused(w, "The /kanban command this route ran answered in words, not JSON, so the route cannot return its answer. A line that "+
+			"asks for help answers in words. Send the command to /api/kanban/command to read its answer.")
+		return nil
+	}
 	api.Write(w, http.StatusOK, json.RawMessage(output))
 	return nil
 }
 
 // refused writes a 400 Bad Request JSON error response.
 func refused(w http.ResponseWriter, message string) {
-	api.Write(w, http.StatusBadRequest, map[string]any{"error": message})
+	api.Refuse(w, http.StatusBadRequest, "", message)
 }
 
 // boards lists all boards (including archived) with task counts by status.
@@ -241,10 +249,8 @@ func (b board) terminate(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if r.ContentLength != 0 {
-		if err := api.Decode(w, r, &body); err != nil {
-			return err
-		}
+	if err := api.Optional(w, r, &body); err != nil {
+		return err
 	}
 	return b.structured(w, r, cfg, r.URL.Query().Get("board"), strs.Quote("terminate", "--json", "--reason="+body.Reason, "--",
 		strconv.FormatInt(id, 10)))
@@ -394,7 +400,7 @@ func (b board) upload(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	r.Body = http.MaxBytesReader(w, r.Body, uploadLimit)
 	file, header, err := r.FormFile("file")
 	if _, large := errors.AsType[*http.MaxBytesError](err); large {
-		api.Write(w, http.StatusRequestEntityTooLarge, map[string]any{"error": kanbanboard.ErrTooLarge.Error()})
+		api.Refuse(w, http.StatusRequestEntityTooLarge, "", kanbanboard.ErrTooLarge.Error())
 		return nil
 	}
 	if err != nil {
@@ -409,7 +415,7 @@ func (b board) upload(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	kept, err := b.verbs.Upload(r.Context(), server.From{Profile: cfg.Profile()}, r.URL.Query().Get("board"), id, header.Filename, kind, file)
 	switch {
 	case errors.Is(err, kanbanboard.ErrTooLarge):
-		api.Write(w, http.StatusRequestEntityTooLarge, map[string]any{"error": err.Error()})
+		api.Refuse(w, http.StatusRequestEntityTooLarge, "", err.Error())
 		return nil
 	case err != nil:
 		refused(w, err.Error())
@@ -428,12 +434,12 @@ func (b board) download(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	}
 	kept, err := b.verbs.Download(r.Context(), r.URL.Query().Get("board"), id)
 	if err != nil {
-		api.Write(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+		api.Refuse(w, http.StatusNotFound, "", err.Error())
 		return nil
 	}
 	file, err := os.Open(kept.Path)
 	if err != nil {
-		api.Write(w, http.StatusNotFound, map[string]any{"error": "The attachment file is missing from the board folder."})
+		api.Refuse(w, http.StatusNotFound, "", "The attachment file is missing from the board folder.")
 		return nil
 	}
 	defer file.Close()
@@ -478,36 +484,34 @@ func (b board) events(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	}
 	// resume says the cursor is one the stream sent, which the events after it follow also when it is 0.
 	asked.Onward = api.Flag(query.Get("resume"), false)
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		refused(w, "This connection cannot stream events.")
 		return nil
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-	err = b.verbs.Follow(r.Context(), query.Get("board"), asked, api.Flag(query.Get("recent"), false),
-		strings.TrimSpace(query.Get("history")), func(batch server.Batch) error {
-			rows := make([]map[string]any, len(batch.Events))
-			for i, event := range batch.Events {
-				rows[i] = map[string]any{"id": event.ID, "task_id": event.Task, "title": event.Title, "kind": event.Kind, "payload": event.Payload,
-					"assignee": event.Assignee, "run_id": event.Run, "created_at": event.At.Unix()}
-			}
-			data, err := json.Marshal(map[string]any{"events": rows, "cursor": batch.Cursor, "history": batch.History,
-				"missed": batch.Missed})
-			if err != nil {
-				return err
-			}
-			if _, err := fmt.Fprintf(w, "event: events\ndata: %s\n\n", data); err != nil {
-				return err
-			}
-			flusher.Flush()
-			return nil
-		})
-	if err != nil && r.Context().Err() == nil {
-		fmt.Fprintf(w, "event: error\ndata: %s\n\n", strconv.Quote(err.Error()))
-		flusher.Flush()
-	}
+	// The stream has the API's stream headers and keepalive comments, so a client or proxy keeps it open while the board is quiet.
+	api.Feed(w, r, func(ctx context.Context, send func(name string, data any) bool) {
+		err := b.verbs.Follow(ctx, query.Get("board"), asked, api.Flag(query.Get("recent"), false), strings.TrimSpace(query.Get("history")),
+			func(batch server.Batch) error {
+				rows := make([]map[string]any, len(batch.Events))
+				for i, event := range batch.Events {
+					rows[i] = map[string]any{"id": event.ID, "task_id": event.Task, "title": event.Title, "kind": event.Kind,
+						"payload": event.Payload, "assignee": event.Assignee, "run_id": event.Run, "created_at": event.At.Unix()}
+				}
+				data, err := json.Marshal(map[string]any{"events": rows, "cursor": batch.Cursor, "history": batch.History,
+					"missed": batch.Missed})
+				if err != nil {
+					return err
+				}
+				if !send("events", data) {
+					return ctx.Err()
+				}
+				return nil
+			})
+		if err != nil && ctx.Err() == nil {
+			// The error event carries the failure as a JSON string, with secrets masked like the API's error answers.
+			said, _ := json.Marshal(redact.Logged(err.Error()))
+			send("error", said)
+		}
+	})
 	return nil
 }

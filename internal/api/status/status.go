@@ -39,7 +39,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if cfg.GetBool(apiconfig.DirectModels) {
 			row.Rows = append(row.Rows, status.Row{Label: "Models", Value: "Clients can request any provider model"})
 		}
-		row.Rows = append(row.Rows, status.Row{Label: "Routes", Value: strs.Count(len(r.api.Routes()), "route")})
+		row.Rows = append(row.Rows, status.Row{Label: "Routes", Value: strs.Count(r.api.Served(), "route")})
 		today := r.api.Metrics(cfg.Profile())
 		if today.Requests > 0 {
 			row.Rows = append(row.Rows, status.Row{Label: "Today", Value: strs.Count(int(today.Requests), "request") + ", " +

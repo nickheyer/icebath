@@ -187,14 +187,29 @@ func restoreEnv(cfg *config.Config, changes []envChange, refused error) error {
 			failed = append(failed, sentence(back.Error()))
 		}
 	}
+	return unrestored(refused, failed)
+}
+
+// unrestored returns refused, the Connect error that stopped a write, with failed, the sentences of the .env variables the write could
+// not put back, said after its own sentence. It keeps the code and the details of refused, and returns refused itself when every
+// variable went back.
+func unrestored(refused error, failed []string) error {
 	if len(failed) == 0 {
 		return refused
 	}
 	message := refused.Error()
-	if said, ok := refused.(*connect.Error); ok {
-		message = said.Message()
+	failure, ok := refused.(*connect.Error)
+	if ok {
+		message = failure.Message()
 	}
-	return connect.NewError(connect.CodeOf(refused), sentence(message)+" Putting the keys file back failed as well: "+strings.Join(failed, " "))
+	out := connect.NewError(connect.CodeOf(refused), sentence(message)+" Putting the keys file back failed as well: "+strings.Join(failed, " "))
+	if !ok {
+		return out.WithCause(refused)
+	}
+	for _, detail := range failure.Details() {
+		out = out.WithDetail(detail)
+	}
+	return out.WithCause(failure.Unwrap())
 }
 
 // nested refuses writes when one of them writes inside the value another writes whole, which one write cannot save both of.

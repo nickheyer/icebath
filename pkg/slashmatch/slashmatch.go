@@ -94,23 +94,40 @@ func Fields(fields []string, query string, offset float64) float64 {
 	return math.Inf(1)
 }
 
+// innerWord is the score for a query that starts a word inside a name, such as "se" in mcp-servers. It ranks after every name the
+// query starts (1), since a person types a name from its start, and before a name that only contains the query (2).
+const innerWord = 1.5
+
+// named scores query against names: 0 when it is a whole name, 1 when it starts one, innerWord when it starts a word inside one, 2
+// when a name contains it, or +Inf.
+func named(names []string, query string) float64 {
+	var whole, words []string
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		tokens := Tokens(name)
+		whole = append(whole, tokens[0])
+		words = append(words, tokens[1:]...)
+	}
+	score := Fields(whole, query, 0)
+	if score > innerWord && slices.ContainsFunc(words, func(word string) bool { return strings.HasPrefix(word, query) }) {
+		return innerWord
+	}
+	return score
+}
+
 // Score computes the best match tier for item against query (0-2 for names/aliases, 3-5 for About, or +Inf).
 func Score(item Item, query string) float64 {
-	var named []string
-	for _, field := range append([]string{item.Name, item.Label}, item.Aliases...) {
-		if field != "" {
-			named = append(named, Tokens(field)...)
-		}
-	}
-	return math.Min(Fields(named, query, 0), Fields(Tokens(item.About), query, 3))
+	names := append([]string{item.Name, item.Label}, item.Aliases...)
+	return math.Min(named(names, query), Fields(Tokens(item.About), query, 3))
 }
 
 // alias returns the best matching alias if it outscores item's Name and Label, or "".
 func alias(item Item, query string) string {
-	own := Fields(append(Tokens(item.Name), Tokens(item.Label)...), query, 0)
-	best, by := own, ""
+	best, by := named([]string{item.Name, item.Label}, query), ""
 	for _, name := range item.Aliases {
-		if s := Fields(Tokens(name), query, 0); s < best {
+		if s := named([]string{name}, query); s < best {
 			best, by = s, name
 		}
 	}

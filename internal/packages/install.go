@@ -253,6 +253,8 @@ type realizing struct {
 	env httpx.Env
 	// Environment passed to child build processes.
 	child map[string]string
+	// The run's profile config, so a repair hook asks that profile for a sudo password
+	cfg *config.Config
 }
 
 // realize installs or verifies a pinned package into the store and updates facts.json.
@@ -272,7 +274,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 		digests = append(digests, a.SHA256)
 	}
 	if !opts.held {
-		release, err := s.lock(opts.report)
+		release, err := s.lock(ctx, opts.report)
 		if err != nil {
 			return "", err
 		}
@@ -362,7 +364,7 @@ func (h *Packages) realize(ctx context.Context, p *Package, l *lockfile, f *fact
 		}
 		reason, remedy := h.verify(p, staged, target), ""
 		if reason != "" && p.Repair != nil {
-			reason, remedy = p.Repair(ctx, h, build.report, staged, target, reason)
+			reason, remedy = p.Repair(ctx, h, opts.cfg, build.report, staged, target, reason)
 		}
 		if reason != "" {
 			return Failure(p.Name, "Verification failed: "+reason, remedy)
@@ -631,11 +633,11 @@ type operation struct {
 	trust bool
 }
 
-func (o *operation) lock(r Reporter) error {
+func (o *operation) lock(ctx context.Context, r Reporter) error {
 	if o.release != nil {
 		return nil
 	}
-	release, err := o.store.lock(r)
+	release, err := o.store.lock(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -696,7 +698,7 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 	checked := map[string]bool{}
 	if opts.op != nil {
 		checked = opts.op.checked
-		if err := opts.op.lock(opts.Report); err != nil {
+		if err := opts.op.lock(ctx, opts.Report); err != nil {
 			return nil, err
 		}
 	}
@@ -718,7 +720,7 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 			continue
 		}
 		got, _ := loc.facts.get(p.Name)
-		if err := h.refreshFound(p, loc, got, target, opts.op != nil, opts.Report); err != nil {
+		if err := h.refreshFound(ctx, p, loc, got, target, opts.op != nil, opts.Report); err != nil {
 			return nil, err
 		}
 		checked[key] = true
@@ -768,7 +770,7 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 				step = func(stage string, done, total int64, label string) { opts.Step(p.Name, stage, done, total, label) }
 			}
 			if _, err := h.realize(ctx, p, l, f, s, target, realizing{step: step, progress: opts.Progress, held: opts.op != nil,
-				report: opts.Report, logs: h.logsDir(cfg), env: cfg.Getenv, child: base}); err != nil {
+				report: opts.Report, logs: h.logsDir(cfg), env: cfg.Getenv, child: base, cfg: cfg}); err != nil {
 				return nil, err
 			}
 		}
@@ -781,13 +783,13 @@ func (h *Packages) Ensure(ctx context.Context, cfg *config.Config, name string, 
 }
 
 // refreshFound updates recorded environment variables for an existing store entry if changed.
-func (h *Packages) refreshFound(p *Package, loc *location, got fact, target string, held bool, r Reporter) error {
+func (h *Packages) refreshFound(ctx context.Context, p *Package, loc *location, got fact, target string, held bool, r Reporter) error {
 	entry := loc.store.entry(got.Entry)
 	if loc.facts.env(p.Name, loc.store.root).equal(p.env(entry, target)) {
 		return nil
 	}
 	if !held {
-		release, err := loc.store.lock(r)
+		release, err := loc.store.lock(ctx, r)
 		if err != nil {
 			return err
 		}

@@ -2,8 +2,9 @@
 // start an icebath server inside its own process (Start), and to get a client for that server or for any other icebath server
 // (Server.Client, Local, Remote, Connect). The program stays in control: icebath never runs its main loop. Everything icebath does is a
 // typed Connect call on the one connection a Client hands out (Client.Conn), made through the generated clients in pkg/gen, such as
-// sessionsv1connect.NewSessionServiceClient. The icebath program in cmd/icebath is Main, which takes no arguments and runs a standalone
-// server.
+// sessionsv1connect.NewSessionServiceClient. The icebath program in cmd/icebath takes no arguments: started in a terminal it is the
+// terminal client, a program that imports this package like any other, and started without a terminal it is Main, which runs a
+// standalone server.
 //
 // # Four ways in
 //
@@ -115,7 +116,8 @@
 // RestoreSessions restores an uploaded session export on a server on any computer. EncodeValue and DecodeValue write and read setting
 // values in the grammar ConfigService takes, and SaveSettings saves several in one write. PickLanguage, Words, Carry and FollowLanguage
 // give the window its language and the program its own words in it. FollowExtensions and FollowWidgets follow the extension and widget
-// lists, and OpenWidget drives a widget the program shows. RefusalOf reads a server's refusal in its typed form.
+// lists, and OpenWidget drives a widget the program shows in a window that declared FeatureWidgets. RefusalOf reads a server's refusal
+// in its typed form.
 //
 // # Voice
 //

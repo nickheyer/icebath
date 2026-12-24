@@ -33,7 +33,7 @@ type jobSpec struct {
 	Skills                          *[]string
 	Repeat                          *int
 	Model, Provider, Speed          *string
-	// Enabled controls whether the job runs on schedule, and PausedReason explains why when created paused.
+	// Enabled controls whether the job runs on schedule, and PausedReason explains why when the job is created paused or changed to paused.
 	Enabled      *bool
 	PausedReason string
 	// Pinned locks the job to the current main model or lets it track main model changes again.
@@ -69,8 +69,9 @@ func validJobID(id string) bool {
 	return true
 }
 
-// fields lists the job fields mutable via PATCH.
-var fields = []string{"name", "schedule", "prompt", "deliver", "skills", "skill", "repeat", "enabled", "model", "provider", "pinned", "speed"}
+// fields lists the job fields mutable via PATCH. paused and paused_reason pause a job with a reason, like /cron edit.
+var fields = []string{"name", "schedule", "prompt", "deliver", "skills", "skill", "repeat", "enabled", "paused", "paused_reason", "model",
+	"provider", "pinned", "speed"}
 
 func (j jobs) Routes() []api.Route {
 	return []api.Route{
@@ -117,7 +118,7 @@ func (j jobs) answer(handle func(w http.ResponseWriter, r *http.Request, cfg *co
 			err = handle(w, r, cfg, id)
 		}
 		if told, ok := errors.AsType[*refusal](err); ok {
-			api.Write(w, told.status, map[string]any{"error": told.message})
+			api.Refuse(w, told.status, "", told.message)
 			return nil
 		}
 		return err
@@ -203,9 +204,11 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 		}
 		spec.Repeat = &times
 	}
+	// null changes nothing in the pause state, the same as for every other field. Unmarshaling null into a bool succeeds and keeps false,
+	// so without this check {"enabled":null} would pause the job and {"paused":null} would resume it.
 	for _, name := range []string{"enabled", "paused"} {
 		raw, ok := body[name]
-		if !ok {
+		if !ok || string(raw) == "null" {
 			continue
 		}
 		var on bool
@@ -214,11 +217,17 @@ func specOf(w http.ResponseWriter, r *http.Request, strict bool) (jobSpec, error
 		}
 		if name == "paused" {
 			on = !on
-			if why, _ := text("paused_reason"); why != nil {
-				spec.PausedReason = strings.TrimSpace(*why)
-			}
 		}
 		spec.Enabled = &on
+	}
+	// paused_reason says why the job is paused, whichever of enabled and paused pauses it, and a request that does not pause the job
+	// leaves the reason unused.
+	why, err := text("paused_reason")
+	if err != nil {
+		return jobSpec{}, err
+	}
+	if why != nil && spec.Enabled != nil && !*spec.Enabled {
+		spec.PausedReason = strings.TrimSpace(*why)
 	}
 	if raw, ok := body["pinned"]; ok && string(raw) != "null" {
 		var pinned bool
@@ -289,10 +298,8 @@ func (j jobs) pausing(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	var body struct {
 		Reason string `json:"reason"`
 	}
-	if r.ContentLength != 0 {
-		if err := api.Decode(w, r, &body); err != nil {
-			return err
-		}
+	if err := api.Optional(w, r, &body); err != nil {
+		return err
 	}
 	job, err := j.Pause(r.Context(), cfg, id, strings.TrimSpace(body.Reason))
 	return answered(w, job, err)
@@ -309,10 +316,8 @@ func (j jobs) running(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	var body struct {
 		Prompt string `json:"prompt"`
 	}
-	if r.ContentLength != 0 {
-		if err := api.Decode(w, r, &body); err != nil {
-			return err
-		}
+	if err := api.Optional(w, r, &body); err != nil {
+		return err
 	}
 	if utf8.RuneCountInString(body.Prompt) > promptLimit {
 		return refused(http.StatusBadRequest, "Job prompt exceeds the %d-character limit.", promptLimit)

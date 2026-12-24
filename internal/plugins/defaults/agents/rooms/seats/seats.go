@@ -121,6 +121,16 @@ var (
 	errCatalog = &Refused{Code: link.CodeCatalog, Err: errors.New("Profile capabilities changed since seating; refresh the grant before retrying.")}
 )
 
+// invalid refuses a seat request this profile cannot serve as sent, in its own words. errors.Is matches it as room.ErrInvalid, so the
+// member routes answer it with HTTP 400 invalid_room_request. The room host retries an answer from 500 up and counts its request as
+// possibly run, which a refusal must not make it do.
+type invalid string
+
+func (e invalid) Error() string { return string(e) }
+
+// Is reports whether target matches room.ErrInvalid.
+func (e invalid) Is(target error) bool { return errors.Is(room.ErrInvalid, target) }
+
 // authorize validates the seat grant token, checks permission and installation binding, and verifies the seat has not been revoked.
 func (s *Seats) authorize(ctx context.Context, cfg *config.Config, token, permission string) (link.Claims, error) {
 	secret, err := s.store.Secret(ctx)
@@ -166,7 +176,8 @@ func (s *Seats) Invite(ctx context.Context, cfg *config.Config, invitation Invit
 		return link.Invited{}, err
 	}
 	if catalog.URL == "" {
-		return link.Invited{}, errors.New(catalog.Unreachable())
+		// The room host files this same refusal as room.ErrInvalid when it reads an unreachable catalog itself.
+		return link.Invited{}, invalid(catalog.Unreachable())
 	}
 	secret, err := s.store.Secret(ctx)
 	if err != nil {
@@ -328,7 +339,7 @@ func (s *Seats) Dispatch(ctx context.Context, cfg *config.Config, token, key str
 		return room.GuestRun{}, false, err
 	}
 	if key != dispatch.Key() {
-		return room.GuestRun{}, false, errors.New("Idempotency-Key does not match expected task attempt key " + dispatch.Key() + ".")
+		return room.GuestRun{}, false, invalid("Idempotency-Key does not match expected task attempt key " + dispatch.Key() + ".")
 	}
 	scope := claims.Scope()
 	digest := dispatch.Digest()
@@ -767,7 +778,7 @@ func (s *Seats) Approve(ctx context.Context, cfg *config.Config, token, id, requ
 		return err
 	}
 	if choice != approvals.Once && choice != approvals.Deny {
-		return errors.New("Approval choice must be once or deny.")
+		return invalid("Approval choice must be once or deny.")
 	}
 	run, err := s.store.GuestRun(ctx, claims.Scope(), id)
 	if err != nil {

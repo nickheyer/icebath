@@ -795,21 +795,19 @@ func hold(cfg *config.Config, key, text string) (holding, error) {
 	return holding{key: key, held: held, before: before}, err
 }
 
-// undo rolls back .env variables modified by holdings in reverse order and joins any rollback errors with err.
-func undo(cfg *config.Config, holdings []holding, err error) error {
-	failed := []error{err}
+// undo puts the .env variables holdings changed back as they were before, in reverse order, after refused, a Connect error, stopped the
+// write, and returns refused, saying as well any variable it could not put back.
+func undo(cfg *config.Config, holdings []holding, refused error) error {
+	var failed []string
 	for _, h := range slices.Backward(holdings) {
 		for _, profile := range h.held.Profiles {
 			was, had := h.before[profile][h.held.Variable]
 			if put := profileOf(cfg, profile).RestoreEnv(h.held.Variable, was, had); put != nil {
-				failed = append(failed, put)
+				failed = append(failed, sentence(put.Error()))
 			}
 		}
 	}
-	if len(failed) == 1 {
-		return err
-	}
-	return errors.Join(failed...)
+	return unrestored(refused, failed)
 }
 
 // heldNote formats a note describing where an extracted secret was stored and any sanitization warnings.
@@ -883,13 +881,13 @@ func writeAll(cfg *config.Config, writes []*write) ([]string, error) {
 		routed, err := w.route(cfg)
 		holdings = append(holdings, routed...)
 		if err != nil {
-			return nil, refusal(undo(cfg, holdings, err), connect.CodeInvalidArgument)
+			return nil, undo(cfg, holdings, refusal(err, connect.CodeInvalidArgument))
 		}
 		if len(routed) == 0 {
 			continue
 		}
 		if err := w.check(); err != nil {
-			return nil, refusal(undo(cfg, holdings, err), connect.CodeInvalidArgument)
+			return nil, undo(cfg, holdings, refusal(err, connect.CodeInvalidArgument))
 		}
 	}
 	plans := make([]*config.Plan, len(live))
@@ -905,7 +903,7 @@ func writeAll(cfg *config.Config, writes []*write) ([]string, error) {
 		err = config.KeepAll(plans...)
 	}
 	if err != nil {
-		return nil, refusal(undo(cfg, holdings, err), connect.CodeFailedPrecondition)
+		return nil, undo(cfg, holdings, refusal(err, connect.CodeFailedPrecondition))
 	}
 	notes := make([]string, len(holdings))
 	for i, h := range holdings {

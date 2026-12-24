@@ -114,6 +114,11 @@ func FunctionKey(n int) string {
 	return "f" + strconv.Itoa(n)
 }
 
+// FeatureWidgets is the client feature a window declares when it shows widgets itself (ClientOptions.Features). A widget's slash
+// command then sends that window the client action OPEN_WIDGET in place of text, and the program opens the widget with OpenWidget. A
+// window that does not declare it gets the widget rendered once as text.
+const FeatureWidgets = "widgets"
+
 // WidgetRefreshLeast is the shortest pace at which a program ticks and renders a widget again, whatever its spec says.
 const WidgetRefreshLeast = 100 * time.Millisecond
 
@@ -187,8 +192,9 @@ type WidgetRun struct {
 // OpenWidget opens widget, as the widget list gives it (FollowWidgets, WidgetService.List), with the argument its slash command was
 // given (WidgetService.Open), and runs it until the widget closes itself, the program closes it, it is no longer registered, or ctx
 // ends. A slash command answered with the client action OPEN_WIDGET names the widget by UiAction.extension and UiAction.target, its
-// key in the list, and carries the argument. The run renders the widget at once and hands each view to WidgetOptions.Viewed. A widget
-// that does not take the argument fails the open with *WidgetUsageError, whose usage line the program shows instead.
+// key in the list, and carries the argument. Only a window that declared FeatureWidgets gets that action. The run renders the widget at
+// once and hands each view to WidgetOptions.Viewed. A widget that does not take the argument fails the open with *WidgetUsageError,
+// whose usage line the program shows instead.
 func (c *Client) OpenWidget(ctx context.Context, widget *extensionsv1.Widget, opts WidgetOptions) (*WidgetRun, error) {
 	if widget == nil || widget.GetKey() == "" {
 		return nil, errWidgetNone

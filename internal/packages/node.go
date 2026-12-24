@@ -40,14 +40,15 @@ var libatomicInstallers = sync.OnceValue(func() map[string][]string {
 // Proxy environment variables forwarded to the distribution package manager.
 var libatomicVariables = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
 
-// repairLibatomic installs the system libatomic package once on Linux when Node fails to load libatomic.so.1.
-func repairLibatomic(ctx context.Context, h *Packages, r Reporter, entry, target, reason string) (string, string) {
+// repairLibatomic installs the system libatomic package once on Linux when Node fails to load libatomic.so.1. A sudo password prompt it
+// needs goes to the profile in cfg.
+func repairLibatomic(ctx context.Context, h *Packages, cfg *config.Config, r Reporter, entry, target, reason string) (string, string) {
 	if target != CurrentTarget() || !strings.HasPrefix(target, "linux") || !strings.Contains(reason, "libatomic.so.1") {
 		return reason, ""
 	}
 	h.trying.Lock()
 	if h.libatomic == nil {
-		tried, remedy := installLibatomic(ctx, h, reporter(r))
+		tried, remedy := installLibatomic(ctx, h, cfg, reporter(r))
 		h.libatomic = &attempt{tried: tried, remedy: remedy}
 	}
 	outcome := *h.libatomic
@@ -66,8 +67,9 @@ func repairLibatomic(ctx context.Context, h *Packages, r Reporter, entry, target
 	return retried, ""
 }
 
-// installLibatomic installs the distribution's libatomic package as root or via Sudoing, returning whether it ran and a manual command.
-func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, string) {
+// installLibatomic installs the distribution's libatomic package as root or via Sudoing for the profile in cfg, returning whether it ran
+// and a manual command.
+func installLibatomic(ctx context.Context, h *Packages, cfg *config.Config, r Reporter) (bool, string) {
 	machine := proc.Machine(libatomicVariables...)
 	path := machine[pathKey(machine)]
 	var install []string
@@ -93,7 +95,7 @@ func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, strin
 		r.Line(fmt.Sprintf("Node requires libatomic.so.1; running %s (enter sudo password if prompted)...",
 			shown), ToneDetail)
 		var err error
-		if argv, stdin, err = h.sudo(ctx, append([]string{"sudo"}, install...)); err != nil {
+		if argv, stdin, err = h.sudo(ctx, cfg, append([]string{"sudo"}, install...)); err != nil {
 			return false, strs.Full(err.Error()) + fmt.Sprintf(" Install the missing library with `%s`, then try again.", shown)
 		}
 		// Resolve sudo from the machine PATH found earlier.
@@ -185,7 +187,8 @@ func (h *Packages) RecordTree(cfg *config.Config, dir string) error {
 		return err
 	}
 	path := h.treesPath(cfg)
-	release, err := lockDocument(path)
+	// Every holder of this lock keeps it only while it reads and writes the file, so the wait is short.
+	release, err := lockDocument(context.Background(), path)
 	if err != nil {
 		return err
 	}

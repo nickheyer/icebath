@@ -83,12 +83,17 @@ func (a *API) botCreate(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 		return true, err
 	}
 	if len(refused) > 0 {
-		return true, &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "bot_chat_parameters_unsupported",
-			Message: "Bot Session creation refused: " + strings.Join(refused, ", ") + " cannot be set, because the Bot Session runs on " +
-				"the profile's own model and prompt."}
+		return true, botFieldsRefused(refused)
 	}
 	a.sessionAnswer(w, http.StatusCreated, chat)
 	return true, nil
+}
+
+// botFieldsRefused refuses a request that makes the Bot Session with fields the bots plugin refused to set.
+func botFieldsRefused(refused []string) *failure {
+	return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "bot_chat_parameters_unsupported",
+		Message: "Bot Session creation refused: " + strings.Join(refused, ", ") + " cannot be set, because the Bot Session runs on " +
+			"the profile's own model and prompt."}
 }
 
 // isBotSession reports whether session is cfg's profile's Bot Session or one of its continuations.
@@ -119,8 +124,9 @@ func (a *API) isBotSession(ctx context.Context, cfg *config.Config, session stri
 }
 
 // botAdmit hands a text-only message aimed at the profile's Bot Session to the bots plugin and waits up to wait for its outcome. It
-// reports false when no bots plugin is registered or the session is not the Bot Session, and refuses attachments aimed at the Bot Session
-// so they never bypass the bot queue, model lock, or loop guard. New requests are refused while the server shuts down, Emergency Stop is
+// reports false when no bots plugin is registered or the session is not the Bot Session. It refuses attachments aimed at the Bot Session
+// so they never bypass the bot queue, model lock, or loop guard, and anything else the message sets that the Bot Session cannot take
+// (asking.botless), so nothing a caller asked for is dropped. New requests are refused while the server shuts down, Emergency Stop is
 // active, or the profile is at its concurrency limit.
 func (a *API) botAdmit(ctx context.Context, cfg *config.Config, session string, ask asking, wait time.Duration) (BotReceipt, BotChats, bool,
 	error) {
@@ -128,13 +134,18 @@ func (a *API) botAdmit(ctx context.Context, cfg *config.Config, session string, 
 	if !ok {
 		return BotReceipt{}, nil, false, nil
 	}
-	if len(ask.media) > 0 {
+	if len(ask.media) > 0 || len(ask.botless) > 0 {
 		ours, err := a.isBotSession(ctx, cfg, session)
 		if err != nil || !ours {
 			return BotReceipt{}, nil, false, err
 		}
-		return BotReceipt{}, nil, false, &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "bot_chat_media_unsupported",
-			Message: "Bot Session messages cannot include media attachments. Send plain text instead."}
+		if len(ask.media) > 0 {
+			return BotReceipt{}, nil, false, &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "bot_chat_media_unsupported",
+				Message: "Bot Session messages cannot include media attachments. Send plain text instead."}
+		}
+		return BotReceipt{}, nil, false, &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "bot_chat_parameters_unsupported",
+			Message: "A message to the Bot Session cannot set " + strs.And(ask.botless) + ", because the Bot Session runs on the profile's " +
+				"own model, instructions, approvals and settings. Send the message without them."}
 	}
 	if err := a.refusing(cfg); err != nil {
 		return BotReceipt{}, nil, false, err
@@ -146,6 +157,29 @@ func (a *API) botAdmit(ctx context.Context, cfg *config.Config, session string, 
 	}
 	receipt.Session = strs.Filled(receipt.Session, session)
 	return receipt, chats, true, nil
+}
+
+// botFields lists, in order, what a message sets beyond its text that the Bot Session cannot take: instructions, a model route, session
+// overrides, a reasoning effort, a service tier and yolo. The Bot Session runs on the profile's own model, instructions, approvals and
+// settings.
+func botFields(route modelRoute, system string, asked tuning, overrides, yolo bool) []string {
+	var out []string
+	for _, field := range []struct {
+		name string
+		set  bool
+	}{{"instructions", strings.TrimSpace(system) != ""}, {"model", route != (modelRoute{})}, {"overrides", overrides},
+		{"reasoning_effort", asked.effort != ""}, {"service_tier", asked.speed != ""}, {"yolo", yolo}} {
+		if field.set {
+			out = append(out, field.name)
+		}
+	}
+	return out
+}
+
+// launched reports whether a run's session overrides set anything.
+func launched(launch runner.Launch) bool {
+	return len(launch.Skills) > 0 || launch.MaxTurns != nil || launch.RunBudget != nil || launch.PassSessionID != nil ||
+		launch.IgnoreRules != nil || launch.IgnoreUserConfig != nil || launch.SafeMode != nil || launch.Checkpoints != nil
 }
 
 // botChatCompletion answers a non-streaming /v1/chat/completions request through the Bot Session when session is the Bot Session,
@@ -383,8 +417,7 @@ func (a *API) botAgain(ctx context.Context, cfg *config.Config, id string, found
 // status, and stopping the run cancels the delivery. It returns the run already tracked under id when there is one.
 func (a *API) botFollow(cfg *config.Config, chats BotChats, id string, receipt BotReceipt, model, owner string, created time.Time) *tracked {
 	run := &tracked{api: a, id: id, profile: cfg.Profile(), model: model, owner: owner, created: created, updated: time.Now(),
-		session: receipt.Session, status: runQueued, recorded: true, waiting: map[chan struct{}]struct{}{}, delivery: receipt.Delivery,
-		bots: chats}
+		session: receipt.Session, status: runQueued, waiting: map[chan struct{}]struct{}{}, delivery: receipt.Delivery, bots: chats}
 	if !receipt.open() {
 		a.botEnd(cfg, run, receipt)
 		a.mu.Lock()

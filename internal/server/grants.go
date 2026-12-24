@@ -46,8 +46,12 @@ func Granted(ctx context.Context) (Grant, bool) {
 
 // Scoped reports whether the connection uses a profile-scoped ticket and returns a predicate
 // testing whether a given profile is allowed. Host-wide and other-profile resources are hidden
-// from profile-scoped connections.
+// from profile-scoped connections. An HTTP API request authenticated by a profile's API key is scoped to that profile, and its
+// predicate is Reaches.
 func Scoped(ctx context.Context) (reaches func(profile string) bool, scoped bool) {
+	if confined(ctx) != "" {
+		return func(profile string) bool { return Reaches(ctx, profile) }, true
+	}
 	grant, ok := Granted(ctx)
 	if !ok || grant.Scope == ScopeHost {
 		return nil, false
@@ -91,8 +95,12 @@ func (s *Server) granted(r *http.Request) (*http.Request, bool, error) {
 
 // Reaches reports whether ctx is allowed to act on profile. Password and in-process clients always
 // return true, while ticketed connections are checked against their grant scope. Handlers use this
-// for profile names carried outside the standard profile field (such as rename or delete targets).
+// for profile names carried outside the standard profile field (such as rename or delete targets). An HTTP API request authenticated by
+// a profile's API key reaches that profile only, and a ticket its connection also carries narrows that further.
 func Reaches(ctx context.Context, profile string) bool {
+	if own := confined(ctx); own != "" && own != profile {
+		return false
+	}
 	grant, ok := Granted(ctx)
 	return !ok || grant.Reaches(profile)
 }
@@ -214,7 +222,8 @@ func (s *Server) guarded(guards map[string]string, reads map[string]bool) connec
 // demand holds a ticketed request to capability, as a guard does (Guarded): an agent process and a ticket without the capability are
 // refused, and a caller nothing proves the user started is refused a prompt answer (CanApprove) and waits for /confirm in a window before
 // a protection is lowered (CanLower, CanLock). path is the procedure the refusal of a missing capability names, and name what the
-// other refusals and the /confirm notice call the request. s may be nil, which leaves no window to confirm in.
+// other refusals and the /confirm notice call the request. A request that did not reach a server has a nil s: a seated grant still passes
+// (proven), and no window is there to confirm anything else.
 func (s *Server) demand(ctx context.Context, grant Grant, capability, path, name string) error {
 	switch {
 	case grant.Agent:
@@ -223,7 +232,7 @@ func (s *Server) demand(ctx context.Context, grant Grant, capability, path, name
 		return connect.NewError(connect.CodePermissionDenied, "This connection's ticket does not allow "+path+".")
 	case capability != CanApprove && !slices.Contains(confirmable, capability):
 		return nil
-	case s != nil && s.proven(ctx, grant):
+	case s.proven(ctx, grant):
 		return nil
 	case capability == CanApprove:
 		// Only a proven local terminal or a client that answers server requests can answer interactive session prompts.

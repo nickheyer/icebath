@@ -171,7 +171,8 @@ func Cancelled(msg *Message) (string, bool) {
 // Exchange carries the session over a stream of frames, as the stdio transport of MCP and a relay of it do. read returns the next frame
 // (one JSON-RPC message, or a batch) until it returns an error, and write sends one message. Each request runs in its own goroutine
 // under ctx, a notifications/cancelled cancels the request it names, and a change of the tool list after the client listed it is told
-// with notifications/tools/list_changed. A frame that is not JSON-RPC is answered with a parse error. Exchange returns nil when read
+// with notifications/tools/list_changed. A frame that is not JSON is answered with a parse error, and one that is JSON but no message or
+// batch of messages, such as an empty batch or a batch with a null element, with an invalid request. Exchange returns nil when read
 // reports io.EOF, once every request it started has ended.
 func (s *Server) Exchange(ctx context.Context, read func() ([]byte, error), write func(*Message) error) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -217,8 +218,9 @@ func (s *Server) Exchange(ctx context.Context, read func() ([]byte, error), writ
 		frame, err := read()
 		if len(bytes.TrimSpace(frame)) > 0 {
 			msgs, derr := DecodeMessages(frame)
-			if derr != nil {
-				send(NewErrorResponse(json.RawMessage("null"), CodeParseError, "The message is not valid JSON-RPC."))
+			if derr != nil || len(msgs) == 0 {
+				code, message := malformed(frame, derr)
+				send(NewErrorResponse(json.RawMessage("null"), code, message))
 			}
 			for _, msg := range msgs {
 				if id, ok := Cancelled(msg); ok {

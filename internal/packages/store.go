@@ -94,18 +94,19 @@ func (s *store) publish(staged, name string) error {
 // Lock file guarding mutations to a store or Python environment root.
 const installLock = ".install.lock"
 
-// lock acquires the store install lock, displaying a status message if another install is in progress.
-func (s *store) lock(r Reporter) (func(), error) {
+// lock acquires the store install lock, displaying a status message if another install is in progress. Both waits end when ctx ends,
+// so a run stops waiting for another install once its call ends or its server stops.
+func (s *store) lock(ctx context.Context, r Reporter) (func(), error) {
 	if err := makeHomeDir(s.home, s.root); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(s.root, installLock)
-	release, err := fsx.Lock(context.Background(), path, 2*time.Second)
+	release, err := fsx.Lock(ctx, path, 2*time.Second)
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		return release, err
 	}
 	reporter(r).Status("Waiting for another icebath install to finish...")
-	return fsx.Lock(context.Background(), path, -1)
+	return fsx.Lock(ctx, path, -1)
 }
 
 // take copies a pre-fetched image archive to dest and verifies its SHA-256 digest.

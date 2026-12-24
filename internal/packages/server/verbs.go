@@ -217,8 +217,8 @@ func Note(p packages.Program) string {
 	return ""
 }
 
-// Changes lists in words what an update plan would do: each program moving to its newest version, the Python sets reinstalled, and
-// the feature packages updated.
+// Changes lists in words what an update plan would do: each program moving to its newest version, the Python sets resolved again or
+// reinstalled, and the feature packages updated.
 func Changes(plan *packages.Plan) []string {
 	var moves, clauses []string
 	for _, newer := range plan.Packages {
@@ -230,7 +230,7 @@ func Changes(plan *packages.Plan) []string {
 		clauses = append(clauses, strs.And(moves))
 	}
 	if len(plan.Sets) > 0 {
-		clauses = append(clauses, "reinstall "+strs.And(plan.Sets))
+		clauses = append(clauses, "bring "+strs.And(plan.Sets)+" up to date")
 	}
 	if n := len(plan.Environments); n > 0 {
 		clauses = append(clauses, "update "+strs.Count(n, "Python package"))
@@ -263,6 +263,18 @@ func Wide(ctx context.Context) error {
 		return connect.NewError(connect.CodePermissionDenied, errWide.Error())
 	}
 	return nil
+}
+
+// HeldWide wraps a repair that changes every profile's programs on this computer, such as a security repair that updates them, so Wide
+// refuses it to a connection held to one profile. The refusal comes back as a plain sentence without its code, because the security
+// audit and the doctor say a failed repair in words.
+func HeldWide(repair func(ctx context.Context) (string, error)) func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		if refused, ok := errors.AsType[*connect.Error](Wide(ctx)); ok {
+			return "", errors.New(refused.Message())
+		}
+		return repair(ctx)
+	}
 }
 
 // Holds refuses what, an operation that downloads, runs, changes or deletes programs on the server's computer, to anyone but the user

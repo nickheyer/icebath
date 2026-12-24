@@ -151,7 +151,7 @@ func (c commands) status(local bool) string {
 	if cfg.GetBool(monitoringconfig.Scrape) {
 		at := "/metrics on icebath server"
 		if served, _ := c.server.Serving(); served != "" {
-			at = "http://" + served + monitoring.ScrapePath
+			at = mo.ScrapeAt(served)
 		}
 		fmt.Fprintf(&b, "Prometheus metrics are served at %s (%s).\n", at, access(cfg.GetString(monitoringconfig.Access)))
 	} else {

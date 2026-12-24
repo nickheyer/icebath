@@ -35,7 +35,8 @@ type InstallArgs struct {
 func (h *Packages) refusal(a InstallArgs) string {
 	if a.Target != "" {
 		if !slices.Contains(Targets, a.Target) && !slices.Contains(AndroidTargets, a.Target) {
-			return fmt.Sprintf("Unknown target %s. Known targets are %s.", a.Target, strs.And(slices.Concat(Targets, AndroidTargets)))
+			return fmt.Sprintf("Unknown target %s. Known targets are %s.", a.Target, strs.And(strs.Unique(slices.Concat(Targets,
+				AndroidTargets))))
 		}
 		if len(a.Names) == 0 {
 			return "Staging for another target needs the programs to stage."
@@ -71,9 +72,10 @@ func (h *Packages) refusal(a InstallArgs) string {
 // It returns whether all requested installations succeeded.
 func (h *Packages) Install(ctx context.Context, cfg *config.Config, a InstallArgs, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
-	ctx, receipt := beginReceipt(ctx, KindInstall, a.Names, r)
+	ctx, receipt := h.begin(ctx, cfg, KindInstall, a.Names, r)
+	defer receipt.settle()
 	ok, err := h.install(ctx, cfg, a, reporter(r))
-	h.finish(cfg, receipt, ok && err == nil)
+	receipt.finish(ok && err == nil)
 	return ok, err
 }
 
@@ -288,9 +290,10 @@ func (h *Packages) drift(cfg *config.Config) []string {
 // It returns whether all removals succeeded.
 func (h *Packages) Remove(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
-	ctx, receipt := beginReceipt(ctx, KindRemove, names, r)
+	ctx, receipt := h.begin(ctx, cfg, KindRemove, names, r)
+	defer receipt.settle()
 	ok, err := h.remove(ctx, cfg, strs.Unique(names), reporter(r))
-	h.finish(cfg, receipt, ok && err == nil)
+	receipt.finish(ok && err == nil)
 	return ok, err
 }
 
@@ -375,7 +378,7 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 		}
 		was, kept := program.Standing.installed(), h.usedElsewhere(profile, name)
 		if was && !kept {
-			if err := h.removePackage(p, r); err != nil {
+			if err := h.removePackage(ctx, p, r); err != nil {
 				return false, err
 			}
 		}
@@ -403,9 +406,9 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 }
 
 // removePackage removes a package from facts.json under the store lock and deletes or defers cleanup of its store entry.
-func (h *Packages) removePackage(p *Package, r Reporter) error {
+func (h *Packages) removePackage(ctx context.Context, p *Package, r Reporter) error {
 	s := h.store()
-	release, err := s.lock(r)
+	release, err := s.lock(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -440,9 +443,10 @@ func (h *Packages) Env(names []string) map[string]string {
 // When names is empty, it also rebuilds broken Python environments and purges corrupt Python cache entries.
 func (h *Packages) Check(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
-	ctx, receipt := beginReceipt(ctx, KindCheck, names, r)
+	ctx, receipt := h.begin(ctx, cfg, KindCheck, names, r)
+	defer receipt.settle()
 	ok, err := h.check(ctx, cfg, strs.Unique(names), reporter(r))
-	h.finish(cfg, receipt, ok && err == nil)
+	receipt.finish(ok && err == nil)
 	return ok, err
 }
 
@@ -676,7 +680,7 @@ func (h *Packages) clearCache(ctx context.Context, cfg *config.Config, r Reporte
 			failed(ctx, r, "Python downloads", err)
 			return false, nil
 		}
-	} else if err := removeCorrupt(cache, corrupt); err != nil {
+	} else if err := removeCorrupt(ctx, cache, corrupt); err != nil {
 		return false, err
 	}
 	if left := slices.Sorted(maps.Keys(corruptCached(cache))); len(left) > 0 {
@@ -757,9 +761,10 @@ func (h *Packages) recordedEnvironments(cfg *config.Config) ([]recorded, error) 
 // Clean removes unreferenced store entries, stale download partials, unused Termux indexes, and old Python environment generations.
 func (h *Packages) Clean(ctx context.Context, cfg *config.Config, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
-	ctx, receipt := beginReceipt(ctx, KindClean, nil, r)
+	ctx, receipt := h.begin(ctx, cfg, KindClean, nil, r)
+	defer receipt.settle()
 	err := h.clean(ctx, cfg, reporter(r))
-	h.finish(cfg, receipt, err == nil)
+	receipt.finish(err == nil)
 	return err == nil, err
 }
 
@@ -767,7 +772,7 @@ func (h *Packages) clean(ctx context.Context, cfg *config.Config, r Reporter) er
 	s := h.store()
 	removed, kept := 0, 0
 	if fsx.IsDir(s.root) || fsx.IsDir(s.partials) {
-		release, err := s.lock(r)
+		release, err := s.lock(ctx, r)
 		if err != nil {
 			return err
 		}
@@ -817,7 +822,7 @@ func (h *Packages) clean(ctx context.Context, cfg *config.Config, r Reporter) er
 	for _, dir := range []string{h.extrasRoot(), environmentsDir(cfg)} {
 		roots, _ := os.ReadDir(dir)
 		for _, root := range roots {
-			n, err := collectGenerations(filepath.Join(dir, root.Name()), 24*time.Hour)
+			n, err := collectGenerations(ctx, filepath.Join(dir, root.Name()), 24*time.Hour)
 			if err != nil {
 				return err
 			}
@@ -876,12 +881,13 @@ func (h *Packages) livePin(root string, l *lockfile) func(name string, row fact)
 	}
 }
 
-// collectGenerations deletes unselected environment generations older than minAge under the root lock.
-func collectGenerations(root string, minAge time.Duration) (int, error) {
+// collectGenerations deletes unselected environment generations older than minAge under the root lock. It waits at most 10 seconds for
+// that lock, and no longer than ctx lasts.
+func collectGenerations(ctx context.Context, root string, minAge time.Duration) (int, error) {
 	if !fsx.IsDir(root) {
 		return 0, nil
 	}
-	release, err := fsx.Lock(context.Background(), filepath.Join(root, installLock), 10*time.Second)
+	release, err := fsx.Lock(ctx, filepath.Join(root, installLock), 10*time.Second)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return 0, nil
 	}
@@ -1122,9 +1128,10 @@ func (h *Packages) lookUp(cfg *config.Config, lookups []lookup, target string, d
 // It returns whether all updates succeeded.
 func (h *Packages) Update(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
-	ctx, receipt := beginReceipt(ctx, KindUpdate, names, r)
+	ctx, receipt := h.begin(ctx, cfg, KindUpdate, names, r)
+	defer receipt.settle()
 	ok, err := h.update(ctx, cfg, strs.Unique(names), reporter(r))
-	h.finish(cfg, receipt, ok && err == nil)
+	receipt.finish(ok && err == nil)
 	return ok, err
 }
 
@@ -1156,7 +1163,7 @@ func (h *Packages) update(ctx context.Context, cfg *config.Config, names []strin
 				changed = append(changed, d)
 			}
 		}
-		pinned, err := h.applyPins(ctx, cfg, changed, l, r)
+		pinned, err := h.applyPins(ctx, cfg, changed, l, len(programs) > 0, r)
 		if err != nil {
 			return false, err
 		}
@@ -1180,20 +1187,30 @@ func (h *Packages) update(ctx context.Context, cfg *config.Config, names []strin
 	return ok, nil
 }
 
-// applyPins resolves artifacts for updated packages, saves lock.json, and installs the updated packages.
-func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []*decision, l *lockfile, r Reporter) (bool, error) {
+// applyPins resolves artifacts for updated packages, saves lock.json, and installs the updated packages. An update that named its
+// programs installs each of them. An update over every program installs only the programs on this computer, working or broken, so it
+// never downloads a program nobody installed. A program that is not on this computer keeps its new pin and gets that version when it
+// is installed.
+func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []*decision, l *lockfile, named bool, r Reporter) (bool,
+	error) {
 	if len(changed) == 0 {
 		r.Line("Every program is up to date.", ToneGood)
 		return true, nil
 	}
+	s, target := h.store(), CurrentTarget()
+	f, err := readFacts(s.root, false)
+	if err != nil {
+		return false, err
+	}
 	ok := true
-	var pinned []string
+	var pinned, installing []string
+	var parked []*decision
 	for _, d := range changed {
 		p, err := h.Package(d.name)
 		if err != nil {
 			return false, err
 		}
-		artifacts, err := pinArtifacts(ctx, cfg, p, d, l.pins[d.name].For(CurrentTarget()), r)
+		artifacts, err := pinArtifacts(ctx, cfg, p, d, l.pins[d.name].For(target), r)
 		if err != nil {
 			detail := err.Error()
 			if he, ok := errors.AsType[*HTTPError](err); ok && he.URL != "" {
@@ -1204,8 +1221,14 @@ func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []
 			ok = false
 			continue
 		}
+		present := named || h.standing(p, l, f, s, target).installed()
 		l.set(d.name, *d.version, artifacts)
 		pinned = append(pinned, d.name)
+		if !present {
+			parked = append(parked, d)
+			continue
+		}
+		installing = append(installing, d.name)
 		if d.locked != nil && *d.locked != "" && *d.locked != *d.version {
 			r.Line(fmt.Sprintf("Updating %s from %s to %s.", d.name, *d.locked, *d.version), ToneStep)
 		} else {
@@ -1219,7 +1242,15 @@ func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []
 	if err := l.save(); err != nil {
 		return false, err
 	}
-	_, failures, err := h.installNames(ctx, cfg, pinned, r)
+	for _, d := range parked {
+		r.Line(fmt.Sprintf("Pinned %s to %s. It is not installed on this computer, so it gets that version when it is installed.", d.name,
+			*d.version), ToneGood)
+		receiptOf(ctx).step(d.name, true, *d.version, "")
+	}
+	if len(installing) == 0 {
+		return ok, nil
+	}
+	_, failures, err := h.installNames(ctx, cfg, installing, r)
 	if err != nil {
 		return false, err
 	}
@@ -1418,9 +1449,10 @@ func (h *Packages) refreshNode(ctx context.Context, cfg *config.Config, r Report
 // Pinning Python also re-resolves Python sets for that version.
 func (h *Packages) Pin(ctx context.Context, cfg *config.Config, name, version string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
-	ctx, receipt := beginReceipt(ctx, KindPin, []string{name}, r)
+	ctx, receipt := h.begin(ctx, cfg, KindPin, []string{name}, r)
+	defer receipt.settle()
 	ok, err := h.pin(ctx, cfg, name, strings.TrimSpace(version), reporter(r))
-	h.finish(cfg, receipt, ok && err == nil)
+	receipt.finish(ok && err == nil)
 	return ok, err
 }
 
@@ -1517,7 +1549,7 @@ func (h *Packages) resetSet(ctx context.Context, cfg *config.Config, e *Extra, v
 			" moves it to newer compatible packages.", ToneBad)
 		return false, nil
 	}
-	reset, err := h.resetExtra(e.Name)
+	reset, err := h.resetExtra(ctx, e.Name)
 	if err != nil {
 		return false, err
 	}
@@ -1526,7 +1558,7 @@ func (h *Packages) resetSet(ctx context.Context, cfg *config.Config, e *Extra, v
 		return true, nil
 	}
 	r.Line("Restored "+e.Title+" to default pins.", ToneGood)
-	receiptOf(ctx).step(e.Title, true, "Restore", "")
+	receiptOf(ctx).step(e.Title, true, "Restored to default pins", "")
 	standing, err := h.extraStanding(e, CurrentTarget())
 	if err != nil || !standing.installed() {
 		return err == nil, err
@@ -1567,7 +1599,7 @@ func (h *Packages) reconcile(ctx context.Context, cfg *config.Config, r Reporter
 	}
 	if built {
 		path := h.extrasPath()
-		release, err := lockDocument(path)
+		release, err := lockDocument(ctx, path)
 		if err != nil {
 			return false, err
 		}

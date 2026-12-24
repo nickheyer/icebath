@@ -223,6 +223,14 @@ func (s *service) Routes(mux *http.ServeMux, _ func(http.Handler) http.Handler) 
 	mux.HandleFunc("GET "+ViewPath, s.viewSocket)
 }
 
+// Attended reports the viewers the viewer route connects to the screen now, and when the last one left, so the server stays up while
+// someone watches the desktop over it (server.Attendant). A viewer over View is a window stream, which the server counts already.
+func (s *service) Attended() (int, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.viewers, s.viewed
+}
+
 // viewSocket bridges a WebSocket viewer to the screen. Ticket and screen refusals arrive after the upgrade as close codes, so the
 // client can tell "observe again" from "the screen is gone". Both pumps are stopped and waited for before it returns.
 func (s *service) viewSocket(w http.ResponseWriter, r *http.Request) {
@@ -247,6 +255,17 @@ func (s *service) viewSocket(w http.ResponseWriter, r *http.Request) {
 		shut(closeDesktopGone, botdesktop.ErrNotRunning.Error())
 		return
 	}
+	// A viewer the ticket admitted keeps the server up while it watches, and its leaving counts as the last activity. A request without
+	// a valid ticket never counts, so nobody keeps the server awake through this open route.
+	s.mu.Lock()
+	s.viewers++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.viewers--
+		s.viewed = time.Now()
+		s.mu.Unlock()
+	}()
 	var clean atomic.Bool
 	type stop struct {
 		code   int

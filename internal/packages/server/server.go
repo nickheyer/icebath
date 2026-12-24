@@ -340,7 +340,7 @@ func (s *service) History(ctx context.Context, request *packagesv1.HistoryReques
 	named := kinds()
 	for _, receipt := range s.verbs.packages.History(cfg) {
 		run := &packagesv1.Run{Kind: named[receipt.Kind], Started: timestamppb.New(receipt.Started), Ok: receipt.OK, Names: receipt.Names,
-			Warnings: receipt.Warnings, Refusal: receipt.Refusal}
+			Warnings: receipt.Warnings, Refusal: receipt.Refusal, Running: receipt.Running}
 		if !receipt.Finished.IsZero() {
 			run.Finished = timestamppb.New(receipt.Finished)
 		}

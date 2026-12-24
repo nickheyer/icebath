@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync/atomic"
 )
@@ -123,7 +124,8 @@ func encodeParams(params any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// DecodeMessages parses a single JSON-RPC message or a batch array.
+// DecodeMessages parses a single JSON-RPC message or a batch array. A batch with a null element is refused whole, since every caller
+// takes each batch element for a message.
 func DecodeMessages(data []byte) ([]*Message, error) {
 	trimmed := trimSpace(data)
 	if len(trimmed) == 0 {
@@ -134,6 +136,9 @@ func DecodeMessages(data []byte) ([]*Message, error) {
 		if err := json.Unmarshal(trimmed, &batch); err != nil {
 			return nil, fmt.Errorf("invalid JSON-RPC batch from server: %w", err)
 		}
+		if at := slices.Index(batch, nil); at >= 0 {
+			return nil, fmt.Errorf("invalid JSON-RPC batch from server: element %d is null", at)
+		}
 		return batch, nil
 	}
 	var one Message
@@ -141,6 +146,19 @@ func DecodeMessages(data []byte) ([]*Message, error) {
 		return nil, fmt.Errorf("invalid JSON-RPC message from server: %w", err)
 	}
 	return []*Message{&one}, nil
+}
+
+// malformed returns the JSON-RPC error code and message for a client's frame that DecodeMessages refused with err, or that is an empty
+// batch when err is nil, following JSON-RPC 2.0: a parse error for text that is not JSON, and an invalid request for JSON that is not a
+// message or a batch of messages.
+func malformed(frame []byte, err error) (int, string) {
+	switch {
+	case err == nil:
+		return CodeInvalidRequest, "The batch is empty. Send at least one message in it."
+	case !json.Valid(frame):
+		return CodeParseError, "The message is not valid JSON. Send one JSON-RPC message, or a batch of them."
+	}
+	return CodeInvalidRequest, "The message is not a JSON-RPC message or a batch of them. Send each message as a JSON object."
 }
 
 func trimSpace(b []byte) []byte {

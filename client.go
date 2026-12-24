@@ -52,8 +52,8 @@ type ClientOptions struct {
 	// Handles lists the exact request kinds the window answers. Empty with Answers set answers every kind. An entry the server cannot
 	// take is left out alone, so one malformed entry never costs the window its approvals
 	Handles []string
-	// Features lists what the client does itself, such as action.<name> for a client action it performs. The server offers the slash
-	// commands whose answers ask for those actions
+	// Features lists what the client does itself: FeatureOpen for the links it opens, FeatureWidgets for the widgets it shows, and
+	// action.<name> for any other client action it performs. The server offers the slash commands whose answers ask for those actions
 	Features []string
 	// DesktopLocal declares the desktop app on the server's computer. It counts only on a connection Local or Connect attached through
 	// the settings folder's control channel, and the server then offers first-run setup to this window

@@ -157,11 +157,17 @@ func Marked(err error, kind string) bool {
 }
 
 // connected calls visit with every Connect error in err's chain, the branches of a joined error included, until visit reports true,
-// and reports whether it did.
+// and reports whether it did. The chain ends at a Connect error a server answered: an in-process call keeps the server's own causes below
+// it, which a call over the network never carries, so a program reads the same details from both.
 func connected(err error, visit func(*connect.Error) bool) bool {
 	for err != nil {
-		if failure, ok := err.(*connect.Error); ok && failure != nil && visit(failure) {
-			return true
+		if failure, ok := err.(*connect.Error); ok && failure != nil {
+			if visit(failure) {
+				return true
+			}
+			if failure.IsRemote() {
+				return false
+			}
 		}
 		switch wrapped := err.(type) {
 		case interface{ Unwrap() error }:

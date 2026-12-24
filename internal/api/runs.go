@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/rs/zerolog/log"
 
 	apiconfig "github.com/lotekrelay/icebath/v2/internal/api/config"
@@ -24,6 +25,7 @@ import (
 	"github.com/lotekrelay/icebath/v2/internal/runner"
 	"github.com/lotekrelay/icebath/v2/internal/server"
 	"github.com/lotekrelay/icebath/v2/internal/sessions"
+	"github.com/lotekrelay/icebath/v2/internal/sessions/fault"
 	"github.com/lotekrelay/icebath/v2/internal/surface"
 	"github.com/lotekrelay/icebath/v2/internal/tools"
 	"github.com/lotekrelay/icebath/v2/internal/tools/redact"
@@ -83,12 +85,11 @@ type tracked struct {
 	// Pending approval and clarification prompts.
 	approvals []runner.Approval
 	questions *runner.Questions
-	// Sequential event buffer and subscriber wakeup channels when recorded is true.
-	recorded bool
-	events   []map[string]any
-	first    int
-	last     string
-	waiting  map[chan struct{}]struct{}
+	// Sequential event buffer and subscriber wakeup channels.
+	events  []map[string]any
+	first   int
+	last    string
+	waiting map[chan struct{}]struct{}
 	// Final outcome populated once the run completes.
 	ended  bool
 	output string
@@ -109,9 +110,6 @@ func (t *tracked) event(name string, fields map[string]any) {
 // appendEvent appends a run event and wakes active SSE listeners. The caller holds t.mu.
 func (t *tracked) appendEvent(name string, fields map[string]any) {
 	t.last, t.updated = name, time.Now()
-	if !t.recorded {
-		return
-	}
 	event := map[string]any{"event": name, "run_id": t.id, "timestamp": float64(time.Now().UnixMilli()) / 1000}
 	for key, value := range fields {
 		event[key] = value
@@ -209,7 +207,7 @@ func (t *tracked) note(step runner.Step, limit int) {
 // statusOf maps a finished run's reply to the status the run ends with.
 func statusOf(reply runner.Reply) string {
 	switch reason, completed := finished(reply); {
-	case reason == "cancelled", reply.Stopped:
+	case reason == "cancelled":
 		return runCancelled
 	case !completed:
 		return runFailed
@@ -298,10 +296,11 @@ func (t *tracked) told() map[string]any {
 }
 
 // track registers a new run owned by owner, records the owner so status reads after the run ends stay scoped, and prunes old completed
-// entries.
-func (a *API) track(cfg *config.Config, t *turn, model, session, owner string, recorded bool) *tracked {
+// entries. Every run records its events, so /v1/runs/{id}/events follows a session chat, a chat completion or a response the same way it
+// follows a /v1/runs run.
+func (a *API) track(cfg *config.Config, t *turn, model, session, owner string) *tracked {
 	run := &tracked{api: a, id: "run_" + t.run.ID, profile: cfg.Profile(), model: model, owner: owner, created: time.Now(), updated: time.Now(),
-		turn: t, here: true, session: session, status: runQueued, recorded: recorded, waiting: map[chan struct{}]struct{}{}}
+		turn: t, here: true, session: session, status: runQueued, waiting: map[chan struct{}]struct{}{}}
 	a.mu.Lock()
 	a.live[run.id] = run
 	a.mu.Unlock()
@@ -319,6 +318,33 @@ func (a *API) own(cfg *config.Config, id string, record owned) {
 	}
 }
 
+// Ended keeps the status a /v1/runs run ended with in its owner record, in whichever process ends the run (runner.Follower). A replayed
+// keyed start then reports how the run ended after live tracking and the runner's records dropped it.
+func (a *API) Ended(record runner.Record) {
+	if record.Source != Source || record.Origin != runsOrigin || record.Profile == "" {
+		return
+	}
+	cfg, err := a.config.Of(record.Profile)
+	if err != nil {
+		return
+	}
+	id, status := "run_"+record.ID, statusOf(record.Reply)
+	if _, known := a.kept(cfg).Owners[id]; !known {
+		return
+	}
+	if err := a.keep(cfg, func(state *kept) {
+		if found, ok := state.Owners[id]; ok {
+			found.Status = status
+			state.Owners[id] = found
+		}
+	}); err != nil {
+		log.Warn().Err(err).Str("run", id).Msg("Failed to record how an API run ended")
+	}
+}
+
+// Delivered completes runner.Follower. An API run answers the caller that follows it and is never delivered through the runner.
+func (a *API) Delivered(string, runner.Sending) {}
+
 // retrack follows a /v1/runs run that reruns in this process after a restart, so its status, event stream and controls report the rerun
 // to its end. The run is tracked from its first step or its end, so a rerun that never opens is reported from the runner's records.
 func (a *API) retrack(cfg *config.Config, cut runner.Cut, taking *runner.Taking) {
@@ -329,8 +355,7 @@ func (a *API) retrack(cfg *config.Config, cut runner.Cut, taking *runner.Taking)
 	}
 	keptOwner := a.kept(cfg).Owners[id]
 	run := &tracked{api: a, id: id, profile: cfg.Profile(), model: strs.Filled(keptOwner.Model, modelName(cfg)), owner: keptOwner.Scope,
-		created: created, updated: time.Now(), here: true, session: cut.Request.Session, status: runQueued, recorded: true,
-		waiting: map[chan struct{}]struct{}{}}
+		created: created, updated: time.Now(), here: true, session: cut.Request.Session, status: runQueued, waiting: map[chan struct{}]struct{}{}}
 	var once sync.Once
 	follow := func() {
 		once.Do(func() {
@@ -352,7 +377,8 @@ func (a *API) retrack(cfg *config.Config, cut runner.Cut, taking *runner.Taking)
 	}
 }
 
-// runState uses the tracked status or recorded outcome and defaults to queued until either is available.
+// runState uses the tracked status, the runner's records, or the status the owner record kept when the run ended (API.Ended), and
+// defaults to queued until one of them is available.
 func (a *API) runState(cfg *config.Config, id string) string {
 	a.mu.Lock()
 	run := a.live[id]
@@ -365,7 +391,8 @@ func (a *API) runState(cfg *config.Config, id string) string {
 		defer run.mu.Unlock()
 		return run.status
 	}
-	if found, ok := a.kept(cfg).Owners[id]; ok && found.Delivery != "" {
+	found, known := a.kept(cfg).Owners[id]
+	if known && found.Delivery != "" {
 		if bot, err := a.botAgain(a.runner.Context(), cfg, id, found); err == nil {
 			bot.mu.Lock()
 			defer bot.mu.Unlock()
@@ -384,6 +411,9 @@ func (a *API) runState(cfg *config.Config, id string) string {
 		if "run_"+record.ID == id && record.Source == Source {
 			return statusOf(record.Reply)
 		}
+	}
+	if known && found.Status != "" {
+		return found.Status
 	}
 	return runQueued
 }
@@ -461,8 +491,7 @@ func (a *API) run(r *http.Request, cfg *config.Config) (*tracked, error) {
 	for _, record := range a.runner.Recent(cfg.Profile()) {
 		if "run_"+record.ID == id && record.Source == Source {
 			kept := &tracked{api: a, id: id, profile: cfg.Profile(), model: strs.Filled(found.Model, modelName(cfg)), owner: scope,
-				created: record.Started, updated: record.Ended, session: record.Session, recorded: true,
-				waiting: map[chan struct{}]struct{}{}}
+				created: record.Started, updated: record.Ended, session: record.Session, waiting: map[chan struct{}]struct{}{}}
 			kept.end(record.Reply, a.inlined(cfg, record.Reply.Text), nil)
 			if !record.Ended.IsZero() {
 				kept.mu.Lock()
@@ -482,7 +511,7 @@ func (a *API) remoteFollow(cfg *config.Config, id, owner, model string, record r
 		status, initial = runQueued, "run.queued"
 	}
 	run := &tracked{api: a, id: id, profile: cfg.Profile(), model: strs.Filled(model, modelName(cfg)), owner: owner, created: record.Started,
-		updated: time.Now(), session: record.Session, status: status, recorded: true, waiting: map[chan struct{}]struct{}{}}
+		updated: time.Now(), session: record.Session, status: status, waiting: map[chan struct{}]struct{}{}}
 	fields := map[string]any{}
 	if record.Session != "" {
 		fields["session_id"] = record.Session
@@ -647,17 +676,27 @@ func (body runRequest) chooses() bool {
 	return strings.TrimSpace(body.SessionRef) != "" || body.ContinueLatest || strings.TrimSpace(body.ContinueTitle) != ""
 }
 
-// choice refuses a request that names its session more than one way, asks to make a session without naming its title, or names a
-// folder the session key's own conversation decides. scope is the request's session key.
+// existing reports whether the request sends to a session that already exists and works in its own folder: one given by session_id,
+// previous_response_id or a session_ref other than latest, or by continue_title without create_if_missing.
+func (body runRequest) existing() bool {
+	ref := strings.TrimSpace(body.SessionRef)
+	return strings.TrimSpace(body.Session) != "" || strings.TrimSpace(body.Previous) != "" ||
+		ref != "" && !strings.EqualFold(ref, "latest") || strings.TrimSpace(body.ContinueTitle) != "" && !body.CreateIfMissing
+}
+
+// choice refuses a request that gives more than one of session_id, previous_response_id, session_ref, continue_latest, continue_title and
+// a session key, asks to make a session without naming its title, gives a title the store cannot keep, or gives a folder the session
+// key's own conversation decides. scope is the request's session key.
 func (body runRequest) choice(scope string) error {
 	ways := 0
-	for _, given := range []bool{strings.TrimSpace(body.SessionRef) != "", body.ContinueLatest, strings.TrimSpace(body.ContinueTitle) != ""} {
+	for _, given := range []bool{strings.TrimSpace(body.Session) != "", strings.TrimSpace(body.Previous) != "",
+		strings.TrimSpace(body.SessionRef) != "", body.ContinueLatest, strings.TrimSpace(body.ContinueTitle) != "", scope != ""} {
 		if given {
 			ways++
 		}
 	}
 	switch {
-	case ways > 1 || ways == 1 && (strings.TrimSpace(body.Session) != "" || strings.TrimSpace(body.Previous) != "" || scope != ""):
+	case ways > 1:
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_session_choice",
 			Message: "Name the session one way: session_id, previous_response_id, session_ref, continue_latest, continue_title or a " +
 				"session key. Keep one of them."}
@@ -669,6 +708,18 @@ func (body runRequest) choice(scope string) error {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_directory", Param: "directory",
 			Message: "A session key keeps its conversation in the session it opened, so it takes no directory. Leave directory out, or " +
 				"send without the session key."}
+	}
+	// A title is looked up and made in its stored form (sessions.SanitizeTitle), so a run finds the session it made by the title it gave,
+	// and a title the store cannot keep is refused before anything is made.
+	if title := strings.TrimSpace(body.ContinueTitle); title != "" {
+		switch clean, err := sessions.SanitizeTitle(title); {
+		case err != nil:
+			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "continue_title",
+				Message: strs.Full(err.Error())}
+		case clean == "":
+			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "continue_title",
+				Message: "continue_title has no visible text. Give the session a title with visible text."}
+		}
 	}
 	return nil
 }
@@ -725,7 +776,9 @@ func (a *API) openIn(ctx context.Context, cfg *config.Config, store sessions.Sto
 // chosen returns the session a run names by reference, as the newest session of its folder, or by title, which it makes in folder dir
 // with that title when none has it and the request asks for one.
 func (a *API) chosen(ctx context.Context, cfg *config.Config, store sessions.Store, body runRequest, dir string) (string, error) {
-	ref, title := strings.TrimSpace(body.SessionRef), strings.TrimSpace(body.ContinueTitle)
+	ref := strings.TrimSpace(body.SessionRef)
+	// choice refused a title the store cannot keep, so title is already in its stored form.
+	title, _ := sessions.SanitizeTitle(strings.TrimSpace(body.ContinueTitle))
 	switch {
 	case body.ContinueLatest || strings.EqualFold(ref, "latest"):
 		found, err := a.latest(ctx, cfg, store, dir)
@@ -744,13 +797,29 @@ func (a *API) chosen(ctx context.Context, cfg *config.Config, store sessions.Sto
 	switch {
 	case errors.Is(err, sessions.ErrNotFound) && body.CreateIfMissing:
 	case errors.Is(err, sessions.ErrNotFound):
-		return "", missing("session_not_found", "No session has the title %s. Set create_if_missing to start one with that title.", title)
+		return "", missing("session_not_found", "No session has the title %s. Set create_if_missing to start a session with that title.", title)
 	case err != nil:
 		return "", err
 	case found.GetProfile() != cfg.Profile():
-		return "", missing("session_not_found", "No session has the title %s. Set create_if_missing to start one with that title.", title)
+		return "", missing("session_not_found", "No session has the title %s. Set create_if_missing to start a session with that title.", title)
 	default:
 		return found.GetId(), nil
+	}
+	// The bots plugin makes the Bot Session, the same way it does for POST /api/sessions, so a run never makes an ordinary session under
+	// the Bot Session title, which the bots plugin would then treat as the Bot Session.
+	if chats, ok := a.botChats(); ok && title == sessions.BotChat {
+		fields := []string{"title"}
+		if strings.TrimSpace(body.Directory) != "" {
+			fields = []string{"directory", "title"}
+		}
+		chat, refused, err := chats.BotChat(ctx, cfg, fields)
+		switch {
+		case err != nil:
+			return "", err
+		case len(refused) > 0:
+			return "", botFieldsRefused(refused)
+		}
+		return chat.GetId(), nil
 	}
 	// The title is the person's, so a title the agent derives later never takes its place and the next run finds the session by it.
 	session, err := a.openIn(ctx, cfg, store, dir, "", "", nil, false)
@@ -758,7 +827,14 @@ func (a *API) chosen(ctx context.Context, cfg *config.Config, store sessions.Sto
 		return "", err
 	}
 	if _, err := store.SetTitle(ctx, session, title, sessions.TitleUser); err != nil {
-		return "", errors.Join(err, a.drop(ctx, store, session))
+		dropped := a.drop(ctx, store, session)
+		// A request that made a session with this title first holds the title, and this run goes to that session instead of a second.
+		if _, lost := errors.AsType[*sessions.TitleConflict](err); lost && dropped == nil {
+			if held, again := store.Titled(ctx, cfg.Profile(), title); again == nil && held.GetProfile() == cfg.Profile() {
+				return held.GetId(), nil
+			}
+		}
+		return "", errors.Join(err, dropped)
 	}
 	return session, nil
 }
@@ -916,6 +992,13 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 			Message: "conversation_history starts a new session, so it takes no session_ref, continue_latest or continue_title. Keep " +
 				"one of them."}
 	}
+	// A run sent to a session that already exists works in that session's folder, so a directory beside one is refused instead of
+	// ignored. conversation_history starts a new session, which works in the directory.
+	if !explicit && strings.TrimSpace(body.Directory) != "" && body.existing() {
+		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_directory", Param: "directory",
+			Message: "A run sent to an existing session works in that session's folder, so it does not take a directory. Leave directory " +
+				"out, or send continue_latest or a session_ref of latest to continue the newest session in a folder."}
+	}
 	asked, err := a.messages(ctx, cfg, messages)
 	if err != nil {
 		return err
@@ -971,10 +1054,11 @@ func (a *API) startRun(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 			return err
 		}
 	}
-	model := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg))
+	model, route, launch := strs.Filled(strings.TrimSpace(body.Model), modelName(cfg)), a.route(cfg, body.Model, body.Provider, true),
+		body.Overrides.launch()
 	ask := asking{session: session, title: sessions.DeriveTitle(asked.first, ""), text: strs.Filled(strings.TrimSpace(asked.last.text), lookAt),
-		media: asked.last.media, system: asked.system, route: a.route(cfg, body.Model, body.Provider, true), tracked: true, model: model,
-		tuning: tuning, author: author, origin: runsOrigin, launch: body.Overrides.launch(), yolo: body.Yolo}
+		media: asked.last.media, system: asked.system, route: route, tracked: true, model: model, tuning: tuning, author: author,
+		origin: runsOrigin, launch: launch, yolo: body.Yolo, botless: botFields(route, asked.system, tuning, launched(launch), body.Yolo)}
 	remember := func(id string) {
 		started, _ := json.Marshal(map[string]any{"run_id": id})
 		held.settle(http.StatusAccepted, nil, started)
@@ -1217,13 +1301,37 @@ func (a *API) runApproval(w http.ResponseWriter, r *http.Request, cfg *config.Co
 		return err
 	}
 	resolved := 0
+	var refused error
 	for _, approval := range answered {
-		if err := agent.Approve(r.Context(), session, approval.ID, choice); err == nil {
-			resolved++
+		if err := agent.Approve(r.Context(), session, approval.ID, choice); err != nil {
+			if refused == nil {
+				refused = err
+			}
+			continue
 		}
+		resolved++
+	}
+	// An approval the agent did not take is never counted as taken. When the agent refused every approval, the caller hears why: a store
+	// refusal or outage answers with its own status, a permission refusal with 403, and any other refusal, such as a prompt answered
+	// meanwhile, with 409.
+	if resolved == 0 {
+		if _, refusal := fault.Refused(refused); refusal || fault.StoreFailure(refused) {
+			return refused
+		}
+		told := &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "approval_not_accepted",
+			Message: "Run " + run.id + " did not take the approval. " + strs.Full(plain(refused))}
+		if connect.CodeOf(refused) == connect.CodePermissionDenied {
+			told.Status, told.Code = http.StatusForbidden, "approval_refused"
+		}
+		return told
+	}
+	answer := map[string]any{"object": "icebath.run.approval", "run_id": run.id, "choice": choice, "resolved": resolved}
+	// With some approvals taken and some refused, the answer counts the refused approvals and says why the agent refused the first.
+	if refused != nil {
+		answer["unresolved"], answer["error"] = len(answered)-resolved, redact.Logged(strs.Full(plain(refused)))
 	}
 	run.event("approval.responded", map[string]any{"choice": choice, "resolved": resolved})
-	Write(w, http.StatusOK, map[string]any{"object": "icebath.run.approval", "run_id": run.id, "choice": choice, "resolved": resolved})
+	Write(w, http.StatusOK, answer)
 	return nil
 }
 
@@ -1264,7 +1372,13 @@ func (a *API) runClarify(w http.ResponseWriter, r *http.Request, cfg *config.Con
 		return err
 	}
 	if err := agent.Answer(r.Context(), session, asked.ID, question, values); err != nil {
-		return err
+		// A store refusal or outage answers with its own status, and an answer the agent did not take, such as one to questions answered
+		// meanwhile, with 409.
+		if _, refusal := fault.Refused(err); refusal || fault.StoreFailure(err) {
+			return err
+		}
+		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "clarify_not_accepted",
+			Message: "Run " + run.id + " did not take the answer. " + strs.Full(plain(err))}
 	}
 	run.event("clarify.responded", map[string]any{"question_id": question})
 	Write(w, http.StatusOK, map[string]any{"object": "icebath.run.clarify", "run_id": run.id, "question_id": question, "accepted": true})
@@ -1288,13 +1402,23 @@ func (a *API) runSteer(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_steer_input",
 			Message: "Request is missing guidance text. Provide input, message, or text."}
 	}
+	run.mu.Lock()
+	session, status := run.session, run.status
+	run.mu.Unlock()
+	// A run that has not started has no reply to steer, and a stopping run is ending its reply. The agent sends guidance for a session
+	// with no running reply as a new message outside the run (Agent.SteerMessage), so both are refused.
+	switch status {
+	case runQueued:
+		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "run_not_started",
+			Message: "Run " + run.id + " has not started yet, so there is no reply to steer. Steer it after its run.started event."}
+	case runStopping:
+		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "run_stopping",
+			Message: "Run " + run.id + " is stopping, so there is no reply to steer. Start a new run."}
+	}
 	agent, err := a.agent()
 	if err != nil {
 		return err
 	}
-	run.mu.Lock()
-	session := run.session
-	run.mu.Unlock()
 	if err := agent.Steer(r.Context(), session, text); err != nil {
 		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "steer_not_accepted",
 			Message: "Run " + run.id + " rejected steering input. " + strs.Full(err.Error())}

@@ -35,13 +35,15 @@ const guide = "/programs lists the programs icebath installs and runs on its com
 	"trusted skips hashing the files of installed programs again.\n" +
 	"/programs remove <program> stops using programs in this profile, deleting them when no other profile uses them. " +
 	"/programs check checks installed programs and reinstalls the broken ones.\n" +
-	"/programs updates asks which programs have newer versions, /programs update installs them, /programs pin <program> <version> " +
-	"pins a version and /programs reset <program> goes back to the build's pin, for every profile on this computer. " +
+	"/programs updates asks which programs have newer versions, /programs update pins the newer versions and installs them for the " +
+	"installed programs and the programs you name, /programs pin <program> <version> pins a version and /programs reset <program> goes " +
+	"back to the build's pin, for every profile on this computer. " +
 	"/programs clean deletes unused downloads.\n" +
 	"/programs history lists the runs, /programs log shows the output of the last failed step, /programs env shows the environment " +
 	"variables the programs need, /programs verify checks the installed files against their recorded digests, /programs resolve " +
 	"<command> says where a command is found, and /programs environment <name> prepares a Python environment.\n" +
-	"Installing, removing, checking, updating, pinning and cleaning run only from your icebath client."
+	"Installing, removing, checking, updating, pinning, resetting, cleaning and preparing environments run only from your icebath " +
+	"client, and so do /programs log, env, verify and resolve, which show the server's files and folders."
 
 // logLines caps how many lines of a log /programs log shows.
 const logLines = 200
@@ -472,7 +474,7 @@ func (c commands) updates(ctx context.Context, cfg *config.Config, names []strin
 	for _, group := range []struct {
 		head  string
 		names []string
-	}{{"Python sets reinstalled", plan.Sets}, {"Python packages", plan.Environments}, {"Node packages", plan.Node},
+	}{{"Python sets to bring up to date", plan.Sets}, {"Python packages", plan.Environments}, {"Node packages", plan.Node},
 		{"Held back by the minimum release age", plan.Held}} {
 		if len(group.names) > 0 {
 			lines = append(lines, "- "+group.head+": "+strings.Join(group.names, ", "))
@@ -494,8 +496,10 @@ func history(runs []*packages.Receipt) string {
 	for _, run := range runs {
 		ended := "failed"
 		switch {
+		case run.Running:
+			ended = "still running"
 		case run.Finished.IsZero():
-			ended = "did not finish"
+			ended = "cut short when its server process stopped"
 		case run.OK:
 			ended = "succeeded"
 		}

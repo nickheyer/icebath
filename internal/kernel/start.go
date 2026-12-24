@@ -267,6 +267,21 @@ func (p *Program) Start(opts Options) (err error) {
 	return p.serve(ctx, here)
 }
 
+// clients reports how many clients are attached to the server and when one was last active, for the idle watcher: windows with an open
+// stream, editor connections, the HTTP API's turns, streams and waits, and the clients other plain HTTP routes keep attached, such as the
+// MCP endpoint's sessions and the agent desktop's viewers (server.Attendant).
+func (p *Program) clients() (int, time.Time) {
+	total, last := p.Server.Windows.Attached()
+	for _, attached := range []func() (int, time.Time){p.eh.Attached, p.ah.Attached, p.Server.Attended} {
+		n, at := attached()
+		total += n
+		if at.After(last) {
+			last = at
+		}
+	}
+	return total, last
+}
+
 // serve starts every service of the standalone server and answers clients until ctx ends.
 func (p *Program) serve(ctx context.Context, here *install.Presence) error {
 	log.Info().Str("profile", p.Config.Profile()).Str("settings", p.Config.Dir()).Msg("Starting the icebath server")
@@ -281,23 +296,8 @@ func (p *Program) serve(ctx context.Context, here *install.Presence) error {
 	})
 	// Suspend this machine, or end a server started by hand, once nothing happens for the time the lifecycle settings give.
 	p.gw.Sleeping(gateway.Sleep{
-		Busy: p.awake,
-		Clients: func() (int, time.Time) {
-			total, last := p.Server.Windows.Attached()
-			if n, at := p.eh.Attached(); n > 0 || at.After(last) {
-				total += n
-				if at.After(last) {
-					last = at
-				}
-			}
-			if n, at := p.ah.Attached(); n > 0 || at.After(last) {
-				total += n
-				if at.After(last) {
-					last = at
-				}
-			}
-			return total, last
-		},
+		Busy:      p.awake,
+		Clients:   p.clients,
 		Attaching: p.Server.Attaching,
 		Goodbye:   p.reporter,
 		End:       p.idleEnd(here),

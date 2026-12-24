@@ -115,7 +115,7 @@ func told(w http.ResponseWriter, err error) error {
 	if refused == nil {
 		return err
 	}
-	api.Write(w, refused.status, map[string]any{"error": map[string]any{"message": refused.message, "code": refused.code}})
+	api.Refuse(w, refused.status, refused.code, refused.message)
 	return nil
 }
 

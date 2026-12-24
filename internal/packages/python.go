@@ -672,7 +672,7 @@ func (e *pyenv) purge(ctx context.Context, names []string) error {
 		return &InstallError{Package: pythonEnvironment, Cause: fmt.Sprintf("Failed to delete corrupt downloads for %s.", strs.And(names)),
 			Remedy: usualRemedy, Log: r.log}
 	}
-	return removeCorrupt(e.cache, names)
+	return removeCorrupt(ctx, e.cache, names)
 }
 
 // selection stores active.json metadata for a generational Python environment.

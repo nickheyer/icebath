@@ -130,12 +130,12 @@ func plain(err error) error {
 	return err
 }
 
-// Wraps a route handler to serialize *refusal errors as JSON {"error": ...} responses.
+// Wraps a route handler to answer *refusal errors with the HTTP API's error answer.
 func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from server.From) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		err := handle(w, r, server.From{Profile: cfg.Profile(), API: true})
 		if told, ok := errors.AsType[*refusal](err); ok {
-			api.Write(w, told.status, map[string]any{"error": told.message})
+			api.Refuse(w, told.status, "", told.message)
 			return nil
 		}
 		return err
@@ -384,10 +384,8 @@ func (s served) stopping(w http.ResponseWriter, r *http.Request, from server.Fro
 	var body struct {
 		ID string `json:"id"`
 	}
-	if r.ContentLength != 0 {
-		if err := api.Decode(w, r, &body); err != nil {
-			return err
-		}
+	if err := api.Optional(w, r, &body); err != nil {
+		return err
 	}
 	event, stopped, replayed, err := s.verbs.Stop(r.Context(), from, r.PathValue("room_id"), body.ID)
 	if err != nil {

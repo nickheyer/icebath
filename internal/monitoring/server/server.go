@@ -61,9 +61,8 @@ func (s *service) Overview(ctx context.Context, _ *monitoringv1.OverviewRequest)
 	if issue := mo.KeyIssue(); issue != "" {
 		response.Problems = append(response.Problems, issue)
 	}
-	if at, _ := s.server.Serving(); at != "" {
-		response.ScrapeAt = "http://" + at + monitoring.ScrapePath
-	}
+	at, _ := s.server.Serving()
+	response.ScrapeAt = mo.ScrapeAt(at)
 	sends := mo.Sends()
 	for _, name := range monitoring.Signals {
 		target := plan.Targets[name]

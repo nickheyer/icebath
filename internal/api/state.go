@@ -45,6 +45,9 @@ type owned struct {
 	Delivery string `json:"delivery,omitempty"`
 	Session  string `json:"session,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// Status is the status a /v1/runs run ended with (API.Ended), so a replayed keyed start reports how the run ended after the runner's
+	// records dropped it.
+	Status string `json:"status,omitempty"`
 }
 
 // replay stores metadata for an idempotent response. The body is written to its own file.

@@ -222,7 +222,7 @@ func (s *service) runSession(ctx context.Context, settings *config.Config, reque
 		if errors.Is(err, sessions.ErrNotFound) {
 			if !request.GetCreateIfMissing() {
 				return nil, false, connect.NewError(connect.CodeNotFound, fmt.Sprintf("No session in %s has the title %q. Set "+
-					"create_if_missing to start one with that title.", profile, title))
+					"create_if_missing to start a session with that title.", profile, title))
 			}
 			return s.makeRun(ctx, settings, request, on, title)
 		}

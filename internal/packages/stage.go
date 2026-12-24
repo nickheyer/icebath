@@ -39,7 +39,7 @@ func (h *Packages) stageAll(ctx context.Context, cfg *config.Config, names []str
 		return false, err
 	}
 	s := h.store()
-	release, err := s.lock(r)
+	release, err := s.lock(ctx, r)
 	if err != nil {
 		return false, err
 	}
@@ -132,7 +132,7 @@ func (h *Packages) stage(ctx context.Context, cfg *config.Config, p *Package, l 
 		}
 		reason, remedy := h.verify(p, staged, target), ""
 		if reason != "" && p.Repair != nil {
-			reason, remedy = p.Repair(ctx, h, build.report, staged, target, reason)
+			reason, remedy = p.Repair(ctx, h, cfg, build.report, staged, target, reason)
 		}
 		if reason != "" {
 			return Failure(p.Name, "Staged files failed verification: "+reason, remedy)

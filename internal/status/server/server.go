@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/lotekrelay/icebath/v2/internal/api"
 	"github.com/lotekrelay/icebath/v2/internal/config"
 	"github.com/lotekrelay/icebath/v2/internal/server"
 	"github.com/lotekrelay/icebath/v2/internal/status"
@@ -84,6 +85,9 @@ func (s *service) Routes(mux *http.ServeMux, _ func(http.Handler) http.Handler) 
 
 // public writes the public cut of health as JSON.
 func (s *service) public(w http.ResponseWriter, r *http.Request) {
+	// The route lies under the paths the HTTP API claims, and the API answers its browser preflight from api.cors_origins, so a browser on
+	// an origin in that list reads the answer too.
+	api.CORS(w, r, s.config)
 	body, err := json.Marshal(s.status.Health(r.Context()).Public())
 	if err != nil {
 		http.Error(w, "Failed to encode the status. Check the icebath log.", http.StatusInternalServerError)

@@ -165,10 +165,11 @@ func (h *Packages) Sudoing(sudo func(ctx context.Context, cfg *config.Config, ar
 	h.sudoing.Store(&sudo)
 }
 
-// sudo prepares an elevated command and optional stdin using the Sudoing hook or sudo -n.
-func (h *Packages) sudo(ctx context.Context, argv []string) ([]string, string, error) {
+// sudo prepares an elevated command and optional stdin for the profile in cfg, using the Sudoing hook or sudo -n. The hook reads that
+// profile's sudo password setting and asks that profile's windows for a password.
+func (h *Packages) sudo(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error) {
 	if sudo := h.sudoing.Load(); sudo != nil && *sudo != nil {
-		return (*sudo)(ctx, h.config, argv)
+		return (*sudo)(ctx, cfg, argv)
 	}
 	return append([]string{"sudo", "-n"}, argv[1:]...), "", nil
 }

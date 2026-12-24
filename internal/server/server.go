@@ -78,6 +78,30 @@ func (r *Registry) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Hand
 	}
 }
 
+// Attendant is a registrant with plain HTTP routes that keep clients attached outside any window stream, such as the MCP endpoint's
+// sessions and the agent desktop's viewers. The server counts those clients, so it neither ends nor suspends itself for idleness while
+// one is attached.
+type Attendant interface {
+	// Attended reports how many clients the registrant's routes keep attached now, and when one was last active.
+	Attended() (attached int, last time.Time)
+}
+
+// Attended totals what every Attendant registrant reports: how many clients the plain HTTP routes keep attached now, and when one was
+// last active.
+func (r *Registry) Attended() (int, time.Time) {
+	total, last := 0, time.Time{}
+	for _, registrant := range r.registrants {
+		if attendant, ok := registrant.(Attendant); ok {
+			n, at := attendant.Attended()
+			total += n
+			if at.After(last) {
+				last = at
+			}
+		}
+	}
+	return total, last
+}
+
 type Server struct {
 	Registry
 	// Connected windows and per-profile notice queues.
@@ -228,6 +252,16 @@ func keyID(profile, key string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// confinedKey marks an HTTP API request authenticated by a profile's API key, and stores that profile.
+type confinedKey struct{}
+
+// confined returns the profile when a profile's API key authenticated the HTTP API request in ctx, and "" for any other request. Such
+// a request acts for that profile only, like a connection with a ticket for one profile (Scoped, Reaches).
+func confined(ctx context.Context) string {
+	profile, _ := ctx.Value(confinedKey{}).(string)
+	return profile
+}
+
 // Routed returns the target profile config attached by keyed middleware, or nil if keyed did not run.
 func Routed(ctx context.Context) *config.Config {
 	cfg, _ := ctx.Value(routedKey{}).(*config.Config)
@@ -325,6 +359,9 @@ func (s *Server) keyed(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(context.WithValue(r.Context(), routedKey{}, cfg), keyIDKey{}, keyID(cfg.Profile(), key))
+		// A profile's API key acts for that profile only, like a ticket for one profile, so rooms and every other check that calls Scoped
+		// or Reaches hold the request to it.
+		ctx = context.WithValue(ctx, confinedKey{}, cfg.Profile())
 		if s.accept != nil {
 			ctx = lang.With(ctx, s.accept(cfg, r.Header.Get("Accept-Language")))
 		}
@@ -371,7 +408,14 @@ func (s *Server) Services() *connect.Server {
 	return s.services
 }
 
-// public translates Connect error causes and wraps non-Connect errors in the request language.
+// The sentences a request gets when its context ended before its handler answered: its deadline passed, or it was stopped.
+const (
+	saidLate    = "The request ran out of time before the server answered it. Try again."
+	saidStopped = "The request was stopped before the server answered it."
+)
+
+// public translates Connect error causes and wraps non-Connect errors in the request language. A context that ended keeps its code:
+// DeadlineExceeded for a deadline that passed, and Canceled for a request that was stopped.
 func public(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		err := next(ctx, spec, stream)
@@ -381,9 +425,23 @@ func public(next connect.ServerFunc) connect.ServerFunc {
 		if refused, ok := errors.AsType[*connect.Error](err); ok {
 			return said(ctx, refused)
 		}
+		switch {
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
+			return connect.NewError(connect.CodeDeadlineExceeded, saidLate).WithCause(err)
+		case errors.Is(err, context.Canceled):
+			return connect.NewError(connect.CodeCanceled, saidStopped).WithCause(err)
+		}
 		return connect.NewError(connect.CodeUnknown, lang.Of(ctx).Error(err)).WithCause(err)
 	}
 }
+
+// agentRoute refuses a request to a plain HTTP route (the HTTP API, the MCP and editor endpoints, the desktop viewer, /metrics and the
+// public status) from a process the agent started, whatever key or password it sends: a request with a ticket minted for such a process,
+// or a request from this computer without a ticket when the agent started the process that owns its socket or the server cannot find
+// that process.
+const agentRoute = "Processes started by the agent cannot use this server's HTTP routes, even with a valid key, password or ticket. The " +
+	"server also refuses a request from this computer when it cannot tell which program sent it. Send the request from a terminal you " +
+	"opened outside icebath."
 
 // handler builds the root HTTP handler with unauthenticated health probes, keyed HTTP API routes, and Basic-authenticated Connect services.
 func (s *Server) handler(token string) http.Handler {
@@ -410,16 +468,28 @@ func (s *Server) handler(token string) http.Handler {
 		if !authorized {
 			var err error
 			if r, ticketed, err = s.granted(r); err != nil {
-				http.Error(w, err.Error(), http.StatusUnauthorized)
+				// A refused ticket answers 401, except one that refuses a stopping server while the server stops, which answers 503 like the
+				// drain check below.
+				status := http.StatusUnauthorized
+				if errors.Is(err, errDraining) {
+					status = http.StatusServiceUnavailable
+				}
+				http.Error(w, err.Error(), status)
 				return
 			}
+		}
+		// While the server stops, every request on a connection that redeemed a ticket refusing a stopping server answers 503, on the plain
+		// HTTP routes and the Connect routes alike.
+		if grant, ok := Granted(r.Context()); ok && grant.RefuseDrain && s.control.get() == StateDraining {
+			http.Error(w, errDraining.Error(), http.StatusServiceUnavailable)
+			return
 		}
 		// A password or an API key says nothing about the process presenting it: an agent process on this machine is held to what a
 		// ticket would give it. A ticket was judged when it was minted, and one minted for an agent process admits no HTTP route, whatever
 		// key comes with it.
 		if _, pattern := routes.Handler(r); pattern != "" {
 			if grant, _ := Granted(r.Context()); grant.Agent || !ticketed && s.agentConnection(r) != 0 {
-				refuse(w, http.StatusForbidden, "agent_process", agentHTTP)
+				refuse(w, http.StatusForbidden, "agent_process", agentRoute)
 				return
 			}
 			routes.ServeHTTP(w, r)
@@ -435,10 +505,6 @@ func (s *Server) handler(token string) http.Handler {
 			if agent := s.agentConnection(r); agent != 0 {
 				r = r.WithContext(context.WithValue(r.Context(), grantKey{}, agentGrant(s.control.id(), agent)))
 			}
-		}
-		if grant, ok := Granted(r.Context()); ok && grant.RefuseDrain && s.control.get() == StateDraining {
-			http.Error(w, errDraining.Error(), http.StatusServiceUnavailable)
-			return
 		}
 		mux.ServeHTTP(w, r)
 	})

@@ -1532,11 +1532,15 @@ type UpdatesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Programs with available updates or lookup failures.
 	Programs []*Newer `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
-	// Titles of Python sets that would be resolved and reinstalled.
+	// Titles of the Python sets that an update resolves again or reinstalls: each named set, which it resolves again and reinstalls when
+	// the set is installed and its packages moved or it is outdated or broken, and with no names each outdated or broken set, which it
+	// reinstalls with its current pins.
 	Sets []string `protobuf:"bytes,2,rep,name=sets,proto3" json:"sets,omitempty"`
-	// Feature Python environments with packages eligible for upgrade within constraints.
+	// Names of the Python packages that the profile's own Python environments list in their requirements, sorted. An update upgrades them
+	// within those requirements.
 	Environments []string `protobuf:"bytes,3,rep,name=environments,proto3" json:"environments,omitempty"`
-	// Directories containing feature Node packages that would be updated.
+	// Names of the Node packages that the package.json files in the profile's tracked Node folders list as dependencies, sorted. An update
+	// runs npm update in those folders.
 	Node []string `protobuf:"bytes,4,rep,name=node,proto3" json:"node,omitempty"`
 	// Node packages whose newer versions are held back by the minimum release age, as name@version.
 	Held          []string `protobuf:"bytes,5,rep,name=held,proto3" json:"held,omitempty"`
@@ -1614,7 +1618,10 @@ type UpdateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Target profile: the window's profile, else the server's active profile, when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Programs and Python sets to update, or every program, outdated set and feature package when empty.
+	// Programs and Python sets to update. A named program with a newer version is pinned to it and installed, and a named set is resolved
+	// to newer packages. When empty, every program with a newer version is pinned to it, the new version is installed only for the
+	// programs installed on this computer, and the outdated and broken sets, the profile's own Python environments and its tracked Node
+	// folders are updated too.
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2010,7 +2017,8 @@ type Run struct {
 	Kind Kind `protobuf:"varint,1,opt,name=kind,proto3,enum=icebath.packages.v1.Kind" json:"kind,omitempty"`
 	// When the run started.
 	Started *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=started,proto3" json:"started,omitempty"`
-	// When the run finished, unset when it did not.
+	// When the run finished, unset while the run is in progress and for a run cut short when its server process stopped. running tells
+	// the two apart.
 	Finished *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=finished,proto3" json:"finished,omitempty"`
 	// True if the run succeeded.
 	Ok bool `protobuf:"varint,4,opt,name=ok,proto3" json:"ok,omitempty"`
@@ -2021,7 +2029,10 @@ type Run struct {
 	// Problems that did not fail the run.
 	Warnings []string `protobuf:"bytes,7,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	// Reason the operation refused to install a package, if any.
-	Refusal       string `protobuf:"bytes,8,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	Refusal string `protobuf:"bytes,8,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	// True while a server process still runs the run. A run with finished unset and running false was cut short when its server process
+	// stopped, and its steps say how far it got.
+	Running       bool `protobuf:"varint,9,opt,name=running,proto3" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2110,6 +2121,13 @@ func (x *Run) GetRefusal() string {
 		return x.Refusal
 	}
 	return ""
+}
+
+func (x *Run) GetRunning() bool {
+	if x != nil {
+		return x.Running
+	}
+	return false
 }
 
 // Package management runs of a profile.
@@ -2325,7 +2343,8 @@ type Verified struct {
 	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	// Explanation of the verdict, such as the verification failure.
 	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
-	// True if the program is optional or internal, so a problem with it does not fail the check.
+	// True if the program is optional or internal, so the check does not fail when it is absent or at a version other than the pin. A
+	// broken, changed or unreadable program fails the check either way.
 	Optional      bool `protobuf:"varint,5,opt,name=optional,proto3" json:"optional,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2409,7 +2428,8 @@ type VerifyResponse struct {
 	Repaired []string `protobuf:"bytes,4,rep,name=repaired,proto3" json:"repaired,omitempty"`
 	// Error from checking or repairing the uv cache, if any.
 	CacheError string `protobuf:"bytes,5,opt,name=cache_error,json=cacheError,proto3" json:"cache_error,omitempty"`
-	// True if no required program and no cache entry has a problem.
+	// True if no program is broken, changed since it was installed or unreadable, no required program is absent or at a version other
+	// than the pin, and the uv cache has neither a corrupt entry nor an error.
 	Ok            bool `protobuf:"varint,6,opt,name=ok,proto3" json:"ok,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2902,7 +2922,7 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x10\n" +
 	"\x03log\x18\x04 \x01(\tR\x03log\x12*\n" +
 	"\x02at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x19\n" +
-	"\blog_tail\x18\x06 \x01(\tR\alogTail\"\xaf\x02\n" +
+	"\blog_tail\x18\x06 \x01(\tR\alogTail\"\xc9\x02\n" +
 	"\x03Run\x12-\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x19.icebath.packages.v1.KindR\x04kind\x124\n" +
 	"\astarted\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x126\n" +
@@ -2911,7 +2931,8 @@ const file_icebath_packages_v1_packages_proto_rawDesc = "" +
 	"\x05names\x18\x05 \x03(\tR\x05names\x12/\n" +
 	"\x05steps\x18\x06 \x03(\v2\x19.icebath.packages.v1.StepR\x05steps\x12\x1a\n" +
 	"\bwarnings\x18\a \x03(\tR\bwarnings\x12\x18\n" +
-	"\arefusal\x18\b \x01(\tR\arefusal\"?\n" +
+	"\arefusal\x18\b \x01(\tR\arefusal\x12\x18\n" +
+	"\arunning\x18\t \x01(\bR\arunning\"?\n" +
 	"\x0fHistoryResponse\x12,\n" +
 	"\x04runs\x18\x01 \x03(\v2\x18.icebath.packages.v1.RunR\x04runs\":\n" +
 	"\n" +

@@ -49,7 +49,7 @@ func answered(report security.Report, threshold security.Severity) answer {
 
 // refused writes a 400 Bad Request JSON error response.
 func refused(w http.ResponseWriter, message string) {
-	api.Write(w, http.StatusBadRequest, map[string]any{"error": message})
+	api.Refuse(w, http.StatusBadRequest, "", message)
 }
 
 // threshold parses fail_on, defaulting to Critical when empty and writing a 400 response if invalid.
@@ -94,10 +94,8 @@ func (r routes) audit(w http.ResponseWriter, req *http.Request, cfg *config.Conf
 		Offline any      `json:"offline"`
 		FailOn  string   `json:"fail_on"`
 	}
-	if req.ContentLength != 0 {
-		if err := api.Decode(w, req, &body); err != nil {
-			return err
-		}
+	if err := api.Optional(w, req, &body); err != nil {
+		return err
 	}
 	fail, ok := threshold(w, body.FailOn)
 	if !ok {
@@ -117,10 +115,8 @@ func (r routes) repair(w http.ResponseWriter, req *http.Request, cfg *config.Con
 		IDs    []string `json:"ids"`
 		FailOn string   `json:"fail_on"`
 	}
-	if req.ContentLength != 0 {
-		if err := api.Decode(w, req, &body); err != nil {
-			return err
-		}
+	if err := api.Optional(w, req, &body); err != nil {
+		return err
 	}
 	fail, ok := threshold(w, body.FailOn)
 	if !ok {
@@ -178,7 +174,7 @@ func refusedBy(w http.ResponseWriter, err error) bool {
 		return true
 	}
 	if denied, ok := errors.AsType[*connect.Error](err); ok && denied.Code() == connect.CodePermissionDenied {
-		api.Write(w, http.StatusForbidden, map[string]any{"error": denied.Message()})
+		api.Refuse(w, http.StatusForbidden, "", denied.Message())
 		return true
 	}
 	return false

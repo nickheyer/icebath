@@ -1,11 +1,30 @@
-// The icebath program runs the icebath server of a settings folder until a termination signal or its service manager stops it: the
-// folder ICEBATH_HOME names, or the icebath folder in the user config folder, on the profile ICEBATH_PROFILE names or the folder starts
-// on. It takes no arguments. Clients reach it through the folder's control channel on this computer and at its address with its
-// password from any computer, and a Go program runs the same server in its own process with the icebath package.
+// The icebath program takes no arguments. Started in a terminal it opens the terminal client, joining the saved remote server,
+// the settings folder's local server, or an embedded in-process server. Started without a terminal it runs the headless icebath
+// server until signaled to stop.
 package main
 
-import "github.com/lotekrelay/icebath/v2"
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"golang.org/x/term"
+
+	"github.com/lotekrelay/icebath/v2"
+	"github.com/lotekrelay/icebath/v2/cmd/icebath/internal/ui"
+)
 
 func main() {
-	icebath.Main()
+	if !interactive() {
+		icebath.Main()
+		return
+	}
+	if err := ui.Run(context.Background()); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func interactive() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }

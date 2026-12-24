@@ -215,7 +215,8 @@ type ticketed struct {
 	mu      sync.Mutex
 	current string
 	conns   uint64
-	// live holds each open connection and whether the server has granted it: a response other than 401 came back over it.
+	// live holds each open connection and whether the server has granted it: a response other than 401 came back over it, and for tickets
+	// that refuse a stopping server, the redeeming probe got no 503.
 	live map[uint64]bool
 	// minting spans the control channel request and the first HTTP response on the new connection.
 	minting chan struct{}
@@ -296,6 +297,19 @@ func (t *ticketed) answered(id uint64, status int) {
 	}
 }
 
+// refused records that the server turned connection id away without granting it: a stopping server does that to every request on a
+// connection with tickets that refuse it (Ticketing.RefuseDrain). A connection the transport did not name, id 0, or one that has closed
+// since, is left alone.
+func (t *ticketed) refused(id uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, open := t.live[id]; !open {
+		return
+	}
+	t.live[id] = false
+	t.settle()
+}
+
 func (t *ticketed) invalidate(text string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -315,6 +329,11 @@ func (t *ticketed) granted(id uint64) bool {
 // errRedemption reports that the server did not take the ticket on the connection the request went over. It reaches a caller as a
 // transport failure, which is Unavailable to an RPC, so the caller's reconnect path sends the call again with a new ticket.
 var errRedemption = errors.New("The local connection ticket could not be redeemed. Try again.")
+
+// errStopping reports that the server is stopping and refused the connection, which asked to be refused by a server on its way down
+// (Ticketing.RefuseDrain). It reaches a caller as a transport failure, which is Unavailable to an RPC, so the caller connects again once
+// the next server serves.
+var errStopping = errors.New("The icebath server is stopping. Connect again once it restarts.")
 
 // redemptions is how many tickets a stream mints in a row when the connection each was redeemed on closes before the stream is sent.
 const redemptions = 3
@@ -338,8 +357,14 @@ func (t *ticketed) redeem(ctx context.Context, targetURL, text string) (uint64, 
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 4<<10))
 	response.Body.Close()
-	if response.StatusCode == http.StatusUnauthorized {
+	switch {
+	case response.StatusCode == http.StatusUnauthorized:
 		return 0, errRedemption
+	case response.StatusCode == http.StatusServiceUnavailable && t.ticketing.RefuseDrain:
+		// A stopping server answers 503 to a connection with tickets that refuse it, on the request that redeems such a ticket and on every
+		// later request, and the connection stays ungranted.
+		t.refused(used)
+		return 0, errStopping
 	}
 	return used, nil
 }

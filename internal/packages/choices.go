@@ -1,6 +1,7 @@
 package packages
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -70,7 +71,8 @@ func (h *Packages) choose(profile string, change func(c choices)) error {
 		return nil
 	}
 	path := h.choicesPath(profile)
-	release, err := lockDocument(path)
+	// Every holder of this lock keeps it only while it reads and writes the file, so the wait is short.
+	release, err := lockDocument(context.Background(), path)
 	if err != nil {
 		return err
 	}

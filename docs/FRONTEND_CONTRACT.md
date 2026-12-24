@@ -14,7 +14,7 @@ The document holds data and order only. A server sends no styles, colors, layout
 - [1. Connecting](#1-connecting)
   - [1.1 Transport and routes](#11-transport-and-routes)
   - [1.2 A client on the server's computer: the control channel and tickets](#12-a-client-on-the-servers-computer-the-control-channel-and-tickets)
-  - [1.3 A client on another computer: the password, the link, ICEBATH_SERVER_TOKEN](#13-a-client-on-another-computer-the-password-the-link-icebathservertoken)
+  - [1.3 A client on another computer: the password, the link, ICEBATH_SERVER_TOKEN](#13-a-client-on-another-computer-the-password-the-link-icebath_server_token)
   - [1.4 Standing, guarded procedures and locality checks](#14-standing-guarded-procedures-and-locality-checks)
   - [1.5 Headers](#15-headers)
   - [1.6 Hello and Declare](#16-hello-and-declare)
@@ -50,6 +50,9 @@ The document holds data and order only. A server sends no styles, colors, layout
   - [4.6 Streams and followers](#46-streams-and-followers)
   - [4.7 Extensions and widgets](#47-extensions-and-widgets)
   - [4.8 Languages](#48-languages)
+  - [4.9 The HTTP API and other HTTP routes](#49-the-http-api-and-other-http-routes)
+  - [4.10 Errors and their details](#410-errors-and-their-details)
+  - [4.11 Managed programs](#411-managed-programs)
 - [5. Catalog](#5-catalog)
 
 ## 1. Connecting
@@ -58,19 +61,18 @@ The document holds data and order only. A server sends no styles, colors, layout
 
 Every icebath service is a ConnectRPC service. A procedure lives at the HTTP path `/<proto package>.<Service>/<Method>`, such as `/icebath.server.v1.ServerService/Hello` or `/icebath.plugins.device.v1.DeviceService/Serve`, and Section 5 lists every route with its messages and its options. The server speaks the Connect, gRPC and gRPC-Web protocols with the binary protobuf and JSON codecs, so a client generated from `proto/icebath/**` by any Connect or gRPC code generator works with it, and so does a plain HTTP client that POSTs JSON to a route under the Connect protocol. A call whose `idempotency_level` is `NO_SIDE_EFFECTS` may also be sent as a Connect GET request.
 
-The listener speaks HTTP/1.1 and HTTP/2 without TLS. HTTP/2 needs prior knowledge (`h2c`): the server does not upgrade an HTTP/1.1 connection. The server never speaks TLS itself, so an `https://` address needs a TLS-terminating proxy in front of it. Connect and gRPC-Web work over either HTTP version. gRPC needs HTTP/2, and so do the four bidirectional streams: `DeviceService.Serve`, `DesktopService.View`, `VoiceService.Duplex` and `McpService.Serve`. The three client streams, `ProfileService.Upload`, `BackupService.Upload` and `SessionService.Upload`, have unary forms for a client that cannot stream a request body (Section 4.5). The listener allows 10 seconds for the request headers and carries at most 4096 concurrent streams on one HTTP/2 connection. The Connect routes send no CORS headers, so a browser reaches them from the server's own origin, such as a page served through the same proxy.
+The listener speaks HTTP/1.1 and HTTP/2 without TLS. HTTP/2 needs prior knowledge (`h2c`): the server does not upgrade an HTTP/1.1 connection. The server never speaks TLS itself, so an `https://` address needs a TLS-terminating proxy in front of it. Connect and gRPC-Web work over either HTTP version. gRPC needs HTTP/2, and so do the four bidirectional streams: `DeviceService.Serve`, `DesktopService.View`, `VoiceService.Duplex` and `McpService.Serve`. The WebSocket routes `/v1/desktop/view` and `/acp` need HTTP/1.1 (Section 4.9). The three client streams, `ProfileService.Upload`, `BackupService.Upload` and `SessionService.Upload`, have unary forms for a client that cannot stream a request body (Section 4.5). The listener allows 10 seconds for the request headers and carries at most 4096 concurrent streams on one HTTP/2 connection. The Connect routes send no CORS headers, so a browser reaches them from the server's own origin, such as a page served through the same proxy.
 
 The listener takes each request through these steps, in this order:
 
-1. `/healthz` and `/livez` answer without authentication. Each takes GET or HEAD, and any other method gets HTTP 405 with `Allow: GET, HEAD`. `/healthz` answers HTTP 200 with the body `ok` when the server serves, at an address or inside the program that embeds it, and no component is unhealthy, and HTTP 503 with `unwell` otherwise. `/livez` answers 200 when the server listens on an address. Both answers carry `Cache-Control: no-store` and the response header `Icebath-Folder`: the first 16 hexadecimal digits of the SHA-256 of the resolved settings folder path, which tells the servers of two settings folders apart. With HTTP Basic authentication and the server password, the body is JSON with `status` (`ok` or `unwell`), `well`, `serving`, `address`, `since` (RFC 3339, absent while the server listens on no address), `problems` (each with `name`, `title` and `why`) and `remarks` (each with `name`, `title` and `says`). A HEAD answer has no body.
-2. A request with HTTP Basic authentication and the server password is authenticated (Section 1.3). Any other request is authenticated by the ticket its connection redeemed earlier, or by the ticket in its `Icebath-Ticket` header (Section 1.2). A ticket the server refuses answers HTTP 401 with the reason as plain text.
-3. The HTTP API and the other plain HTTP routes (Section 4.9) apply their own authentication. A process the agent started is refused there with HTTP 403 and the JSON error code `agent_process`, whatever key, password or ticket it presents.
+1. `/healthz` and `/livez` answer without authentication, before any ticket is read. Each takes GET or HEAD, and any other method gets HTTP 405 with `Allow: GET, HEAD` and none of the probe's other headers. `/healthz` answers HTTP 200 with the body `ok` and a line feed when the server serves, at an address or inside the program that embeds it, and no component is unhealthy, and HTTP 503 with `unwell` otherwise. `/livez` answers 200 when the server listens on an address. Both answers to GET and HEAD carry `Cache-Control: no-store` and the response header `Icebath-Folder`: the first 16 hexadecimal digits of the resolved settings folder path's SHA-256, which tells the servers of two settings folders apart. With HTTP Basic authentication and the server password (a ticket does not count), the body is JSON with `status` (`ok` or `unwell`, the probe's own answer), `well` (whether the server is ready, also on `/livez`), `serving`, `address`, `since` (RFC 3339, absent while the server listens on no address), `problems` (each with `name`, `title` and `why`) and `remarks` (each with `name`, `title` and `says`). A HEAD answer has no body.
+2. A request with HTTP Basic authentication and the server password is authenticated (Section 1.3). Any other request is authenticated by the ticket its connection redeemed earlier, or by the ticket in its `Icebath-Ticket` header (Section 1.2). A ticket the server refuses answers HTTP 401 with the reason as plain text. A ticket minted with `restart_wait` set to `refuse` that arrives while the server stops is spent and answers HTTP 503 with "The server is stopping. Connect again once it restarts.", and while the server stops every request that such a ticket's connection authenticates answers the same HTTP 503, on the plain HTTP routes and the Connect routes alike.
+3. The HTTP API and the other plain HTTP routes (Section 4.9) apply their own authentication. They refuse a process the agent started with HTTP 403 and the JSON error code `agent_process`, whatever key or password it presents. A ticketed connection is judged by its ticket's agent mark, and any other connection from this computer, with or without a credential, by the process that owns its socket. A socket whose owner the server cannot find counts as an agent process's socket.
 4. A request with neither the password nor a ticket answers HTTP 401 with `WWW-Authenticate: Basic realm="icebath"` and the body "Invalid password. Send /server from a client on the server's computer to see the password, or ask the server's owner, who may set it with ICEBATH_SERVER_TOKEN."
 5. A request with the password from a process the agent started gets the read-only standing of such a process (Section 1.4).
-6. While the server stops, a connection whose ticket was minted with `restart_wait` set to `refuse` answers HTTP 503.
-7. Every other request reaches its Connect route.
+6. Every other request reaches its Connect route.
 
-A Connect error carries a Connect code and a message in the request's language (Section 1.5). A handler error that is not a Connect error reaches the client as `unknown` with a translated message. A client branches on the code and on the error details, never on the message text (Section 4.10).
+A Connect error carries a Connect code, a message and its error details. The message is in the request's language (Section 1.5) when the server's catalogs translate it, and in English otherwise. A handler error that is not a Connect error reaches the client as `unknown`, with its text as the message, unless it says its request ran out of time or was stopped: then it reaches the client as `deadline_exceeded` or `canceled`. A client branches on the code and on the error details, never on the message text (Section 4.10).
 
 A program that runs the server in its own process reaches it without the network: its own clients make in-process calls, with every capability the server's own process has (Section 1.4). The Go package makes such a client with `Server.Client` (`server.go`).
 
@@ -122,9 +124,9 @@ A request that breaks a rule gets an answer with `ok` false and a sentence in `e
 
 1. Send `identify`. Connect only when `state` is `ready` and `address` is set. Send a ticket only to an address on this computer: an unspecified, loopback or own interface address. Dial the loopback address on that port when the host is unspecified (`127.0.0.1`, or `::1` for an IPv6 host).
 2. Send `ticket` with the `instance` of step 1.
-3. Open one HTTP/2 connection without TLS to the address, and send the ticket in `Icebath-Ticket` on its first request. The server redeems it: the ticket must exist and be unexpired, and its binding must match `Icebath-Profile`. A profile-scoped ticket takes no `Icebath-Profile` header or its own profile, and a host-scoped ticket takes any profile in the settings folder. A binding that does not match leaves the ticket unspent. A refusal answers HTTP 401 with one of "The ticket is not valid. Ask the control channel for a new ticket.", "The ticket expired before it was redeemed. Ask the control channel for a new ticket.", "The ticket binding was rejected. Ask the control channel for a new ticket." and, for a ticket minted with `restart_wait`, "The server is stopping. Connect again once it restarts."
+3. Open one HTTP/2 connection without TLS to the address, and send the ticket in `Icebath-Ticket` on its first request. The server redeems it: the ticket must exist and be unexpired, and its binding must match `Icebath-Profile`. A profile-scoped ticket takes no `Icebath-Profile` header or its own profile, and a host-scoped ticket takes any profile in the settings folder. A binding that does not match leaves the ticket unspent. A refusal answers HTTP 401 with one of "The ticket is not valid. Ask the control channel for a new ticket.", "The ticket expired before it was redeemed. Ask the control channel for a new ticket." and "The ticket binding was rejected. Ask the control channel for a new ticket." A ticket minted with `restart_wait` that arrives while the server stops is spent and answers HTTP 503 with "The server is stopping. Connect again once it restarts."
 4. The redeemed grant authenticates the connection: every later request on it is authenticated by that grant, and the server ignores `Icebath-Ticket` there. Keep every call and stream on that connection, since a new connection needs a new ticket. At 4096 open streams, queue the next request instead of opening a second connection.
-5. Before opening a stream that cannot be sent twice, redeem the ticket on the connection first. The Go client sends a HEAD request with the ticket to the stream's route, and any answer but HTTP 401 means the connection is granted.
+5. Before opening a stream that cannot be sent twice, redeem the ticket on the connection first. The Go client sends a HEAD request with the ticket to the stream's route, and any answer but HTTP 401 means the connection is granted. For a ticket minted with `restart_wait`, HTTP 503 means the server is stopping: the connection stays ungranted and the call fails as `unavailable`.
 6. When the connection drops, start again at step 1.
 
 The Go client also sends `identify` right before and right after it opens a connection, and uses a connection only while `identify` still answers the same `instance` at the same `address`, with `state` `ready`, or `draining` for a program that hosts the folder. That way no request, and no ticket, reaches a process that bound the port after the server released it. A client in another language does the same.
@@ -200,9 +202,9 @@ Running under the same account as the server does not prove that the user starte
 | Proven | A ticketed process with a live controlling terminal the user opened, or a connection that sends the `Icebath-Window` of a live window that declared it answers server requests (Section 1.6). | Everything its ticket carries. |
 | Unproven | Any other ticketed process, such as a daemon or a detached job. | Its ticket, minus answering prompts, and a `/confirm` from the user before it lowers a protection. |
 
-The server tells an agent process by its process tree, by the Windows Job Object that the standalone program puts itself in before it starts any process (a program that embeds the server keeps its own process state, so its server relies on the process tree), and by the background commands it tracks. On the control channel, a peer whose process the operating system did not record, or whose ancestry the server cannot read, counts as an agent process, and a peer that is the server's own process counts as proven. On the listener, a connection from this computer (a loopback address, or an address on one of this computer's network interfaces) that presents the password, or an HTTP API key, is checked against the process that owns the client socket. A process the agent started, and a socket whose owner the server cannot find, get the agent's standing. A connection from another computer has its password's standing.
+The server tells an agent process by its process tree, by the Windows Job Object that the standalone program puts itself in before it starts any process (a program that embeds the server keeps its own process state, so its server relies on the process tree), and by the background commands it tracks. On the control channel, a peer whose process the operating system did not record, or whose ancestry the server cannot read, counts as an agent process, and a peer that is the server's own process counts as proven. On the listener, a connection from this computer (a loopback address, or an address on one of this computer's network interfaces) is checked against the process that owns the client socket when it presents the password to a Connect route, and when it reaches a plain HTTP route without a ticket, with or without a key (Section 4.9). A process the agent started, and a socket whose owner the server cannot find, get the agent's standing. A connection from another computer has its password's standing.
 
-An agent process may call only these procedures, and every other call answers `permission_denied` ("Processes started by the agent can only read sessions through this server, so X was not run."). It cannot call `ServerService.Declare` or `Hello`, its `Icebath-Yolo` header is ignored, and the HTTP API refuses it (Section 1.1, step 3).
+An agent process may call only these procedures, and every other call answers `permission_denied` ("Processes started by the agent can only read sessions through this server, so X was not run. Run this from a client that answers server requests, or from a terminal you opened yourself."). It cannot call `ServerService.Declare` or `Hello`, its `Icebath-Yolo` header is ignored, and the HTTP API refuses it (Section 1.1, step 3).
 
 | Service | Procedures an agent process may call |
 | --- | --- |
@@ -224,7 +226,7 @@ An agent process may call only these procedures, and every other call answers `p
 | Purpose | Capabilities | What the connection may call |
 | --- | --- | --- |
 | `interactive` | `session:create`, `session:read`, `session:submit`, `session:control`, `session:approve`, `session:respond`, `protections:lower`, `skills:locks` | Every procedure but those guarded by `profiles:create` and `profiles:registry`. |
-| `native-http` | `http:owner` | The HTTP API, as the owner of the profile it binds (Section 4.9). No Connect procedure. |
+| `native-http` | `http:owner` | The HTTP API, the MCP endpoint and the editor endpoint, for the profile it binds (Section 4.9). No Connect procedure, and no HTTP API request that needs `protections:lower`. |
 | `native-profile-create` | `profiles:create` | `ProfileService.Create`, `Import`, `Install` and `Upload`. |
 | `native-profile-registry` | `profiles:registry` | `ProfileService.Rename` and `Delete` of the one profile it binds. |
 
@@ -330,12 +332,12 @@ Some procedures need a capability only for some requests, and the handler holds 
 - `protections:lower` for `NemoRelayService.Save` unless it only checks the file, and for `NemoRelayService.Keep` when it lets a plugin run.
 - `protections:lower` for `LoopsService.SetLoop` and `SetHeartbeat` when they name writable folders.
 - `protections:lower` for `CronService.Run` with `context`, and for `CronService.Note`, when the job has writable folders.
-- `protections:lower` for `McpService.ServeTools` with `tools` and `accept_hooks` both set, and for an MCP session (`McpService.Serve`, or MCP over HTTP) that asks for the agent's tools with `accept_hooks`. The MCP bridge's `permissions_respond` tool needs `session:approve`.
+- `protections:lower` for `McpService.ServeTools` with `tools` and `accept_hooks` both set, and for a `McpService.Serve` session whose first message sets `accept_hooks` while the session gets the agent's tools. Over `McpService.Serve` and `McpService.Bridge` the bridge's `permissions_respond` tool needs `session:approve`. The MCP endpoint over HTTP holds neither: the API key and a `native-http` ticket act as the profile's owner there (Section 4.9).
 - `protections:lower` for `PackageService.Verify` with `repair`, which a profile-scoped connection is also refused.
 - `protections:lower` for `SignInProxyService.Status` with `reveal`, and for `RemoteService.Set`.
 - `protections:lower` for every change to the background service and to the installation: `DaemonService.Install`, `Remove`, `Start`, `Stop` and `Restart`, `UpdateService.Apply`, `Channel`, `Settle`, `Restart` and `RestartServer`, `UpdateService.Command` with a verb that changes the installation, `UninstallService.Run`, and `SetupService.Prove` of the step `background` when it starts the stopped service, held after their locality check below. A call sent again with the request ID of one that already ran gets that call's answer without being held again.
 - `protections:lower` for the repairs of `DoctorService.Run` that lift the emergency stop, make commands run on this computer, restart an extension or install its update, import again from another app (which also needs `server.Here`), install, repair or link programs, repair a security finding, recover an interrupted update, finish the steps of an update, or restart the servers on an older build.
-- The HTTP API holds a run that asks for `yolo` to `protections:lower` (Section 4.9).
+- `protections:lower` for an HTTP API run that asks for `yolo`, for its approvals answered `session` or `always`, and for security repairs and dismissals through the HTTP API. A request with the API key passes, and a `native-http` ticket, which carries `http:owner` alone, is refused without a `/confirm` wait (Section 4.9).
 
 A slash command a client runs is held the same way (Section 2.6). `SlashService.List` carries each rule's capability in `Who.grant`, and these commands carry one:
 
@@ -375,13 +377,14 @@ Some procedures answer only a caller on the server's computer, or one that reach
 - `DeclareRequest.desktop_local` counts only for such a caller (Section 1.6).
 - Slash commands: `/monitoring token`, `/desktop install`, the `/migrate` verbs that read another app's files, the repair of `/doctor fix` that imports again, and `/restart` on a connection a ticket authenticated.
 
-`server.Scoped`, a ticket that reaches one profile:
+`server.Scoped`, a ticket that reaches one profile, or an HTTP API request with a profile's API key (Section 4.9):
 
 - `ServerService.Link` is refused.
 - `ShellPathService.SetUp` is refused, and `Report` leaves out the items of profiles the ticket does not reach.
 - `BackupService`: every procedure is refused.
 - `MonitoringService.Token` is refused.
 - `PackageService`: `Clean`, `Pin`, `Update`, and `Verify` with `repair`, are refused.
+- `SecurityService.Repair`, `/security fix`, `/doctor fix` and the HTTP API's `POST /api/security/repair` fail a vulnerability finding's repair when the finding is about a managed program, a Python set, or a package in the profile's Python environments or Node folders, because that repair runs `PackageService.Update`. The failure is the sentence that ends "Connect for the whole settings folder." An HTTP API request with a profile's API key counts as held to one profile here.
 - `SignInProxyService`: `Choose`, `Start` and `Stop` are refused.
 - `RunnerService.Control` is refused, and `Services`, `WatchServices` and `Wait` see only the services of the ticket's profile.
 - `LogsService` and `DebugService.Collect` read only the logs inside the profile folder, without the shared logs, crash reports and update log.
@@ -389,7 +392,7 @@ Some procedures answer only a caller on the server's computer, or one that reach
 - `DaemonService.Ticket` refuses it an `interactive` ticket.
 - Slash commands: a `Who` rule with `host` (Section 2.6).
 
-`server.Reaches(profile)`: a call in process, a password connection and a host-scoped ticket reach every profile, and a profile-scoped ticket reaches its own. Step 7 above confines the `profile` fields, and these procedures check a profile given elsewhere, refusing it with `permission_denied` or leaving it out of a list:
+`server.Reaches(profile)`: a call in process, a password connection and a host-scoped ticket reach every profile, and a profile-scoped ticket and an HTTP API request with a profile's API key reach their own. Step 7 above confines the `profile` fields, and these procedures check a profile given elsewhere, refusing it with `permission_denied` or leaving it out of a list:
 
 - `ProfileService`: the profile a request acts on in `Alias`, `Bundled`, `Create`, `Delete`, `Describe`, `Elsewhere`, `Export`, `Import`, `Info`, `Install`, `Persona`, `Plan`, `Rename`, `SetOpening`, `Settle`, `Show`, `Switch`, `SyncImports` and `Update`. `List` and `Aliases` list only reached profiles, and `Attend` follows a rename only to a reached profile.
 - `SessionService`: the profile of every session a request names.
@@ -407,7 +410,7 @@ Other checks of the caller:
 
 - `AgentService.Send`: only the server's own process sets `author`, and any other caller is refused.
 - `RemoteService` and `ServerService` give the server password to no process the agent started and to no profile-scoped connection.
-- The MCP endpoint gives the profile's API key to no process the agent started.
+- `McpService.Endpoint` and `/mcp serve` give the profile's API key to no process the agent started, and to no command sent from a chat app.
 
 ### 1.5 Headers
 
@@ -420,9 +423,9 @@ A client sends these headers on every unary and streaming request.
 | `Icebath-Language` | A language ID, such as `en` or `ar`. | Picks the language of error messages and of the text the server writes, such as slash command help and setting descriptions. Without it, or with an ID the server does not know, the profile's language setting decides (Section 4.8). Connect requests ignore `Accept-Language`. |
 | `Icebath-Yolo` | `1`, or absent. | `SessionService.Create` starts the sessions this window creates with approvals off, and `VerifyService.Run` outside a session approves its ordinary prompts itself, each held to `protections:lower` (Section 1.4). It changes no existing session. An agent process's header is ignored. |
 | `Icebath-Ticket` | A ticket from the control channel or `DaemonService.Ticket`. | Redeemed on the first request of a connection, which it then authenticates (Section 1.2). |
-| `Authorization` | `Basic` with any user name and the server password. | Authenticates a connection without a ticket (Section 1.3). The HTTP API takes `Bearer` with the profile's API key instead (Section 4.9). |
+| `Authorization` | `Basic` with any user name and the server password. | Authenticates a connection without a ticket (Section 1.3). The HTTP API takes `Bearer` with the profile's API key instead, or a connection that redeemed a `native-http` ticket (Section 4.9). |
 
-The server answers the probes `/healthz` and `/livez` with the response header `Icebath-Folder` (Section 1.1). Error messages are in the request's language, so a client branches on the Connect code and the error details only.
+The server answers a GET or HEAD request to the probes `/healthz` and `/livez` with the response header `Icebath-Folder` (Section 1.1). Error messages are in the request's language when the server's catalogs translate them, and in English otherwise, so a client branches on the Connect code and the error details only (Section 4.10).
 
 ### 1.6 Hello and Declare
 
@@ -548,6 +551,8 @@ Section 2.5 describes every prompt in full. The seven kinds above are the core k
 
 - `action.<name>`: the client performs the client action of that name, which a slash command that runs on the server asks of it. The only action is `open` (open a link in a browser on the client's computer), so a client that does declares `action.open`. A command asks a client action only of a window that declared its feature, and a caller that names no surface is told every action (Section 2.6).
 - `widgets`: the client shows the widgets `WidgetService` serves itself, so a widget's slash command answers it with no text and asks it to open the widget (Section 4.7).
+
+The Go package gives the two features as `FeatureOpen` and `FeatureWidgets`, which a program lists in `ClientOptions.Features`.
 
 #### Fail-closed delivery
 
@@ -851,7 +856,7 @@ When `CapabilitiesResponse.features` lists `sessions_only`, the server serves se
 5. `Save`, `Restore` and `Maintain` are task streams. Each ends with a message whose `done` is set, and its `failed` says whether the task failed. A stream that ends before that message was cut, and the client says that the server stopped before the task finished. `Save` with output `-` returns the files to the client, and `Restore` takes a file on the server's computer in `path` or an export the client sent in `upload` (Section 4.5).
 6. `Lost` lists turns that a server crash or stop interrupted, and `Discard` discards them so the session takes new input again.
 
-A refusal from the session store carries `sessionsv1.Refusal{reason, field, detail, session_id}` as an error detail, and a client branches on `reason` (Section 4.10). A store failure reaches a client as `deadline_exceeded` or `canceled` when the request ran out of time or was stopped, and as `failed_precondition` with a whole sentence otherwise.
+A refusal from the session store carries `sessionsv1.Refusal{reason, field, detail, session_id}` as an error detail, and a client branches on `reason` (Section 4.10). A store failure that the store classified keeps its own code (Section 4.10). Any other store failure reaches a client as `deadline_exceeded` or `canceled` when the request ran out of time or was stopped, and as `failed_precondition` with a whole sentence otherwise.
 
 #### Following the session list
 
@@ -1254,8 +1259,8 @@ Each refusal is a whole sentence, and most carry an error detail a client branch
 | A locked key or variable, such as `server.token` while `ICEBATH_SERVER_TOKEN` sets the password (Section 1.3) | `permission_denied` | `config_key_locked` |
 | A setting the server ignores for this run | `failed_precondition` | `config_ignored` |
 | A masked copy of a secret sent as a new value | `invalid_argument` | `config_masked` |
-| A key that a dotted sibling shadows | `failed_precondition` | `config_phantom` |
-| A settings file that does not parse | `failed_precondition` | `config_unreadable` |
+| A key that a dotted sibling shadows | `invalid_argument` | `config_phantom` |
+| A settings file that cannot be read or does not parse | `failed_precondition` | `config_unreadable` |
 | A profile folder that is gone | `not_found` | `config_profile_gone` |
 | An unknown key ("Did you mean ...?") | `not_found` | none |
 
@@ -1488,7 +1493,7 @@ On `cut` and on `ended`, the client stops playback at once, drops the reply's qu
 4. After a break, the client calls `Arm` again with `holder` to take the listener over.
 5. `Disarm{holder, profile, persist}` ends it, and the stream then sends `stopped`.
 
-`SpeechService.Services` lists the speech services with their `engines` (each with its standing and a fix such as `/wake install`, `/wake key` or `/wake provider`), and `InstallEngine{engine, session, surface}` streams `step` events, then `done` or `error`, with `install` first when the user declined a program.
+`SpeechService.Services` lists the speech services with their `engines` (each with its standing and a fix such as `/wake install`, `/wake key` or `/wake provider`), and `InstallEngine{engine, session, surface}` streams `step` events, then `install` when the user declined a program, then `done` or `error`.
 
 ### 4.3 Tools and their results
 
@@ -1520,7 +1525,7 @@ Every tool gives its group in `Tool.group`, and every `Group` describes itself: 
 
 #### Typed results
 
-Every tool result message carries `Message.result` (`ToolResult`), in `AgentService.Watch`, in `SessionService` pages, `Expand` and `Stored`, and as `tool_result` (protobuf JSON names) in the HTTP API's message JSON. The server never stores it. `ToolResult` has:
+Every tool result message carries `Message.result` (`ToolResult`), in `AgentService.Watch`, in `SessionService` pages, `Expand` and `Stored`, and as `tool_result` in the HTTP API's message JSON and its session chat stream, as protobuf JSON with the `.proto` file's field names (such as `mime_type`), enum values as full names, and zero values left out. The server never stores it. `ToolResult` has:
 
 - `kind` (`ToolViewKind`): the kind of result, which says which typed parts it carries:
   - `DIFF`: a change to files. `Message.shown` holds the unified diff, and `diff` its lines, each `DiffLine{kind, text}` with `kind` one of `HEADER`, `HUNK`, `CONTEXT`, `ADDED`, `REMOVED` and `NOTE`.
@@ -1837,7 +1842,7 @@ A widget is a small live view that an extension or the server serves, which a cl
 5. **Keys.** Only when `spec.input` is set: the client sends `WidgetService.Press{state, key}`, one key at a time, each with the state the call before it returned, and does not send a tick while a key is on its way. Keys queued behind a key that failed are dropped. `Key{name, text, ctrl, alt, shift, paste}`: the server gives the key's name from its vocabulary (`esc`, `enter`, `tab`, `backspace`, `delete`, `insert`, `space`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdn`, `f1` to `f24`, or one lower-case character). It accepts aliases, keypad names, `ctrl+`, `alt+` and `shift+` prefixes and raw control characters, turns an upper-case letter into the lower-case letter with `shift`, gives a printable key without text its text, and refuses anything else with `invalid_argument`. A paste is one key with `paste` set and the whole text, without a name. `Press` on a widget without input answers `failed_precondition`.
 6. **Close.** The client closes the widget when any call returns `open` false, when the user closes it (a widget without input never sees the key that closes it), or when it leaves the list. A failure is shown once, until a later call succeeds, and the view is shown again after the failure once a call succeeds. `not_found` means the widget is no longer registered, and ends it. `unavailable` means its extension cannot run, and the message says why.
 
-The Go package drives a widget in `Client.OpenWidget` (`extensions.go`).
+The Go package drives a widget in `Client.OpenWidget` (`extensions.go`), for a window that declared `FeatureWidgets`.
 
 ### 4.8 Languages
 
@@ -1854,6 +1859,901 @@ The server writes its own words (errors, notices, slash command answers, setting
 9. **Translators.** `LanguageService.List` from one of the client's windows counts that client's texts in each language's `said` and `texts`. `LanguageService.Export` from such a window also writes the client's untranslated texts to the profile's `locales/<id>/untranslated.yaml` for a translator, and a profile catalog with the client's translations then serves them to the client through `Catalog`.
 
 `LanguageService.Resolve` resolves a language name or tag. A client's catalogs may be laid out like an embedded server's catalogs (`ServerOptions.Locales`): `locales/<id>/*.yaml` or `*.yml`, or `locales/<id>.yaml`, with `locales/domains.yaml` holding no words. The Go package does this in `Client.PickLanguage`, `Carry`, `Words` and `FollowLanguage` (`language.go`).
+
+### 4.9 The HTTP API and other HTTP routes
+
+The server's listener serves plain HTTP routes beside the Connect routes, on the same address and under the same transport rules (Section 1.1): the HTTP API with the routes features add to it, the MCP endpoint, the public status, the metrics, the agent desktop viewer, the editor endpoint, and the probes `/healthz` and `/livez`. The HTTP API is compatible with the OpenAI chat completions and Responses APIs, and adds icebath's own routes for runs, sessions and features. It runs the profile's agent and tools on the server's computer. An embedded server that listens on no address has no plain routes.
+
+#### Reaching a plain route
+
+The listener takes a request for a plain route through these steps, which sit between steps 2 and 4 of Section 1.1:
+
+1. `/healthz` and `/livez` answer first (Section 1.1, step 1).
+2. A request with HTTP Basic authentication and the server password counts as a password request. Any other request redeems the ticket in its `Icebath-Ticket` header, or carries the grant its connection redeemed earlier (Section 1.2). A ticket the server refuses answers HTTP 401 with the reason as plain text. A ticket minted with `restart_wait` set to `refuse` that arrives while the server stops is spent and answers HTTP 503 with "The server is stopping. Connect again once it restarts.", and while the server stops every request that such a ticket's connection authenticates answers the same HTTP 503, before any plain route.
+3. A request whose path a plain route claims goes to that route, with or without credentials, and never reaches a Connect route. The HTTP API claims every path under `/v1/`, `/api/`, `/p/` and `/health/`, and `/health` itself, with any method, and `/metrics` and `/acp` claim their paths with any method too.
+4. The route refuses a process the agent started, with HTTP 403 and the body `{"error":{"message":"Processes started by the agent cannot use this server's HTTP routes, even with a valid key, password or ticket. The server also refuses a request from this computer when it cannot tell which program sent it. Send the request from a terminal you opened outside icebath.","type":"invalid_request_error","param":null,"code":"agent_process"}}`. The server judges a ticketed request by the agent mark in its ticket, and any other request from this computer (a loopback address, or an address on one of its network interfaces) by the process that owns its client socket. It treats a socket whose owner it cannot find as an agent process's socket. It never refuses a request from another computer this way.
+5. The route then applies its own authentication (below).
+
+#### Profiles and paths
+
+The server mounts every HTTP API route twice: at its path, where it acts for the server's active profile, and under `/p/<profile>`, where it acts for that profile. `GET /v1/models` lists the active profile's agent and models, and `GET /p/work/v1/models` lists those that `work` offers. This section gives each route by its path without the prefix.
+
+Before a route runs, the server checks the profile:
+
+| Status | `code` | Message | When |
+| --- | --- | --- | --- |
+| 404 | `profile_not_found` | "Profile NAME not found." on a keyed route, "Profile NAME does not exist." on an open route | The path gives a profile that does not exist. |
+| 409 | `profile_runs_elsewhere` | The reason the server gives for the profile | The path asks a keyed route for a profile that a plugin runs on another machine. |
+| 404 | `api_disabled` | "Profile NAME has the HTTP API disabled. Enable it in /settings api." | The profile's setting `api.enabled` is off. It is on by default. |
+
+#### Authentication
+
+A route is keyed or open. A keyed route takes one of these credentials, and every route below is keyed unless it says it is open:
+
+| Credential | Accepted when | Owner |
+| --- | --- | --- |
+| `Authorization: Bearer <key>` | `<key>`, trimmed of spaces, equals the profile's API key. | The profile and the key. |
+| A connection that redeemed a ticket of purpose `native-http` (Section 1.2) | The grant carries `http:owner` and reaches the profile. A profile-scoped ticket reaches only the profile it binds, so its client sends the `/p/<profile>` paths unless that profile is the active one. | The profile and the account that asked for the ticket. |
+
+Runs and idempotency keys belong to their owner (below). A request with the API key acts only for its profile, like a ticket for one profile: the Section 1.4 checks that ask `server.Scoped` and `server.Reaches` hold it to that profile. The server password does not authenticate a keyed route, and neither does a ticket with another purpose: such a request falls through to the key check.
+
+The API key is the profile's variable `API_SERVER_KEY`, and a value in the profile's keys file wins over one in the server's environment. When a profile has no key, the server makes one of 64 lowercase hexadecimal characters and saves it in the profile's keys file: for the server's active profile when the listener starts, and for another profile the first time a request reaches one of its keyed routes. A profile that a plugin runs elsewhere never gets a key from this server. `McpService.Endpoint` gives the key to a client (below), and no command the agent runs gets it in its environment.
+
+| Status | `code` | Message | When |
+| --- | --- | --- | --- |
+| 401 | `api_key_unset` | "Profile NAME is missing an API key. Set API_SERVER_KEY to at least 16 characters in its .env file." | The profile's key is shorter than 16 characters, or the server could not save the key it made. |
+| 401 | `invalid_api_key` | "Invalid API key. Check API_SERVER_KEY in the profile .env file." | The request sends no `Bearer` key, or another key. |
+
+Both answers carry `WWW-Authenticate: Bearer realm="icebath"`. A keyed route translates the words it writes, such as tool titles, into the language in `Accept-Language`, or into the profile's language without that header (Section 4.8).
+
+#### Errors
+
+An HTTP API error is JSON: `{"error":{"message","type","param","code"}}`. `type` is `invalid_request_error`, `not_found_error`, `rate_limit_error` or `server_error`. `param` is the request field at fault, or null. `code` is one of the codes this section gives, or null when the error has no code. The message is a sentence with secrets masked. A refusal by the session store adds `field` and `detail`, and takes its status from its code:
+
+| Status | `code` |
+| --- | --- |
+| 400 | `invalid_params` |
+| 403 | `permission_denied` |
+| 404 | `not_found` (type `not_found_error`) |
+| 410 | `session_deleted` |
+| 429 | `queue_full` (type `rate_limit_error`) |
+| 503 | `storage_unavailable` and `chain_moved` (type `server_error`, with `Retry-After: 1`) |
+| 409 | every other store code, such as `admission_conflict`, `session_busy`, `revision_conflict` or `stale_generation` |
+
+A store that cannot be read answers HTTP 503 `storage_unavailable` with `Retry-After: 1`, and a missing record HTTP 404 `not_found`. An error with a Connect code, from a store, the runner or the agent, answers with the status the code means and the code's name as `code`:
+
+| Status | Connect code |
+| --- | --- |
+| 400 | `invalid_argument`, `out_of_range` |
+| 403 | `permission_denied` |
+| 404 | `not_found` (type `not_found_error`) |
+| 409 | `already_exists`, `failed_precondition`, `aborted` |
+| 429 | `resource_exhausted` (type `rate_limit_error`, with `Retry-After: 1`) |
+| 501 | `unimplemented` (type `server_error`) |
+| 503 | `unavailable` (type `server_error`, with `Retry-After: 1`) |
+| 504 | `deadline_exceeded` (type `server_error`) |
+
+Any other failure answers HTTP 500 `internal_error`, with the error's message.
+
+A route that starts agent work refuses it first, before it makes or reads a session:
+
+| Status | `code` | Message | When |
+| --- | --- | --- | --- |
+| 503 | `gateway_draining` | "The server is shutting down and does not take new requests. Retry shortly." | The server is stopping. The answer carries `Retry-After: 1`. |
+| 503 | `profile_paused` | The reason | Emergency Stop holds the profile. |
+| 429 | `rate_limit_exceeded` | "Profile is already handling N concurrent requests. Try again shortly." | The profile already runs `api.max_concurrent_runs` turns through the HTTP API (10 by default). The answer carries `Retry-After: 1`. |
+
+#### Browsers, OPTIONS and unknown paths
+
+Every HTTP API answer carries `Content-Security-Policy: default-src 'none';frame-ancestors 'none'`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `X-XSS-Protection: 0` and `Referrer-Policy: no-referrer`.
+
+The setting `api.cors_origins` lists the web origins a browser may call the API from, and `*` allows any origin. It is empty by default, and an answer then has no CORS header. When the request's `Origin` is in the list, or the list contains `*`, the answer carries `Access-Control-Allow-Origin` (the origin with `Vary: Origin`, or `*`), `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS`, `Access-Control-Allow-Headers: Authorization, Content-Type, Idempotency-Key, Last-Event-ID, X-Icebath-Session-Id, X-Icebath-Session-Key`, `Access-Control-Expose-Headers: X-Icebath-Session-Id, X-Icebath-Session-Key, X-Icebath-Completed, X-Icebath-Partial, X-Icebath-Error, Idempotency-Replayed, Retry-After` and `Access-Control-Max-Age: 600`. An `OPTIONS` request to any path the HTTP API claims answers HTTP 204 with these headers and without authentication. A path under `/p/<profile>`, preflight or unknown, takes them from that profile's `api.cors_origins`, like its routes, and any other path takes the active profile's origins.
+
+A path the HTTP API claims that no route serves answers without authentication: HTTP 405 `method_not_allowed` with `Allow` when a route serves the path with another method ("PATH requires METHODS, not METHOD."), and otherwise HTTP 404 `route_not_found` ("No route matches PATH. Check /v1/capabilities for available endpoints.").
+
+#### Limits
+
+- A request body is at most 10,000,000 bytes, and a larger one answers HTTP 413 `request_too_large`. A body that is not JSON answers HTTP 400 ("Request body must be a valid JSON object matching this route's schema."), and a field with the wrong JSON type answers HTTP 400 ("A request field has the wrong JSON type for this route. Send each field with its documented type.").
+- `X-Icebath-Session-Id` and `X-Icebath-Session-Key` are at most 256 characters, without a carriage return, a line feed or NUL, and `X-Icebath-Session-Id` without `/` or `\` and other than `.` and `..`. Another value answers HTTP 400 ("HEADER contains invalid characters." or "HEADER exceeds the 256 character limit.").
+- A route whose body is optional takes an empty or blank body as no body, also when the request does not give its length.
+- An idle stream sends the comment `: keepalive` every 10 seconds.
+
+#### Idempotency keys
+
+A non-streamed `POST /v1/chat/completions`, a `POST /v1/responses` and a `POST /v1/runs` take `Idempotency-Key`: 1 to 255 printable ASCII characters without spaces, otherwise HTTP 400 `invalid_idempotency_key` ("Invalid Idempotency-Key. Send 1 to 255 printable ASCII characters without spaces."). A key belongs to its route and to its owner. The server keeps each 2xx answer given under a key for 24 hours, at most 1000 answers per profile with the oldest dropped first, in the profile's folder, so a retry in another process or after a restart finds it.
+
+1. A retry with the same body (as compact JSON) and the same `X-Icebath-Session-Key` gets the kept answer, with its status, its headers and `Idempotency-Replayed: true`, and nothing runs again. For `/v1/responses` the server compares the bodies without `stream`, and a streamed retry gets a kept buffered response as one sequence of events.
+2. A request with a key that a request in this process is still answering waits for that request to finish.
+3. An answer outside 2xx is not kept, and the key stays free for a retry.
+4. For `/v1/responses` and `/v1/runs`, a key used for a different body answers HTTP 409: "The Idempotency-Key was already used for a different request. Use a new key for this request.", with the code `admission_conflict` for responses and `idempotency_key_conflict` for runs. These two routes record the key before any work starts, and a key whose request started without keeping an answer (it runs in another process, or its process stopped) answers HTTP 409 `unknown_execution`: "An earlier request with this Idempotency-Key started and did not store a reply, so it may have run. It is not run again. Read the session to see what happened, or send the request with a new key."
+5. For `/v1/chat/completions`, a key used for a different body runs that body and keeps its answer in place of the first. A streamed chat completion ignores the key.
+
+`/v1/capabilities` gives the retention as `runs_idempotency` and `responses_idempotency` (`retention_seconds` 86400).
+
+#### Messages and their content
+
+`POST /v1/chat/completions` takes `messages`, and `POST /v1/responses` and `POST /v1/runs` turn `instructions` and `input` into the same list. Each message has `role` and `content`:
+
+- `system` and `developer` messages join, with a blank line between them, into instructions the turn adds to the agent's instructions. They change nothing in the session.
+- The last `user` message is the prompt. Its content must carry text or an attachment, otherwise HTTP 400: "Messages must include a user message with content, ending with the prompt to answer." A prompt with attachments and no text gets the text "Inspect the attached content."
+- The `user` and `assistant` messages before the prompt are the earlier messages, and the server reads only their text. It keeps the last of consecutive `assistant` messages, and drops an `assistant` message after the prompt and every message with another role.
+- The first `user` message gives a new session its title.
+
+A message's content is a string, or an array of parts. A part is a string, or an object with `type`:
+
+| `type` | What it carries |
+| --- | --- |
+| `text`, `input_text`, `output_text` | `text`. |
+| `image_url`, `input_image` | `image_url`: a string or `{"url"}`, either a `data:image/...;base64,...` URL or an `http` or `https` URL that the server downloads. |
+| `file`, `input_file` | `file_data` (base64, or a data URL) or `file_url` (`http` or `https`), and `filename`, either in the part itself or in its `file` object. |
+
+1. The prompt's text parts join with line breaks. An earlier message keeps its text parts and drops every other part.
+2. A part of another type in the prompt answers HTTP 400 `unsupported_content_type`. A `file_id` answers HTTP 400 `invalid_content_part` ("file_id is not supported. Send the file inline via file_data (data URL or base64) or via file_url."), and a file part with neither `file_data` nor `file_url` answers the same code.
+3. An image is PNG, JPEG, GIF or WebP, or BMP, TIFF, HEIC, AVIF or ICO, which the server turns into PNG. Another format answers HTTP 400 `unsupported_content_type`, and an image too large in pixels answers HTTP 400 `image_too_large`. A file whose type is an image other than SVG counts as an image.
+4. The prompt carries at most 10 images (HTTP 400 `too_many_images`), and their bytes together stay within the setting `gateway.max_inbound_media_bytes`, 128 MiB by default (HTTP 400 `images_too_large`).
+5. Any other file is saved in the profile's media cache, and its place in the prompt gets the line `[Attached file NAME saved at PATH]` followed by the file's text, cut at 65,536 characters with the note `[Truncated. Read the saved file for the remainder.]`. A file whose text cannot be extracted gets a note that tells the agent to read the saved file.
+6. The server downloads a URL only when its web safety rules allow the address, within 1 minute and at most 50 MiB. A blocked address answers HTTP 400 `invalid_file_url` ("URL points to a blocked private network address."), a failed download HTTP 400 `file_fetch_failed`, a larger file HTTP 400 `file_too_large`, and an image URL whose answer is not an image HTTP 400 `invalid_image_url`. Empty or undecodable file data answers HTTP 400 `invalid_file_data`, and content that is neither a string nor an array answers HTTP 400 `invalid_content`.
+7. The server checks every part of a message before it saves any file, so a refused message leaves nothing behind.
+
+A request may also carry `author`, an object with `id`, `name`, `is_bot`, `hops` and `origin` that names the sender the turn is labelled with for memory. Any other value answers HTTP 400 `invalid_author` with `param` `author`.
+
+#### Choosing the model
+
+A request picks its turn's model with `model`, `provider` and the reasoning fields:
+
+1. `model` empty, or the agent's name, keeps the session's model. The agent's name is the setting `api.model_name`, otherwise the profile name, and `icebath-agent` for the profile `default`.
+2. A name in the setting `api.model_routes` is an alias: the turn takes its provider, model, reasoning effort and speed, and a `provider` in the request replaces the alias's provider.
+3. `moa/<preset>`, or `provider` `moa` with the preset as `model`, picks an enabled mixture-of-agents preset. A preset that is not enabled keeps the session's model.
+4. A `provider` in the request is always honoured, with `model` as the model. Without `provider`, another `model` is honoured on `POST /v1/runs` always, and on the chat completions and Responses routes only when the setting `api.direct_model_requests` is on (it is off by default): `<provider>/<model>` whose prefix is one of the profile's provider instances picks that provider and model, and any other name is the model, with the provider left unset. Otherwise the session's model stays.
+5. `reasoning_effort`, or `reasoning.effort`, sets the reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, and another value answers HTTP 400 `invalid_reasoning_effort` with `param` `reasoning_effort`. `reasoning.enabled` false sets `none`.
+6. `service_tier` sets the speed: `priority`, `fast` or `on` give `fast`, `ultrafast` or `ultra` give `ultrafast`, and `default`, `normal`, `standard` or `off` give `normal`. Another value is ignored. Without `service_tier`, a boolean `fast` gives `fast` or `normal`.
+7. The same reasoning and speed fields inside `model_options` win over the top-level ones, and an effort or speed in the request wins over the alias's effort or speed.
+
+The `model` in an answer is the request's `model`, or the agent's name when the request leaves `model` empty.
+
+#### Discovery routes
+
+| Route | Name | Answer |
+| --- | --- | --- |
+| `GET /health`, `GET /v1/health` | `health`, `health_v1` | Open. `{"status":"ok","platform":"icebath-agent","version"}`. |
+| `GET /v1/models` | `models` | `{"object":"list","data"}`. The agent comes first: `id` (its name), `object` `model`, `created` (now, in Unix seconds), `owned_by` `icebath`, `permission` (empty), `root` (its name) and `parent` null. Each alias in `api.model_routes` follows in name order, with `root` the alias's model, or its name for an alias without a model, and `parent` the agent's name. With `api.direct_model_requests` on, every ready provider's models follow as `<provider>/<model>`, with `owned_by` the provider. |
+| `GET /v1/capabilities` | `capabilities` | What the server offers (below). |
+| `GET /v1/skills` | `skills` | `{"object":"list","data"}`, an entry per skill with `name` (the name that loads it), `description` (one line), `category` (null for a skill without a category, `plugin` for a plugin's skill) and `enabled` (whether the API's sessions may use it). |
+| `GET /v1/toolsets` | `toolsets` | `{"object":"list","data"}`. A toolset entry has `name`, `label`, `description`, `enabled` (one of its tools is on for the API's sessions), `configured` (every tool that is on has what it needs), `tools` (the names) and `details`, an entry per tool with `name`, `title`, `description`, `enabled`, `available` and `lacks` (what it needs, empty when nothing). A composite toolset follows with `composite` true, `members`, `own` and `problems`. |
+| `GET /api/model/options` | `model_options` | The providers and models a caller picks from (below). |
+| `GET /health/detailed` | `health_detailed` | The profile's readiness (below). |
+
+`GET /v1/capabilities` answers `object` `icebath.api_server.capabilities`, `platform` `icebath-agent`, `version`, `model` (the agent's name), `profile`, `auth` (`{"type":"bearer","required":true}`), `runtime` (`mode` `server_agent`, `tool_execution` `server`, `split_runtime` false and a `description`), `features` and `endpoints`. `endpoints` maps the name of every route to `{"method","path"}`, the path without the prefix, and adds each endpoint that a feature serves beside the API, such as the MCP endpoint (below), as that feature describes it. `features` has these keys:
+
+- true when the route that serves it is mounted: `chat_completions`, `chat_completions_streaming`, `responses_api`, `responses_streaming`, `conversation_history`, `run_submission`, `run_status`, `run_events_sse`, `run_stop`, `run_steer`, `run_approval_response`, `run_clarify_response`, `run_unknown_resolution`, `sessions`, `session_resources`, `session_chat`, `session_chat_streaming`, `session_fork`, `session_model_lock`, `model_options`, `skills_api`, `toolsets_api`, `jobs`, `jobs_admin` and `platform_events`;
+- from the profile's settings: `tool_progress_events` (`api.tool_progress_events`), `direct_model_requests` (`api.direct_model_requests`) and `cors` (true when `api.cors_origins` lists an origin);
+- `bot_chat_delivery`: true when the bots plugin is loaded (below);
+- always true: `approval_events`, `reasoning_streaming`, `profile_prefix`, `turn_author` and `runs_owner_scope`;
+- always false: `admin_config_rw`, `memory_write_api`, `audio_api` and `realtime_voice`;
+- `session_continuity_header` (`X-Icebath-Session-Id`) and `session_key_header` (`X-Icebath-Session-Key`);
+- `runs_idempotency` and `responses_idempotency`: `{"supported":true,"durable":true,"retention_seconds":86400}`.
+
+`GET /api/model/options` takes the query parameters `refresh` (fetch every catalog live, false by default) and `include_unconfigured` (list providers that are not set up, true by default). It answers `object` `icebath.model_options`, `provider` and `model` (the profile's main provider and model as written, `${VAR}` references kept), `agent` (the agent's name), `routes` (each alias with `name`, `provider`, `model`, `reasoning_effort` and `service_tier`), `direct_model_requests` and `providers`. A provider entry has `slug`, `name`, `kind`, `description`, `is_current`, `is_user_defined`, `authenticated`, `state`, `api_url`, `api_mode`, `default_model`, `local`, `aggregator`, `key_env`, `aliases`, `models`, `total_models`, `featured_models`, `source` (`provider`, `models.dev` for a listing from that catalog, or `unconfigured`) and `warning` (a sentence, or null). A ready provider adds `capabilities` (per model: `context`, `max_output`, `abilities`, `efforts`, `mandatory_reasoning` and `reasoning`), `pricing` (per model: `input`, `output`, `cache` and `free`), `notes` (per model), `limit` (`{"scope":"account","resets_at"}`, or `{"scope":"models","models"}` with a time per limited model) and `usage`. `usage` is `{"windows"}`, each window with `label`, `used_percent`, `resets_at` and `scope` (`account` or `model`), or for a provider with several accounts `{"accounts"}`, each with `id`, `label`, `windows`, `state` (`ready`, `limited`, `unknown` or `unavailable`) and `resets_at`. Account usage older than 15 minutes is not shown, and the server refreshes it in the background. When a mixture-of-agents preset is enabled, the provider `moa` comes first, with the presets as its models and `source` `virtual`. A provider listing that fails answers HTTP 500 `model_options_failed`. Times are RFC 3339.
+
+`GET /health/detailed` answers `status` (`ok`, or `degraded` with a problem), `readiness` (`status` and `problems`, sentences), `platform`, `version`, `profile`, `pid`, `updated_at`, `gateway_state` (`running` when this server runs the profile's chat apps and schedules, `elsewhere` otherwise), `gateway_drainable`, `gateway_busy`, `active_agents` (the profile's live runs), `active_by_source`, `services` (each with `name`, `title`, `wanted`, `up`, `ready`, `state`, `starts`, `deaths` and `problem` when it is unwell), `platforms` and `api_server`. `platforms` maps each wanted chat app to `title`, `state` (`elsewhere` when another server runs it, `disconnected` when it has no state), `updated_at`, `error_message`, `note`, `retry_at` and `identity` (`id`, `name`), each present when known, and adds `api_server` with `title` `API`, `state` `connected` and `metrics`. `api_server` has `active_runs`, `stored_runs`, `last_request_at`, `last_heartbeat`, `metrics_today` (`day`, `requests`, `messages`, `tokens` and `latency_p95_ms`, null before the day's first turn), `state` `connected`, `enabled`, `max_runs`, `tracked_runs`, `model`, `started_at` and `uptime_seconds`. The top level repeats `metrics_today` and `last_heartbeat`.
+
+#### Chat completions
+
+`POST /v1/chat/completions` (name `chat_completions`) runs one agent turn. It takes `messages` (required, otherwise HTTP 400 "Request is missing messages. Send them as a list under messages."), `model`, `provider`, `stream`, `author` and the reasoning fields above. `stream` is a boolean, a number, or one of the strings `1`, `true`, `yes`, `on`, `0`, `false`, `no` and `off`.
+
+The session: a request with `X-Icebath-Session-Id` continues the profile's session with that ID or alias. Another value is a conversation name, and the request continues that conversation's latest session, or starts its first. Without the header, the server derives a conversation key from `X-Icebath-Session-Key`, the system text and the first user message, and binds a numbered series of sessions to the key. When a session's visible user and assistant turns equal the request's earlier messages, the request continues it. Otherwise the server makes a new session, seeds it with those messages and binds it as the next in the series. A client that sends the whole conversation each time stays in one session, and a client that changes an earlier message starts another. A new session has the source `api_server` and works in the profile's folder for new sessions, and its peer's user ID is the `X-Icebath-Session-Key`.
+
+A buffered request (no `stream`) runs unattended: a reply that stops to ask for an approval or an answer ends instead of waiting. The answer is HTTP 200:
+
+```json
+{"id":"chatcmpl-...","object":"chat.completion","created":1766400000,"model":"icebath-agent",
+ "choices":[{"index":0,"message":{"role":"assistant","content":"...","reasoning_content":"..."},"finish_reason":"stop"}],
+ "usage":{"prompt_tokens":1200,"completion_tokens":80,"total_tokens":1280}}
+```
+
+- `finish_reason` is `stop` for a reply that completed, `cancelled` for a reply that was stopped, and `error` for any other reply. A buffered reply that stops because it meets an approval or a question ends with `error`. A Bot Session delivery that was cancelled ends with `cancelled` too (below). `reasoning_content` is present when the reply reasoned.
+- `usage` counts the turn's tokens over every session it entered, compactions included: the prompt with its cache reads and writes, and the output with its reasoning.
+- A reply that did not complete adds `icebath`: `completed`, `partial` (some text came), `failed`, `stopped`, `waiting` (it stopped for input it could not get), `error` and `finish_reason`. The answer then carries `X-Icebath-Completed: false`, `X-Icebath-Partial` (`true` or `false`) and, for a failure, `X-Icebath-Error`: the error on one line, cut at 200 characters.
+- A reply that did not complete and has no text answers HTTP 502 `agent_incomplete`, with the failure (or "The agent finished without a response. Try again.") as the message and `icebath` inside `error`.
+- A run that the stopping server never started answers HTTP 503 `gateway_draining`.
+- An image the reply writes as a `MEDIA:` tag, when it is a readable file on the server's computer of at most 20 MiB, comes as a Markdown image with a data URL.
+- The answer carries `X-Icebath-Session-Id` (the session the reply ended in, or the value the request sent) and `X-Icebath-Session-Key` when the request sent one.
+
+A streamed request answers HTTP 200 with a server-sent event stream once its turn starts. The stream carries `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no` and the session headers, and a refusal before the turn starts answers with its own status. The events:
+
+1. A `data:` line with a `chat.completion.chunk` (`id`, `object`, `created`, `model`, `choices`) whose `delta` is `{"role":"assistant"}`.
+2. Chunks whose `delta` has `content` (reply text) or `reasoning_content`.
+3. `event: approval.request` with `{"run_id","approvals"}`, each approval with `id`, `command`, `reason`, `title`, `choices` (each `value` and `label`) and `deadline` (Unix seconds, when the approval has a deadline). The client answers it with `POST /v1/runs/{run_id}/approval` (below).
+4. `event: icebath.status` with `{"status":"restarted"}` when the reply starts over, which discards the text streamed so far, or `{"status":"notice","message"}`.
+5. With `api.tool_progress_events` on (the default), `event: icebath.tool.progress`: for a call that starts, `tool`, `title`, `label`, `emoji`, `icon`, `badge`, `view_kind`, `view_hint`, `origin`, `group`, `toolCallId`, `status` `running` and `arguments`, where `icon`, `view_kind` and `origin` are the enum names of Section 4.3 without their prefixes. A call that reports progress sends `tool`, `toolCallId`, `status` `running` and `label`. A result sends `tool`, `toolCallId` and `status` `completed` or `failed`.
+6. The reply text in one chunk when no text was streamed.
+7. A last chunk with an empty `delta`, `finish_reason`, `usage`, and for a reply that did not complete `icebath` and, for a failure, `error` (`{"message","type":"agent_error"}`).
+8. `data: [DONE]`.
+
+A client that disconnects stops the turn.
+
+#### Responses
+
+`POST /v1/responses` (name `responses`) speaks the OpenAI Responses API and runs one agent turn. It takes:
+
+| Field | Meaning |
+| --- | --- |
+| `input` | Required (HTTP 400 "Request is missing input."). A string, the prompt, or an array of items, of which the server takes each item with a `role` whose `type` is empty or `message`. |
+| `instructions` | System text for the turn. |
+| `conversation` | A conversation name, as a string or `{"id"}`. |
+| `previous_response_id` | A stored response whose session the turn continues. With `conversation` it answers HTTP 400 ("Cannot specify both conversation and previous_response_id. Provide only one."). |
+| `conversation_history` | An array of `{role, content}` messages that seeds a new session, in place of the earlier messages in `input`. A wrong shape answers HTTP 400. |
+| `truncation` | `auto` keeps the newest 100 earlier messages, and every compaction summary among them. |
+| `store` | Keep the response for later reads and `previous_response_id`, true by default. |
+| `stream` | Stream the answer, as for chat completions. |
+| `model`, `provider` and the reasoning fields | As above. |
+
+The session is chosen by the first of these that applies:
+
+1. `conversation_history`: a new session seeded with it, which becomes the latest session of `conversation` when the request gives `conversation`.
+2. `previous_response_id`: that stored response's session, or HTTP 404 `response_not_found` ("Previous response ID was not found.").
+3. `conversation`: that conversation's latest session, or its first.
+4. An `Idempotency-Key` without `X-Icebath-Session-Key`: one session per key, so a retry after a failed attempt continues where that attempt stopped.
+5. Otherwise the conversation key derived from `X-Icebath-Session-Key`, the system text and the first user message, with the whole-history rule of chat completions.
+
+The answer carries `X-Icebath-Session-Id` and, when sent, `X-Icebath-Session-Key`. A buffered request runs unattended and answers HTTP 200 with the response:
+
+- `id` (`resp_` and 28 hexadecimal characters), `object` `response`, `status`, `created_at`, `model`, `output`, `usage` (`input_tokens`, `output_tokens`, `total_tokens`) and, when `status` is `failed`, `error` (`{"code":"agent_error","message"}`).
+- `status` is `completed`, `failed` (a reply without text whose chat completion `finish_reason` would be `error`), or `incomplete` (any other reply that did not complete, a stopped reply included).
+- `output` lists items in order: `reasoning` (`id`, `status`, `summary` with one `summary_text`), `message` (`id`, `status`, `role` `assistant`, `content` with one `output_text` that has `text` and `annotations`), `function_call` (`id`, `status`, `name`, `call_id`, `arguments`) and `function_call_output` (`id`, `call_id`, `status`, `output` with one `input_text`). The text of a tool's output is cut at `api.history_tool_output_max_chars` characters (20000 by default) with the line `[N characters omitted]`. The last item is the reply's message, whose text is the failure, or "The agent finished without a response. Try again.", when the reply has no text.
+
+A streamed request sends events named by their `type`, each with a JSON object that carries `type` and `sequence_number` (from 0): `response.created` (the response with `status` `in_progress` and no output), `response.output_item.added` and `response.output_item.done` (`output_index`, `item`), `response.reasoning_summary_part.added`, `response.reasoning_summary_text.delta`, `response.reasoning_summary_text.done` and `response.reasoning_summary_part.done` (`item_id`, `output_index`, `summary_index`, and `part`, `delta` or `text`), `response.output_text.delta` and `response.output_text.done` (`item_id`, `output_index`, `content_index`, `delta` or `text`, `logprobs`), and last `response.completed`, `response.incomplete` or `response.failed` with the whole response. A client that leaves the stream stops the turn, and the server still keeps what ran.
+
+The server keeps a response in the profile's folder until the profile keeps `api.max_stored_responses` newer responses (100 by default). Any caller with the profile's key or a ticket for the profile reads it:
+
+- `GET /v1/responses/{response_id}` (name `response`) answers the stored response, or HTTP 404 `response_not_found` ("Response ID was not found.").
+- `DELETE /v1/responses/{response_id}` (name `response_delete`) removes it and answers `{"id","object":"response","deleted":true}`, or HTTP 404 `response_not_found`.
+
+#### Runs
+
+A run is a turn that keeps running after the server answers its request. A client starts it, then reads its state and events, and answers its approvals and questions:
+
+| Route | Name | What it does |
+| --- | --- | --- |
+| `POST /v1/runs` | `runs` | Starts a run. |
+| `GET /v1/runs/{run_id}` | `run_status` | Answers the run object. |
+| `GET /v1/runs/{run_id}/events` | `run_events` | Streams the run's events. |
+| `POST /v1/runs/{run_id}/approval` | `run_approval` | Answers approvals. |
+| `POST /v1/runs/{run_id}/clarify` | `run_clarify` | Answers a question. |
+| `POST /v1/runs/{run_id}/steer` | `run_steer` | Adds guidance to the running reply. |
+| `POST /v1/runs/{run_id}/stop` | `run_stop` | Stops the run. |
+| `POST /v1/runs/{run_id}/resolve-unknown` | `run_unknown_resolution` | Answers an ended run with `resolved` true. |
+
+A run belongs to its owner: the profile with the API key, or with the account that asked for the `native-http` ticket. Every other caller gets HTTP 404 `run_not_found` ("Run ID was not found."), so the key does not reach a run that a ticket started, and the reverse. A changed API key loses the runs started with the old key. A run ID is `run_` and 24 hexadecimal characters, or 32 for a run the Bot Session answers (below).
+
+`POST /v1/runs` takes these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `input` | Required (HTTP 400 "Request is missing input."). As for `POST /v1/responses`. |
+| `instructions`, `conversation_history`, `previous_response_id`, `author`, `model`, `provider` and the reasoning fields | As above. |
+| `effort` | A reasoning effort, checked as `reasoning_effort` is, with `param` `effort`. With a different `reasoning_effort` it answers HTTP 400 `invalid_reasoning_effort` ("effort and reasoning_effort name different efforts. Send one of them."). |
+| `session_id` | The session to send to: an ID, the start of one, or a title. |
+| `session_ref` | The same, or `latest` for the newest session in `directory`. |
+| `continue_latest` | Send to the newest session whose folder lies in `directory`, leaving out the sessions of scheduled jobs, subagents and task boards. |
+| `continue_title` | Send to the session with this title. |
+| `create_if_missing` | With `continue_title`, make a session with that title when none has it. |
+| `directory` | The folder a new session works in: an absolute path, or on a remote terminal backend a path that starts with `/` or `~`. Empty is the profile's folder for new sessions. Another value answers HTTP 400 `invalid_directory`. |
+| `overrides` | Session overrides, applied as `AgentService.Send` applies them: `skills` (names), `max_turns`, `run_budget`, `pass_session_id`, `ignore_rules`, `ignore_user_config`, `safe_mode` and `checkpoints`. |
+| `yolo` | Skip approval prompts for the rest of the session (below). |
+
+A request picks its session one way at most. Any two of `session_id`, `previous_response_id`, `session_ref`, `continue_latest`, `continue_title` and `X-Icebath-Session-Key` answer HTTP 400 `invalid_session_choice`. So do `create_if_missing` without `continue_title`, and `conversation_history` with `session_ref`, `continue_latest` or `continue_title`. `directory` with `X-Icebath-Session-Key` answers HTTP 400 `invalid_directory`, and so does a `directory` beside a session that already exists, given by `session_id`, `previous_response_id`, a `session_ref` other than `latest`, or `continue_title` without `create_if_missing`, unless the request sends `conversation_history`. A `continue_title` over 100 characters, or one with no visible text, answers HTTP 400 `invalid_title` with `param` `continue_title`. The session is the first of these that applies:
+
+1. `conversation_history` with `X-Icebath-Session-Key`: a new session seeded with the history, which becomes the latest session in the key's conversation.
+2. `conversation_history`: a new session in `directory`, seeded with the history.
+3. `session_id`, resolved in the profile, a title also in its stored form, or HTTP 404 `session_not_found`.
+4. `previous_response_id`: that stored response's session, or HTTP 404 `response_not_found`.
+5. `continue_latest` or `session_ref` `latest`: the newest session in `directory`, or HTTP 404 `session_not_found` ("No session works in FOLDER, so there is none to continue. Start a new session instead."). Another `session_ref` resolves as `session_id` does.
+6. `continue_title`: the session with that title, compared in the form the server stores a title in (control characters dropped, spaces collapsed, secrets masked), a new session in `directory` with that title when `create_if_missing` is set, or HTTP 404 `session_not_found` ("No session has the title TITLE. Set create_if_missing to start a session with that title."). When two requests make the same title at once, the second joins the session the first made. With the bots plugin loaded, `create_if_missing` with the title `Bot Session` has the bots plugin make the Bot Session, and a `directory` beside it answers HTTP 400 `bot_chat_parameters_unsupported`.
+7. `X-Icebath-Session-Key`: the latest session in the key's conversation, or its first.
+8. Otherwise a new session in `directory`, seeded with the earlier messages in `input`.
+
+Into an existing session the run sends the prompt alone. The server checks `yolo` before it reserves or runs anything, and the answer depends on the credential. A request with the API key gets it at once. A `native-http` ticket carries `http:owner` alone, so such a request answers HTTP 403 `yolo_refused` ("This connection's ticket does not allow this request."). No request through the HTTP API waits for `/confirm`.
+
+The answer is HTTP 202 `{"run_id","status","replayed"}`, with `status` usually `queued`, `X-Icebath-Session-Key` when the request sent one, and `Idempotency-Replayed: true` on a replay, whose `status` is the run's status now. The run keeps running when the client disconnects. A run waits for each of its approvals until `/approval` answers it.
+
+The run object (`GET /v1/runs/{run_id}`) is `{"object":"icebath.run","run_id","status","created_at","updated_at","session_id","model","last_event"}`, with times in Unix seconds, `approvals` while approvals wait (each as in `approval.request` above), and `delivery_id` for a run the Bot Session answers. An ended run adds `completed`, `partial` (some output came), `interrupted` (it was cancelled), `output`, `usage`, `helpers` and `helpers_total` (what helper models used, by task), `service_tier`, `error` (the failure, with secrets masked) and `turn_exit_reason` (why a run that did not complete ended), each when it applies. `usage` has `input_tokens` (cache reads and writes included), `output_tokens` (reasoning included), `total_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `api_calls`, `cost_status`, `cost_source` and `estimated_cost_usd` when known, or only the first three when the agent counted nothing for the run.
+
+| Status | Meaning |
+| --- | --- |
+| `queued` | Waiting for its turn. |
+| `running` | Running. |
+| `waiting_for_approval` | An approval waits for an answer. A question does not change the status. |
+| `stopping` | A stop was asked for. |
+| `completed` | The reply completed. |
+| `failed` | The reply failed. |
+| `cancelled` | The reply was stopped. |
+
+`GET /v1/runs/{run_id}/events` streams the run's events from the start, or after the sequence number in `Last-Event-ID` (or in the query parameter `last_seq` without the header). The stream opens with the comment `: open`. Each event is `id: <seq>` and one `data:` line with the event object, without an `event:` line: `{"event","run_id","timestamp","seq",...}`, where `timestamp` is in Unix seconds with milliseconds. The server keeps a run's last 5000 events. When the asked sequence is older than the oldest kept event, the stream first sends `{"event":"replay.truncated","run_id","timestamp","oldest_retained_seq","requested_seq"}` without an `id`. Once the run ended and every event is sent, the stream sends `: stream closed` and ends. The run routes also follow the runs that chat completions, responses and session chats start, whose `run_id` comes in `approval.request` and in the session chat stream's `run.started`, while they run, and answer them from the runner's records once they ended. A client that leaves ends its stream without stopping the run.
+
+| Event | Fields |
+| --- | --- |
+| `run.queued`, `run.started` | `session_id`, `delivery_id` and `rerun` (true for a run that runs again after a restart), each when it applies. |
+| `message.delta`, `reasoning.delta` | `delta`. |
+| `message.restart` | None: the reply starts over, and the text streamed so far is discarded. |
+| `message.interim` | `text` and `already_streamed`: the text of an assistant message that also calls tools. |
+| `reasoning.available` | `text`: an assistant message's reasoning. |
+| `tool.started` | `tool`, `tool_call_id`, `arguments`, `title`, `label` and `emoji`. |
+| `tool.progress` | `tool`, `tool_call_id`, `message`, `progress`, and `total` when known. |
+| `tool.completed` | `tool`, `tool_call_id`, `failed` and `result`, with secrets masked and cut at `api.history_tool_output_max_chars` characters. |
+| `approval.request` | `approvals`, as above. |
+| `clarify.request` | `request_id`, `questions` (each `id`, `text`, `choices`, `multi`, `secret`), and `from` when known. |
+| `run.continued` | `session_id`: the run continued in a new session after a compaction. |
+| `run.notice` | `message`. |
+| `subagent.start` | `subagent_id`, `goal`, `preview` and `depth`, and `task_index`, `task_count`, `delegation_id`, `parent_id` and `child_session_id` when known. |
+| `subagent.complete` | `subagent_id`, `goal`, `status`, `tool_count`, `duration_seconds`, `preview`, `files_read`, `files_written`, `depth`, `input_tokens`, `output_tokens`, `reasoning_tokens`, `api_calls` and `output_tail` (the last 8 tool results, each `tool`, `preview`, `is_error`), and `summary`, `failure_reason`, `child_session_id`, `cost_usd`, `model`, `task_index`, `task_count` and `delegation_id` when known. |
+| `approval.responded`, `clarify.responded`, `run.steered`, `run.stopping` | What the controls below did. |
+| `run.completed`, `run.failed`, `run.cancelled` | The fields an ended run adds to the run object. This is the last event. |
+
+`/approval`, `/clarify` and `/steer` take a run that runs in this server process. An ended run answers HTTP 409 `run_not_active` ("Run ID has already finished. Start a new run."), a run the Bot Session answers HTTP 409 `run_in_bot_chat`, and a run in another server process on this computer HTTP 409 `run_elsewhere`.
+
+- `POST /v1/runs/{run_id}/approval` takes `choice` (`once`, `session`, `always` or `deny`, or one of the words `approve`, `approved`, `allow`, `yes`, `y`, `denied`, `reject`, `rejected`, `no` and `n`, otherwise HTTP 400 `invalid_approval_choice`), `request_id` (an approval's `id`, at most 256 characters, otherwise HTTP 400 `invalid_approval_request`), and `all` or `resolve_all` for every waiting approval. Without these it answers the oldest. With no approval waiting it answers HTTP 409 `approval_not_active`. The answer is `{"object":"icebath.run.approval","run_id","choice","resolved"}`, where `resolved` counts the approvals the agent took, with `unresolved` (how many it refused) and `error` (why it refused the first) when it refused some. When the agent refuses every approval, the route answers with the refusal: HTTP 403 `approval_refused` when the caller may not give that answer, HTTP 409 `approval_not_accepted` for any other refusal, such as an approval answered meanwhile, and a session store refusal or outage with its own status. `session` and `always` lower a protection: the API key passes, and the agent refuses them to a `native-http` ticket with HTTP 403 `approval_refused`.
+- `POST /v1/runs/{run_id}/clarify` takes `question_id` (the first waiting question without it) and `answer`, a string or an array with the chosen choices (otherwise HTTP 400 `invalid_clarify_answer`). With no question waiting it answers HTTP 409 `clarify_not_active`, for another question HTTP 404 `question_not_found`, and for an answer the agent does not take, such as one to questions answered meanwhile, HTTP 409 `clarify_not_accepted` with the agent's reason. The answer is `{"object":"icebath.run.clarify","run_id","question_id","accepted":true}`.
+- `POST /v1/runs/{run_id}/steer` takes the guidance in `input`, `message` or `text`, in any letter case (otherwise HTTP 400 `invalid_steer_input`). A run that has not started (`queued`) answers HTTP 409 `run_not_started`, a run that is stopping HTTP 409 `run_stopping`, and a refusal by the agent HTTP 409 `steer_not_accepted`. The answer is `{"object":"icebath.run.steer","run_id","accepted":true}`.
+- `POST /v1/runs/{run_id}/stop` stops a run in this process, a run in another server process on this computer, or a run the Bot Session answers, and answers `{"run_id","status":"stopping"}`. For an ended run it answers the run object.
+- `POST /v1/runs/{run_id}/resolve-unknown` answers the run object with `resolved` true for an ended run, and HTTP 409 `run_not_unknown` for a run that still runs. A run whose server process exited ends as `cancelled` with the error "The server exited before the run finished. Submit a new request to retry."
+
+The server keeps an ended run in memory for an hour, up to 500 runs, and answers it from the runner's records after that, while those records last. It keeps a run's owner for 24 hours, at most 5000 per profile, and answers HTTP 404 after that. For a run of `POST /v1/runs` the owner record also keeps the status the run ended with, which a replay answers once the runner's records dropped the run. When the server stops, a run that started gets `runner.finish_floor` (30 seconds by default) to finish, and then stops as `cancelled`. A run that had not started runs once in the next server process, which follows it under the same ID and sends `run.queued` with `rerun` true. A run counts against `api.max_concurrent_runs` from its start to its end, like every other HTTP API turn.
+
+#### Sessions
+
+These routes read and change the profile's sessions, every session in the profile and not only those the HTTP API made:
+
+| Route | Name | What it does |
+| --- | --- | --- |
+| `GET /api/sessions` | `sessions` | Lists sessions. |
+| `POST /api/sessions` | `session_create` | Makes a session. |
+| `GET /api/sessions/{session_id}` | `session` | Answers a session. |
+| `PATCH /api/sessions/{session_id}` | `session_update` | Changes a session. |
+| `DELETE /api/sessions/{session_id}` | `session_delete` | Deletes a session. |
+| `GET /api/sessions/{session_id}/messages` | `session_messages` | Pages its messages. |
+| `GET /api/sessions/{session_id}/messages/{message}` | `session_message` | Answers one message in full. |
+| `GET /api/sessions/{session_id}/timeline` | `session_timeline` | Pages its timeline. |
+| `GET /api/sessions/{session_id}/prompts/{message}/page` | `session_prompt_page` | Answers the page that holds a prompt. |
+| `GET /api/sessions/{session_id}/transcript` | `session_transcript` | Pages its transcript. |
+| `POST /api/sessions/{session_id}/fork` | `session_fork` | Branches the session. |
+| `POST /api/sessions/{session_id}/chat` | `session_chat` | Runs a turn and answers it. |
+| `POST /api/sessions/{session_id}/chat/stream` | `session_chat_stream` | Runs a turn and streams it. |
+| `POST /api/sessions/{session_id}/model` | `session_model_lock` | Locks the session to a model, or clears the lock. |
+| `GET /api/analytics/usage` | `usage_analytics` | Answers the profile's usage. |
+
+`{session_id}` is a session ID, the start of one, or a title, in the profile, and a title is also looked up in the form the server stores it in. A session in another profile, or none, answers HTTP 404 `session_not_found` ("Session ID was not found."). Reads follow a compressed session to its newest part.
+
+The session object is `{"object":"icebath.session","session"}` for one session, where `session` has `id`, `source`, `surface`, `user_id`, `title` (null when empty), `profile`, `directory`, `model` and `provider` (from the lock, when the session has a lock), `started_at`, `ended_at`, `last_active`, `end_reason`, `message_count`, `tool_call_count`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `estimated_cost_usd`, `actual_cost_usd`, `api_call_count`, `parent_session_id` (or null), `preview`, `pinned`, `archived`, `hidden`, `unread`, `turn_running`, `has_system_prompt`, `has_model_config` (a lock exists), `reasoning_effort` and `service_tier` (from the lock), `is_internal_child` (a subagent's session), `relation`, `status`, and `runtime_revision` and `runtime_generation`, the values of the fences below. Times are Unix seconds with milliseconds, or null.
+
+A message has `id`, `session_id` (the session asked for), `role` (`user`, `assistant`, `tool` or `system`), `content`, `timestamp`, `token_count`, `finish_reason` and `display_kind`, and when set `reasoning`, `display_content`, `display_reasoning`, `display_commentary`, `tool_call_id`, `tool_name`, `tool_result`, `compacted`, `content_truncated` with `content_bytes` and `content_chars`, `compacted_messages`, and `media` (each `mime_type`, and `url` as a data URL). `tool_calls` lists `{id, type:"function", function:{name, arguments}, labels}`, where each label has `origin`, `app`, `action`, `icon`, `badge`, `text`, `name`, `preview`, `view_kind`, `view_hint`, `group`, `carries_tasks` and `latest_only`, the enum values in lower case without their prefix. `tool_result` is the call's `ToolResult` (Section 4.3) as protobuf JSON with the field names of the `.proto` file, such as `mime_type` and `delegation_id`, the enum values as full names such as `TOOL_VIEW_KIND_DIFF`, and zero values left out.
+
+- `GET /api/sessions` takes `limit` (50 by default, from 1 to 200, and 0 counts as 1), `offset` (at most 1,000,000), `source`, `user_id`, `title`, `search`, and the flags `include_children`, `include_hidden` and `include_archived`. It answers `{"object":"list","data","limit","offset","has_more"}`, the sessions by last activity, newest first.
+- `POST /api/sessions` takes an optional body with `id` (1 to 256 letters, digits, `.`, `:`, `-` or `_`, starting with a letter or digit, otherwise HTTP 400 `invalid_session_id`), `title` (at most 100 characters, a taken title gets ` #N`), `system_prompt`, `directory` (an absolute path, or on a remote terminal backend a path that starts with `/` or `~`, and the profile's folder for new sessions when empty, otherwise HTTP 400 `invalid_directory`), `model`, `provider`, `model_options` and `user_id`. A field with the wrong type answers HTTP 400 with its code (`invalid_title`, `invalid_system_prompt`, `invalid_directory`, `invalid_model`, `invalid_provider` or `invalid_user_id`), the first in the order `id`, `session_id`, `title`, `system_prompt`, `directory`, `model`, `provider` and `user_id`, and an ID that exists answers HTTP 409 `session_exists`. `X-Icebath-Session-Key` wins over `user_id`. A model lock that fails deletes the new session again. It answers HTTP 201 with the session.
+- `PATCH /api/sessions/{session_id}` takes `title`, `pinned`, `archived`, `hidden`, `unread`, `end_reason` and `system_prompt` (null or blank clears it), and the fences `request_id`, `expected_revision` and `expected_generation`. Another field answers HTTP 400 `unsupported_session_fields`, and a flag that is not a boolean HTTP 400 `invalid_session_field`. A stale fence answers HTTP 409 `revision_conflict` or `stale_generation`, and a request sent again with its `request_id` gets the first answer. It answers the session.
+- `DELETE /api/sessions/{session_id}` takes the fences as query parameters and the flag `keep_pinned` (a pinned session then answers HTTP 409 `session_pinned`). It deletes the session with its line and descendants, and answers `{"object":"icebath.session.deleted","id","deleted":true,"sessions"}`, or `deleted` false with `already_absent` true for an ID that exists nowhere.
+- `GET .../messages` takes `limit` (100 by default, at most 1000), `offset`, `order` (`asc`, `desc`, `oldest` or `latest`), `before` (a cursor), `latest`, `include_compacted`, `include_lineage` (true by default) and `tool_preview_chars`. It answers `{"object":"list","session_id","profile","data","pagination"}`, where `pagination` has `limit`, `offset`, `order`, `latest`, `returned`, `has_more` and `next_cursor`, which pages toward older messages. A bad parameter answers HTTP 400 `invalid_params` with `field` and `detail`.
+- `GET .../messages/{message}` takes the message's row ID and answers `{"object":"icebath.session.message","session_id","profile","message"}` with everything a live event left out. An unknown message answers HTTP 404 `not_found`.
+- `GET .../timeline` takes `limit` (500 by default) and `after_row_id`, and answers `{"object":"icebath.session.timeline","session_id","profile","entries","pagination"}`, each entry with `row_id`, `session_id`, `role`, `preview`, `timestamp`, `display_kind`, `summary` and `slot`.
+- `GET .../prompts/{message}/page` takes `limit` (at most 120) and `tool_preview_chars`, and answers the page around that prompt: `{"object":"list","session_id","profile","data","pagination"}`, with `has_older`, `has_newer` and `next_cursor`.
+- `GET .../transcript` takes `order` (`oldest` or `latest`), `limit` (1 to 500, 100 by default), `cursor` and the flag `inline_images`. It answers `{"object":"icebath.session.transcript","session_id","profile","rows","next_cursor","reset","has_more","revision"}`, each row a message with `row_kind` (`message` or `compaction`), at most 2 MiB per page.
+- `POST .../fork` takes an optional `title`, `before_message_id` and the fences, copies the messages before the cutoff into a new session, and answers HTTP 201 with it.
+- `POST .../model` takes `model`, `provider` and the reasoning fields. Both empty answer HTTP 400 `missing_model`. The agent's name clears the lock. A lock the agent refuses answers HTTP 409 `model_lock_unavailable`. It answers `{"object":"icebath.session.model_lock","session_id","runtime","locked_at"}`, where `runtime` has `provider`, `model`, `reasoning_effort`, `service_tier` and `route_source` (`global`, `request` or `model_route`).
+- `GET /api/analytics/usage` takes `days` (1 to 365, 30 by default) and the flag `model_rows_only`, and answers `{"object":"icebath.analytics.usage","profile","period_days","totals","daily","by_model","routes","route_tool_calls","call_routes","by_task"}`.
+
+`POST .../chat` and `POST .../chat/stream` run a turn in the session. They take `message` (content, or `input` without it), `system_message` or `instructions` (otherwise the session's own system prompt), `model`, `provider`, `author` and the reasoning fields. A message without content answers HTTP 400 `invalid_message`. A session locked to a model fails its turn when that model fails, without falling back.
+
+`POST .../chat` runs unattended and answers `{"object":"icebath.session.chat.completion","status","session_id","message","usage","runtime","error"}`: `status` `completed` or `incomplete`, `message` `{"role":"assistant","content","reasoning_content"}`, `usage` with `input_tokens`, `output_tokens` and `total_tokens`, and `runtime` with `provider` and `model`. It carries `X-Icebath-Session-Id` with the session the reply ended in. A reply that did not complete and has no text answers HTTP 502, with the code `cancelled` for a reply that was stopped and `agent_incomplete` otherwise. A client that disconnects stops the turn.
+
+`POST .../chat/stream` waits for approvals, which the client answers with `POST /v1/runs/{run_id}/approval`, and sends these events, each named:
+
+1. `run.started` with `run_id`, `session_id` and `user_message`.
+2. `message.started` with `message` (`id`, `role` `assistant`).
+3. As the reply goes: `assistant.delta` and `assistant.reasoning` (`message_id`, `delta`), `assistant.restart` (`message_id`), `approval.request`, `tool.progress` (`message_id`, `tool_name`, `delta`), `assistant.commentary` (`message_id`, `text`, `already_streamed`), `tool.started` (`message_id`, `tool_name`, `tool_call_id`, `title`, `preview`, `emoji`, `icon`, `badge`, `view_kind`, `view_hint`, `origin`, `group`, `args`), and `tool.completed` or `tool.failed` (`message_id`, `tool_name`, `tool_call_id`, `failed`, `tool_result`).
+4. `error` with `message`, for a reply that carries a failure, which a stopped reply does too.
+5. `assistant.completed` with `content`, `runtime`, `session_id`, `message_id`, `completed`, `partial` and `interrupted`.
+6. `run.completed`, `run.failed` or `run.cancelled` with `session_id`, `message_id`, `completed`, `partial`, `interrupted`, `messages` (the turn's messages) and `usage`.
+7. `done`.
+
+A client that disconnects, or a keepalive that fails, stops the turn.
+
+#### The Bot Session
+
+When the bots plugin is loaded, the profile's Bot Session (the session titled `Bot Session`, or one of its continuations) takes its messages as bot deliveries, through the bots plugin's queue and loop guard. A chat completion, a session chat or a run aimed at it reaches it as text: an attachment answers HTTP 400 `bot_chat_media_unsupported`. A chat completion's model, instructions and reasoning fields are left out. A session chat or a run that sets instructions, a model or provider, overrides, a reasoning effort, a service tier or `yolo` answers HTTP 400 `bot_chat_parameters_unsupported`, with a message that lists what it set. `POST /api/sessions` titled `Bot Session` without an ID answers HTTP 201 with the Bot Session, or HTTP 400 `bot_chat_parameters_unsupported` for the fields it cannot take.
+
+- A buffered chat completion waits up to 5 minutes. It answers the reply with `delivery_id`, HTTP 504 `bot_chat_queued` while the delivery is still open, or HTTP 502 with the delivery's reason code. A streamed one sends keepalives meanwhile and ends with the reply or an `error` in the last chunk, and with `finish_reason` `cancelled` for a cancelled delivery.
+- A session chat answers the reply with `delivery_id`, or HTTP 202 `{"object":"icebath.session.chat.queued","session_id","status","delivery_id","message"}` while the delivery is still open after 5 minutes. A streamed session chat sends `run.started` with `delivery_id`, then `message.started`, `assistant.completed` and `run.completed`, or `run.queued`, or `error` with `code`, and `done`.
+- A run follows the delivery: `queued` until the Bot Session takes it, `running`, then the delivery's outcome. Its object carries `delivery_id`, `/stop` cancels the delivery, and the run is followed again from its delivery after a restart.
+
+#### Feature routes
+
+Features add these routes to the HTTP API, keyed unless the table says otherwise. Every feature but Microsoft Graph answers its refusals in the error shape above, with secrets masked, the codes the table gives, and `code` null for the other refusals.
+
+| Feature | Routes | Refusals |
+| --- | --- | --- |
+| Security audit | `GET /api/security` (`security_report`), `POST /api/security/audit` (`security_audit`), `POST /api/security/repair` (`security_repair`), `POST /api/security/dismiss` (`security_dismiss`) | HTTP 400 for a bad `fail_on` or no `ids`, HTTP 403 for a refused repair or dismissal. |
+| Scheduled jobs | `GET /api/jobs` (`jobs`), `POST /api/jobs` (`job_create`), `GET`, `PATCH` and `DELETE /api/jobs/{job_id}` (`job`, `job_update`, `job_delete`), `POST /api/jobs/{job_id}/pause`, `/resume` and `/run` (`job_pause`, `job_resume`, `job_run`) | HTTP 404 for an unknown job, HTTP 400 otherwise. |
+| Task boards | Under `/api/kanban/`: `GET boards`, `GET` and `POST tasks`, `GET tasks/{task_id}`, `POST tasks/bulk`, `POST command`, `POST estimate`, `POST tasks/{task_id}/estimate`, `GET workers/active`, `GET runs/{run_id}`, `GET runs/{run_id}/inspect`, `POST runs/{run_id}/terminate`, `GET home-channels`, `POST` and `DELETE tasks/{task_id}/home-subscribe/{platform}`, `GET workflow`, `GET` and `PUT orchestration`, `GET` and `POST tasks/{task_id}/attachments`, `GET` and `DELETE attachments/{attachment_id}`, `GET events` | HTTP 400, also for a `/kanban` line that answers in words instead of JSON, HTTP 413 for an attachment over 25 MB, HTTP 404 for a missing attachment. |
+| Batches | `GET` and `POST /api/batches` (`batch_list`, `batch_start`), `GET` and `DELETE /api/batches/{name}` (`batch_show`, `batch_remove`), `GET /api/batches/{name}/rows`, `POST /api/batches/{name}/stop` and `/continue`, `POST /api/batch/command` | HTTP 404 for an unknown batch or a name that is not a batch name, HTTP 503 when the batches service is down, HTTP 409 for a state or name conflict, HTTP 400 otherwise. |
+| Bots | `GET /api/bots` (`bots_list`), `GET /api/bots/messages`, `GET /api/bots/deliveries`, `GET /api/bots/messages/{id}`, `POST /api/bots/messages/{id}/stop`, `POST /api/bots/{bot}/messages`, `POST /api/bots/{bot}/messages/{id}/settle`, `POST /api/bots/command` | `no_bot` and `not_found` HTTP 404, `taken` and `refused` HTTP 409, `invalid` HTTP 400, `closed` and `busy` HTTP 503, `denied` HTTP 403. |
+| Rooms | Under `/api/rooms`: `GET` and `POST` the list, `GET {room_id}`, `GET {room_id}/log`, `POST {room_id}/messages`, `POST {room_id}/stop`, `GET` and `POST {room_id}/settings`, `POST {room_id}/members`, `GET` and `POST {room_id}/uploads`, `DELETE {room_id}/uploads/{upload_id}`, `GET {room_id}/files`, `GET {room_id}/files/{file_id}`, and `POST /api/rooms/command` | The room refusal's status: 400, 403, 404, 409, 410, 500, 503 or 507. |
+| Room members, for the members another icebath seats | Under `/v1/room-members/`: `POST invitations` (keyed), and open routes that take `Authorization: IcebathRoom <grant>` in place of the key: `GET capabilities`, `POST grants/refresh`, `POST grants/revoke`, `POST files`, `PUT files/{file_id}`, `GET files/{file_id}`, `POST runs`, `GET runs/{run_id}`, `GET tries/{task_id}/{generation}`, `POST runs/{run_id}/stop` and `POST runs/{run_id}/approval`. Also `POST /v1/rooms/sync` (keyed). | HTTP 401 `invalid_room_grant` without a grant, HTTP 400 `invalid_room_request` for a request the member cannot serve as sent (an `Idempotency-Key` other than the task attempt's key, an approval choice other than `once` or `deny`, or an invitation while no other icebath can reach this profile), and the codes the room links give. |
+| Google Meet | `POST /api/meet/join` (`meet_join`), `GET /api/meet`, `GET /api/meet/calls`, `GET /api/meet/calls/{id}`, `GET /api/meet/transcript`, `POST /api/meet/say`, `POST /api/meet/leave` | `invalid` HTTP 400, `no_call` HTTP 404, `refused` HTTP 409, `failed` HTTP 500. |
+| Microsoft Graph | Open: `POST` and `GET /api/msgraph/notify`, `GET /api/msgraph/health` | Empty bodies, following the Graph webhook protocol. |
+
+Each route is listed in `/v1/capabilities` under its name, and `/v1/capabilities` gives the names this table leaves out. The rules a client needs beyond the table:
+
+- `GET /api/security` answers the saved report, or runs and saves a full audit first when there is none or the flag `audit` is set, with `skip` (check names) and `offline`. The report has `profile`, `at`, `checks`, `findings` (each `id`, `check`, `check_title`, `severity` and more), `failed` (an open finding at or above `fail_on`, `critical` by default) and `standing` (open findings by severity). `POST /api/security/repair` takes `ids` (empty repairs every finding that has a repair) and answers `{"repaired","report"}`. `POST /api/security/dismiss` takes `ids` and `restore`. A repair and a dismissal lower a protection: the API key passes and a `native-http` ticket is refused. A repair that updates managed programs, Python sets, Python environments or Node folders fails for a request with the API key, which acts for one profile, with the sentence that ends "Connect for the whole settings folder." (Section 1.4).
+- The job routes take a job ID of at most 64 letters, digits, `_` and `-`. A job body has `name` (at most 200 characters), `prompt` (at most 5000), `schedule`, `deliver` (`local` by default), `skills` or `skill`, `repeat`, `enabled` or `paused`, `paused_reason` (the reason for a job that `enabled` false or `paused` true pauses), `model`, `provider`, `speed` and `pinned`, and a field sent as null changes nothing. `PATCH` takes only `name`, `schedule`, `prompt`, `deliver`, `skills`, `skill`, `repeat`, `enabled`, `paused`, `paused_reason`, `model`, `provider`, `pinned` and `speed`. Every answer is `{"job"}`, `{"jobs"}` or `{"ok":true}`.
+- The task board routes take `board` (a board name, the current board when empty) and run the `/kanban` verbs with JSON output. `GET /api/kanban/events` is an event stream that sends `event: events` with `{"events","cursor","history","missed"}` (each event `id`, `task_id`, `title`, `kind`, `payload`, `assignee`, `run_id`, `created_at`) and `event: error`. It takes `board`, `task`, `assignee`, `tenant`, `kinds`, `after`, `recent`, `resume` and `history`, and Section 4.6 gives its rules for board events. It has the API's stream headers and keepalive comments, and `event: error` carries the failure as a JSON string with secrets masked. An attachment goes up as `multipart/form-data` in the field `file`.
+- A batch body is the batch options (`run_name`, `dataset_file`, `batch_size`, `num_workers`, `distribution` and more), over the profile's defaults, and answers HTTP 201 `{"batch"}`. `started_by` and `started_in` in the body are ignored: only `/batch` run from a chat sets them, and a batch started over the HTTP API belongs to the profile's owner. `POST /api/batches/{name}/stop` waits up to 45 seconds.
+- The bot routes act only for the profile in the path. A room route with the API key reaches only a room whose members all run in that profile or were seated through it, like a `native-http` ticket. A message ID is 32 to 64 lowercase hexadecimal characters. `POST /api/bots/{bot}/messages` takes `{id, text, from, wait}` (`wait` at most 60 seconds), answers HTTP 201 with the receipt for a new message and HTTP 200 for the same message sent again, and HTTP 409 `taken` for another message under the same ID. A receipt has `id`, `status` (`queued`, `running`, `settled`, `failed`, `cancelled`, `refused` or `ambiguous`), `to`, `from`, `category`, `created_at`, and `reason`, `reason_words`, `error`, `reply` and `silent` when they apply.
+- A room upload is the file's bytes (not JSON), at most 15,000,000, with the query parameters `name`, `upload` and `mime`. A room download answers the bytes with `Content-Disposition`.
+- The Meet routes take a Google Meet URL in `url` and a `mode` of `transcribe` or `speak`. `GET /api/meet/calls` answers `{"calls"}`, an empty list when there are no calls, and `POST /api/meet/say` answers `{"said"}`.
+- The Microsoft Graph routes take notifications only from the addresses in `msgraph.allowed_sources` (HTTP 403 otherwise), echo a `validationToken` as plain text, and answer HTTP 202 for accepted notifications.
+
+#### Chat app events
+
+`POST` and `GET /api/platforms/{platform}/events`, and the same under `.../events/{rest...}`, are open. They pass the request to the profile's connection to that chat app, which checks the platform's signature and answers it. The chat app name matches in any letter case without `_`, `-` and spaces. An unknown chat app answers HTTP 400 `invalid_platform`, a chat app the profile is not connected to HTTP 503 `platform_unavailable`, and one that does not take HTTP events HTTP 503 `platform_http_events_unsupported`. These routes serve chat platforms, not clients, and the chat apps that receive their events on separate listeners are below.
+
+#### The MCP endpoint
+
+The MCP endpoint lets an MCP client in any language use a profile's chat app tools, and the agent's tools when the session asks for them, over the MCP specification's Streamable HTTP transport. It answers at `/p/<profile>/v1/mcp`, and at `/v1/mcp` for the server's active profile, on the server's listener:
+
+1. `POST`, `GET` and `DELETE` are keyed: the profile's API key or a `native-http` ticket, as above. `api.enabled` does not apply to them.
+2. A profile whose setting `tools.mcp.serve.enabled` is off (the default) answers HTTP 404: "Profile NAME does not answer MCP clients. Turn it on with /mcp serve on, or set tools.mcp.serve.enabled to true."
+3. A request with an `Origin` header passes only when `api.cors_origins` lists that origin or `*`, and is answered HTTP 403 otherwise. An allowed answer carries `Access-Control-Allow-Origin` with the origin, `Vary: Origin` and `Access-Control-Expose-Headers: Mcp-Session-Id`.
+4. `OPTIONS` is open. It answers HTTP 204, with `Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS`, `Access-Control-Allow-Headers: Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID` and `Access-Control-Max-Age: 600` for an allowed origin, HTTP 403 for another origin, and HTTP 404 with no body for an unknown profile.
+
+Every transport refusal is JSON-RPC: `{"jsonrpc":"2.0","id":null,"error":{"code","message"}}`, with the refusal's HTTP status.
+
+- **POST** carries one JSON-RPC message or a batch, as `Content-Type: application/json` (HTTP 415 otherwise), from a client whose `Accept` takes `application/json` (HTTP 406 otherwise), at most 4 MiB (HTTP 413). A body that is not JSON answers HTTP 400 with code -32700, and JSON that is not a JSON-RPC message or a batch of messages, such as an empty batch or a batch with a null element, answers HTTP 400 with code -32600. `initialize` starts a session: it must come alone, as a request, and without `Mcp-Session-Id` (HTTP 400 otherwise), and its answer carries `Mcp-Session-Id`. An `initialize` the server refuses, such as one whose parameters do not decode (-32602), is answered HTTP 200 with the error, without `Mcp-Session-Id`, and does not start a session. Every later request sends that header (HTTP 400 without it) and may send `MCP-Protocol-Version`, which must be a revision the server speaks (HTTP 400 otherwise). The answer is HTTP 200 `application/json`, the answer object, or an array for a batch, or HTTP 202 with no body when the POST has only notifications or responses, or when the client cancelled every request in it. A POST answers HTTP 404 with code -32001 when its session ended before it answered any of its requests, and in a batch that has other answers, each request the end of the session stopped is answered with -32001. `notifications/cancelled` cancels the request it names, and a request whose ID is still running in the session is answered with -32600. A client that hangs up leaves its requests running.
+- **GET** opens the session's event stream, from a client whose `Accept` takes `text/event-stream` (HTTP 406 otherwise): HTTP 200 `text/event-stream` with `Cache-Control: no-cache`, each event `id: <n>`, `event: message` and one `data:` line. A session has one stream, and a new GET ends the stream before it. The stream carries `notifications/tools/list_changed`, only for a session with the agent's tools and only after the client listed them. It replays the last 64 events after a numeric `Last-Event-ID`. It never sends a keepalive.
+- **DELETE** ends the session and answers HTTP 204.
+- A request for a session that is unknown, ended, expired or another owner's answers HTTP 404 with code -32001: "The MCP session ended or was never started here. Start a new one with initialize." The client then starts a new session.
+
+The server speaks the revisions `2024-11-05`, `2025-03-26`, `2025-06-18` and `2025-11-25`, and answers `initialize` with the client's revision when it speaks it, `2025-11-25` otherwise. It answers `initialize`, `ping`, `tools/list` and `tools/call`, and -32601 for any other method, and it never sends a request. A session belongs to the profile and the key, or the ticket's account, that opened it. It ends on DELETE, after 1 hour with no request running and no open stream, and when the server stops. The server keeps at most 256 sessions and ends the one idle the longest to make room, or answers HTTP 503 when none is idle.
+
+The query parameters on the `initialize` POST choose what the session gets, and later requests ignore them:
+
+| Parameter | Meaning |
+| --- | --- |
+| `tools` | `1` or `0`, or another boolean spelling such as `true`: the agent's tools besides the chat app tools. Absent is the setting `tools.mcp.serve.tools`, off by default. |
+| `accept_hooks` | `1` or `0`: the profile's hooks run without asking during the agent's tools. Absent is `tools.mcp.serve.accept_hooks`, off by default. |
+| `directory` | The folder on the server's computer where the agent's tools work: an absolute path to a folder that exists. Absent is the profile's folder for new sessions. |
+
+A bad parameter answers HTTP 200 with a JSON-RPC error for `initialize`, and no session starts. The endpoint holds neither `accept_hooks` nor the `permissions_respond` tool to a capability: the API key and a `native-http` ticket act as the profile's owner there.
+
+A session offers the chat app tools `conversations_list`, `conversation_get`, `messages_read`, `attachments_fetch`, `events_poll`, `events_wait`, `messages_send`, `channels_list`, `permissions_list_open` and `permissions_respond`, and with `tools` the agent's tools the profile offers from `web_search`, `web_extract`, the browser tools, `vision_analyze`, `image_generate`, `image_upscale`, `skill_view`, `skills_list` and `text_to_speech`. The agent's tools run with no one to approve: an approval is refused and a question goes unasked. A tool result that reports an error, a JSON object with an `error` key, reaches the client with `isError` true, from a chat app tool and from one of the agent's tools alike, and `McpService.Bridge` sets `failed` for it, like `McpService.CallTool`. `messages_send` sends files on the server's computer only for a `native-http` ticket, never for the API key. `McpService.Endpoint` answers `enabled`, `tools`, `accept_hooks`, `key_variable` (`API_SERVER_KEY`), `sessions`, `local_url`, `url` or `problem`, and `key`, or `withheld` with the reason the caller does not get the key.
+
+#### The MCP relay
+
+`McpService.Serve` carries one MCP session over a bidirectional stream, for an MCP client that speaks MCP over standard input and output and a relay that the client program runs for it. It needs HTTP/2 (Section 1.1).
+
+1. The first `ServeRequest` chooses the session: `profile` (empty is the window's profile, then the server's active profile), `tools`, `accept_hooks` and `directory`, as the query parameters above, with the settings for the fields it leaves unset. It may carry the first MCP message in `message`, or none. Later requests are read for `message` alone.
+2. Each `ServeRequest.message` is one JSON-RPC message or a batch, as text. The session needs no `initialize`. A frame that is not JSON is answered with code -32700, and JSON that is not a JSON-RPC message or a batch of messages, such as an empty batch or a batch with a null element, with code -32600. The stream stays open after either, and a blank frame is skipped.
+3. Each `ServeResponse.message` is one JSON-RPC message. The answers to a batch come one per frame, in any order. A cancelled request is never answered.
+4. The client closes its sending side when its MCP client ends. The server answers the requests still running and then ends the stream.
+
+A session with the agent's tools whose first request sets `accept_hooks` true is held to `protections:lower` (Section 1.4), and its refusal ends the stream before any answer, with the code `permission_denied`. `permissions_respond` needs `session:approve`. A profile that does not exist answers `not_found`, and a bad `directory` answers `invalid_argument`. The HTTP endpoint's limits do not apply to a relay session, which never expires while its stream lasts. It lives on one server, so a relay that loses its stream ends the MCP session and does not open it again on another server.
+
+A relay that an MCP host starts as a stdio server reads the lines the host writes to it and sends each as one `ServeRequest.message`, without its trailing carriage returns and line feeds, skipping blank lines. It writes each `ServeResponse.message` back to the host as one line. When the host closes the relay's input, the relay closes its sending side and reads the answers until the stream ends. A stream that ends first ends the relay with an error.
+
+#### Other plain routes
+
+| Route | Feature | Authentication | What it serves |
+| --- | --- | --- | --- |
+| `GET /api/status` | Status | None. | The public health. |
+| `/metrics` | Monitoring | Its own token. | Prometheus metrics. |
+| `GET /v1/desktop/view` | Agent desktop | A viewer ticket in the query. | The agent desktop as a WebSocket. |
+| `/acp`, `/p/<profile>/acp` | Editors | Keyed for `GET`. | The Agent Client Protocol as a WebSocket. |
+
+`GET /api/status` answers HTTP 200 JSON with `Cache-Control: no-store`, and with the HTTP API's CORS headers for an origin the active profile's `api.cors_origins` allows: `gateway_running`, `gateway_state` (`starting`, `running` or `draining`), `gateway_exit_reason`, `gateway_platforms` (by chat app, or `profile:app` for another profile, each with `state`, `error_code`, `needs_attention`, `retrying_since` and `updated_at`), `version`, `memory` and `disk`. `StatusService.Health` with `public` set answers the same cut. The HTTP API's preflight and JSON 405 answer the path's other methods.
+
+`/metrics` answers `GET` and `HEAD`, and HTTP 405 with `Allow: GET, HEAD` for any other method. With the setting `monitoring.scrape.enabled` off (the default) it answers HTTP 404. The setting `monitoring.scrape.access` decides who reads it: `token` (the default) asks for `Authorization: Bearer <token>`, or HTTP Basic with the token as the password, `local` admits a loopback peer, and `open` admits anyone. The token is `ICEBATH_METRICS_TOKEN`, made and saved the first time it is needed, and `MonitoringService.Token` gives it. When the token cannot be saved, a request that needs it answers HTTP 503: "The /metrics token could not be saved, so /metrics refuses requests that need it. Check the server's log for why, or set ICEBATH_METRICS_TOKEN where the server starts." A wrong token answers HTTP 401 with `WWW-Authenticate: Bearer realm="icebath metrics"`, and a token shorter than 16 characters refuses every request. The answer is `text/plain; version=0.0.4` with `Cache-Control: no-store`. `MonitoringService.Overview` gives the URL a scraper reads in `scrape_at`, and `/monitoring` shows it too: under `server.public_url` when that is set, otherwise for a server on every interface an address on this computer that other computers reach, or loopback when none reaches it, and for any other server its listening address. `scrape_at` is empty while the server listens on no address.
+
+`GET /v1/desktop/view?ticket=<ticket>` is the WebSocket form of `DesktopService.View`, for a client that cannot add headers to a WebSocket, such as a browser. `DesktopService.Observe{profile, viewer, request_id}` gives the ticket (43 characters, single use, 30 seconds) and the path. The upgrade needs HTTP/1.1, never selects a subprotocol, and admits a request with no `Origin`, an `Origin` that is not `http` or `https`, or one whose host is the request's host. Both directions carry raw RFB in binary messages of at most 1 MiB. The server closes with 4401 for a ticket that is missing, expired or used, 4001 when the desktop is not running or ends, 1003 for a text message or input the gate refuses, and 4000 `control-taken` when another viewer takes control. A viewer that closes with 1000 or 1001 gives its control back to the agent.
+
+`GET /acp` is the editor endpoint, for the profile in the path or the server's active profile. It needs the setting `acp.enabled` (HTTP 404 otherwise), refuses a browser `Origin` that is not loopback with HTTP 403, and answers HTTP 426 to a request that is not a WebSocket upgrade, which an HTTP/2 request never is, with "This endpoint uses the Agent Client Protocol over WebSocket, one message per frame. Open it as a WebSocket over HTTP/1.1." Over HTTP/1.x the 426 carries `Upgrade: websocket` and `Connection: Upgrade`, or `Connection: Upgrade, close` for a request that closes its connection. These refusals are `{"error":{"message"}}`. Another method on `/acp` or `/p/<profile>/acp` answers without authentication with the HTTP API's JSON 405: `Allow: GET` and `method_not_allowed` ("PATH requires GET, not METHOD."). Each WebSocket message carries one Agent Client Protocol message in JSON-RPC 2.0, at most 50 MiB.
+
+#### Separate listeners
+
+These features open listeners beside the server's listener, with their own addresses and credentials:
+
+| Listener | Address | Who calls it |
+| --- | --- | --- |
+| The listener an embedded server publishes (Section 1.13) | The program's choice, or a loopback port | Clients, with every route in this section. |
+| The sign-in proxy | `signin_proxy.address` (`127.0.0.1:8653`), when `signin_proxy.enabled` | Other programs, with `ICEBATH_SIGNIN_PROXY_KEY` on an address that is not loopback. `SignInProxyService.Status` gives the address and the key. |
+| The relay transport | `relay.address` (`127.0.0.1:8652`) | Other programs, with a client key from `RelayService.AddClient`. |
+| The webhooks listener | `webhook_listener.address` (`127.0.0.1:8644`) | Webhook senders, at `/p/<profile>/webhooks/<name>`. |
+| The A2A agent server | `gateway.a2a.host` and `.port` (`127.0.0.1:9900`) | Other A2A agents. |
+| Chat app receivers (Feishu, Google Chat, BlueBubbles, Mattermost actions, Telegram, SMS, LINE, WeCom, WhatsApp Cloud, Teams, Raft) | Each chat app's own setting, on `127.0.0.1` | The chat platform. |
+| Provider, extension and MCP server sign-in returns | A loopback port for the length of one sign-in | The browser on the server's computer. |
+
+A client that relays a sign-in to the user's computer opens the return address itself (Section 4.1).
+
+The Go package relays an MCP session over `McpService.Serve` in `Client.ServeMCP` (`mcp.go`).
+
+### 4.10 Errors and their details
+
+A call that fails ends with a Connect error: a code, a message and a list of details. A client branches on the code and on the details, never on the message text. A detail says what failed in a form a program reads: a protobuf message, or a code that is the detail's type alone.
+
+#### How an error reaches a client
+
+| Protocol | Code | Message | Details |
+| --- | --- | --- | --- |
+| Connect, unary call | `code` in a JSON body (`Content-Type: application/json`), under the HTTP status that follows from the code (below) | `message` | `details` |
+| Connect, streaming call | `error.code` in the JSON message that ends the stream (envelope flag `0x02`), under HTTP status 200 | `error.message` | `error.details` |
+| gRPC and gRPC-Web | the `grpc-status` trailer, the code's number | the `grpc-message` trailer, percent-encoded | the `grpc-status-details-bin` trailer, sent only when the error has details: unpadded base64 of a `google.rpc.Status` whose `details` are `google.protobuf.Any` values |
+| In process (`Server.Client`) | the code in the `*connect.Error` that the handler returned | its message | its details |
+
+A gRPC-Web answer that wrote neither a message nor a header before the error carries these trailers as HTTP headers. On the Connect protocol each detail is a JSON object with `type`, the detail's type name, and `value`, the detail's bytes in base64 without padding (a reader takes padded and unpadded base64). The server also adds `debug`, the message detail in protobuf JSON, when it can decode the detail itself, and a client reads `type` and `value` only. On gRPC and gRPC-Web each detail is a `google.protobuf.Any` whose `type_url` is `type.googleapis.com/` followed by the type name and whose `value` is the detail's bytes, and a client takes the type name from after the last `/` in `type_url`.
+
+The message is text for the user. It is in the request's language (Section 1.5) when the server wrote it from its catalogs and they translate it, and in English otherwise: the server translates the text of an error that a refusal wraps, and sends a message written as an English sentence unchanged. A handler error that says its request ran out of time reaches the client as `deadline_exceeded` with "The request ran out of time before the server answered it. Try again.", and a handler error that says its request was stopped as `canceled` with "The request was stopped before the server answered it." Any other handler error that is not a Connect error reaches the client as `unknown`. Its message is the error's text, with each part that the server's catalogs translate in the request's language.
+
+#### Message details and code details
+
+- A message detail is a protobuf message. Its type name is the message's full name, such as `icebath.sessions.v1.Refusal`, and its bytes are the message in binary protobuf. The server builds it with `connectproto.NewErrorDetail`.
+- A code detail is a type name with empty bytes, such as `config_key_locked`, and the name says what failed. The server attaches it as `connect.ErrorDetail{Type: <code>}` with no `Value`: a code is not packed in any wrapper message, and `connectproto.NewErrorDetail` builds message details only. On the Connect protocol a code detail arrives as `{"type": "config_key_locked", "value": ""}` without `debug`, and on gRPC and gRPC-Web as an `Any` with the `type_url` `type.googleapis.com/config_key_locked` and an empty `value`.
+
+The agent codes, such as `icebath.agent.NeedsModel`, look like message names, and no such messages exist: a client reads them as codes. An error carries its details in order, and may carry more than one. A client decodes a known message detail from its bytes, takes a known code detail without reading the bytes, and passes over an unknown type and bytes that do not decode.
+
+The server attaches 16 kinds of detail: the 3 message details and the 13 code details below. Every other error has no details, and a client branches on its code only.
+
+#### The session store refusal
+
+`icebath.sessions.v1.Refusal{reason, field, detail, session_id}` comes with every session store refusal, under its reason's code. `SessionService` passes every store refusal on with its detail, and so does `AgentService.Send` for the session it starts.
+
+- `reason`: why the store refused the request, from the table below. A client branches on it, and handles a reason it does not know by the code.
+- `field`: the request field or the check that failed, such as `session_id`, `generation`, `admission_id` or `target_message_id`, as one printable line of at most 80 characters, or empty.
+- `detail`: a short English explanation, as one printable line of at most 160 characters, or empty. An `invalid_params` refusal whose `detail` starts with `compacted:` refuses a rewind to a user message that a summary folded away.
+- `session_id`: the session whose work caused the refusal, or empty. It is set on `session_busy` when a session has queued or running work, and on `unknown_execution` when a session has a turn that stopped without a known outcome, such as a session in a deletion tree (Section 2.1).
+
+The message is the reason's sentence, and `SessionService.Delete` words a blocked delete for its own case (Section 2.1).
+
+| Reason | Code | What it means and what a client does |
+| --- | --- | --- |
+| `admission_conflict` | `already_exists` | A different input already used this request ID. The client sends the input again under a new request ID. |
+| `admission_started` | `failed_precondition` | The queued input already started, so it can no longer be changed or withdrawn. |
+| `invalid_params` | `invalid_argument` | The request is invalid, and `field` gives what failed. With `detail` starting `compacted:`, the client picks a message after the summary. |
+| `not_found` | `not_found` | The session or record does not exist. |
+| `permission_denied` | `permission_denied` | The request is not allowed for this session. |
+| `queue_full` | `resource_exhausted` | The session's input queue is full. The client sends the input again after the queue drains. |
+| `revision_conflict` | `aborted` | The session changed since the client read it. The client reads it again (Section 1.11). |
+| `runtime_coordination_required` | `failed_precondition` | Only the icebath process that runs the session can make this change. |
+| `session_busy` | `failed_precondition` | A turn or a summary runs in the session. The client tries again once it finished. |
+| `session_idle` | `failed_precondition` | The session has no running turn for this input. The client sends it as a new message. |
+| `session_pinned` | `failed_precondition` | The session is pinned, and a pinned session is never deleted. The client unpins it first. |
+| `stale_epoch` | `aborted` | This server lost its lease on the session store, so nothing was written. The client tries again. |
+| `stale_generation` | `aborted` | The session moved on to a newer turn, and the late write was dropped. The client reads the session again (Section 1.11). |
+| `storage_unavailable` | `unavailable` | The session store is unavailable now. The client tries again shortly. |
+| `unknown_execution` | `failed_precondition` | A turn in the session stopped without a known outcome. `/continue` or `/discard` settles it first. |
+| `producer_not_started` | `failed_precondition` | The input has not started running, so its worker cannot report on it. |
+| `unsupported_producer` | `unimplemented` | The session cannot run that kind of worker. |
+| `chain_moved` | `aborted` | The conversation moved to another session during the call. The client tries again. |
+| `session_deleted` | `already_exists` | The ID belongs to a deleted session and is never used again. The client starts a new session. |
+
+The proto also lists `ownership_conflict` and `worker_not_live` (each `failed_precondition`), which no server path sends.
+
+#### Import problems
+
+`icebath.sessions.v1.ImportErrors{problems}` comes with `invalid_argument` when `SessionService.Import` refuses a batch. The server checks every entry before it writes anything, and one problem refuses the whole import. Each `ImportProblem` has `index` (the entry's place in the batch, from 0), `error` (what is wrong, with the field that failed) and `session_id` (the entry's session ID, empty when the entry has no session ID). The message is "Import aborted: session ID cannot be imported as provided. ERROR" for one problem with a session ID, "Import aborted: a session cannot be imported as provided. ERROR" for one problem without one, and "Import aborted: N sessions cannot be imported as provided. See details for each session." for more. A batch of more than 500 sessions and a transcript without a session are refused with `invalid_argument` and no detail.
+
+#### MCP connection refusals
+
+`icebath.plugins.mcp.v1.Refusal{reason}` comes when `McpService.Snapshot`, `Respond`, `Wake` or `Retry` refuses a request about a connection prompt (Section 2.5). The message is an English sentence.
+
+| Reason | Code | When |
+| --- | --- | --- |
+| `unknown_operation` | `not_found` | No open connection operation has the request's `id`, in all four RPCs. |
+| `invalid_answer` | `invalid_argument` | A `Respond` answer whose `status` is neither `approved` nor `skipped`, or an answer the operation refused. |
+| `invalid_params` | `invalid_argument` | A `Retry` that names targets of more than one kind. |
+| `unknown_target` | `not_found` | A `Retry` that names a target the operation does not have, or a `Retry` on a prompt that offers servers and has no targets to run again. |
+| `link_still_valid` | `failed_precondition` | A `Retry` of a target that has not failed. The client opens the stored link again. |
+| `reissue_refused` | `failed_precondition` | A `Retry` on an operation that settled, or on a target that cannot run again. |
+| `connectors_unavailable` | `permission_denied` | A `Retry` where the session cannot manage connections: in safe mode, or in a session whose tools leave out `manage_connections`. |
+
+#### Settings codes
+
+Every `ConfigService` write (`Set`, `SetAll`, `Put`, `Unset`, `Rename`, `Write`, `Seed`) attaches a code to each refusal it answers, and `ValidateResponse.refusal` gives the code that `Set`, `Put` or `Rename` would attach (Section 3.2). `config_consent` comes from `Set`, `SetAll` and `Put`, and `config_custom` from those and `Rename`.
+
+| Code detail | Code | When | What a client does |
+| --- | --- | --- | --- |
+| `config_key_locked` | `permission_denied` | Managed, remote or declarative configuration, a package manager or a launch variable sets the key or the variable. | It shows the message, which says where the value is set. |
+| `config_ignored` | `failed_precondition` | The server ignores the user's settings files for this run. | It shows the message, which gives the variable to leave out at the next start. |
+| `config_masked` | `invalid_argument` | The value is the masked copy of a secret. | It sends the real value, or leaves the setting alone. |
+| `config_phantom` | `invalid_argument` | The write would put a key beside a dotted key that lookups would shadow. | It escapes the dots in the key name with a backslash. |
+| `config_unreadable` | `failed_precondition` | A settings file cannot be read, is not a YAML mapping of named settings, or has a formatting error. | It shows the message, which gives the file and the fix. |
+| `config_profile_gone` | `not_found` | The profile folder no longer exists. | It lists the profiles again (Section 1.12). |
+| `config_custom` | `failed_precondition` | The setting, field or entry is custom, and only the feature that owns it changes it. | It shows the message, which gives the service or slash command that changes it (Section 3.3). |
+| `config_consent` | `failed_precondition` | The write turns on a toggle that asks for consent, without `consented`. | The message is the consent text and "Confirm to enable it." The client asks the user and sends the write again with `consented` set. |
+
+#### Agent codes
+
+`AgentService.Send` and `AgentService.Run` attach these codes to a message for the model, before anything is queued, when the request's `surface` is a client surface (`tui`, `web`, `webapp`, `desktop`, `gui`, `mobile` or `local`, in any letter case). A `Run` without a `surface` sends as `cli` or `oneshot` and never gets them. Outside a subagent and a mixture, `icebath.agent.NeedsModel` comes when the session's route has no model. The four provider codes come only while no reply runs in the session, the session is not a subagent, no mixture is active, no model set for one reply waits to be taken, and the profile has no fallback models or runs in safe mode. A provider code's message is the server's sentence with secrets masked. A client keeps the text, shows the message, and sends the text again once the user fixed what it says. `AgentService.Chat` says beforehand whether a message can be answered (Section 2.4).
+
+| Code detail | Code | When |
+| --- | --- | --- |
+| `icebath.agent.NeedsModel` | `failed_precondition` | No model is set for the session's provider: "No model is set for PROVIDER, so your message was not sent." |
+| `icebath.agent.ProviderNotConfigured` | `failed_precondition` | No provider route can serve the message: no provider is set up, no account can sign in, or the plan leaves out the model. |
+| `icebath.agent.ProviderCredentialsExhausted` | `resource_exhausted` | Every provider account is out of credit. |
+| `icebath.agent.ProviderRateLimited` | `resource_exhausted` | Every provider account waits out a rate limit. |
+| `icebath.agent.ProviderSignIn` | `unauthenticated` | The provider needs a new sign-in (Section 4.1). |
+
+#### Session store failures
+
+A session store failure that is not a refusal has no detail, and its code says what kind of failure it is:
+
+| Code | Failure |
+| --- | --- |
+| `not_found` | The store has no matching record, or a session was deleted while a write to it ran. |
+| `already_exists` | Another session already has the title, or the session is already linked to another topic. |
+| `failed_precondition` | A JSON export over `sessions.max_export_messages`, a database file replaced while icebath had it open, an old write-ahead log that another process still has open, a session that a summary closed (the message gives the session to continue in), a delete that a running turn or summary blocks, moving a session with admission or worker history to another profile, a session over the reopen limit, renaming a bot's session, and a session that another process runs (the message says to clone it). On `SessionService`, a store failure the store did not classify too. |
+| `aborted` | Another writer changed the same records first, a summary lost its lease or another process summarizes the session, another process took the session over or the session does not run here, a rewind whose target or history changed, a maintenance task that other processes block (`force` overrides them), and the other write races. The client reads the session again before it sends the change again. |
+| `unavailable` | The database could not finish a write, another writer has it locked, or it cannot be reached or opened. Trying again may work. |
+| `resource_exhausted` | The disk under the database is full. |
+| `data_loss` | The database, its schema or its search index is damaged, and `/storage repair` repairs it. |
+| `internal` | A store failure that trying again does not fix, or a database that misses tables or columns. The default message points to `/storage repair`. |
+| `unimplemented` | The active session storage does not support the request. |
+| `deadline_exceeded` | A listing of recent sessions over its time limit, and on `SessionService` a request that ran out of time before the store answered. |
+| `canceled` | On `SessionService`, a request that was stopped before the store answered. |
+
+#### How the server uses each code
+
+| Code | Number | HTTP status (Connect, unary) | What it means from this server |
+| --- | --- | --- | --- |
+| `canceled` | 1 | 499 | The request or its task was stopped before it finished: a handler error that reports it (above), a session store request, a doctor run, a backup, a migration or a sign-in. In the Go client, a restartable call whose caller stopped waiting (Section 1.10). |
+| `unknown` | 2 | 500 | A handler failed with an error that is neither a Connect error nor the end of its context (above), or an extension method failed with an unknown extension protocol code (`AgentService.Call`). |
+| `invalid_argument` | 3 | 400 | The request is malformed, or a value in it breaks a rule: `invalid_params`, `ImportErrors`, a settings value, `config_masked`, `config_phantom`. |
+| `deadline_exceeded` | 4 | 504 | The call ran out of time: the deadline the client sent (Section 1.10), a handler error that reports a deadline that passed (above), the Go client's own request wait (`TimedOut`, below), a session store that did not answer in time, or a repeated request whose first request still ran. |
+| `not_found` | 5 | 404 | What the request names does not exist, or the caller cannot see it: an unknown profile in `Icebath-Profile` or a `profile` field, a session in another profile, the store refusal `not_found`, `config_profile_gone`. On a stream it is final (Section 4.6). |
+| `already_exists` | 6 | 409 | A name or an ID is taken, or a request ID was used for a different request: `admission_conflict`, `session_deleted`, a taken entry name in `ConfigService.Rename`. |
+| `permission_denied` | 7 | 403 | The caller may not make the call, or the request may not do this: the standing, ticket and locality rules (Section 1.4), the store refusal `permission_denied`, `config_key_locked`, `connectors_unavailable`. On a stream it is final (Section 4.6). |
+| `resource_exhausted` | 8 | 429 | A limit ran out: a session's input queue (`queue_full`), the disk under the session store, every provider account out of credit or waiting out a rate limit, a room quota. |
+| `failed_precondition` | 9 | 400 | The request is valid, and the present state of the server, a session or a setting refuses it. Most store refusals, `config_custom`, `config_consent`, `config_ignored`, `config_unreadable`, `icebath.agent.NeedsModel` and `icebath.agent.ProviderNotConfigured` come with it. |
+| `aborted` | 10 | 409 | Another change won a race: the session fences (`stale_epoch`, `stale_generation`, `revision_conflict`, `chain_moved`) and store write conflicts. The client reads the state again (Section 1.11). |
+| `out_of_range` | 11 | 400 | `WorkspaceService.Stream` with an offset outside the file. |
+| `unimplemented` | 12 | 501 | The server has no such procedure, the session storage cannot do the request (`unsupported_producer`), or extensions do not run on this server (`AgentService.Call`). On a stream it is final (Section 4.6). |
+| `internal` | 13 | 500 | The server failed at its own work: a file on its computer it could not read or write, an answer it could not encode, a saved change it could not reload, or a store failure that trying again does not fix. |
+| `unavailable` | 14 | 503 | Something the call needs cannot be reached or is not running now: the session store, a remote settings store, an extension, a chat app, a provider account, and "icebath is shutting down." from `AgentService` while the server stops. In the Go client, `ErrMoved`, `ErrClosed` and `Silent` (below). A restartable call that fails with it while a settings folder's server restarts goes again (Section 1.10). |
+| `data_loss` | 15 | 500 | Stored data is damaged: the session database, a room's stored state (`RoomsService`), a pet's look (`PetService`). |
+| `unauthenticated` | 16 | 401 | A provider or an account the call uses needs a new sign-in: `icebath.agent.ProviderSignIn`, `AgentService.OneShot`, `SpotifyService`. A Connect handler never refuses the caller itself with it: the listener refuses a caller with HTTP 401 before any route (below). |
+
+#### Errors the Go client makes for itself
+
+The Go package makes these errors on the client's side, without an answer from a server, and a client in another language may make the same ones.
+
+| Error | Code and cause | What happened |
+| --- | --- | --- |
+| `TimedOut{Procedure, Wait, Changes}` | `deadline_exceeded`, with the `TimedOut` as its cause | A prompt call was not answered within the request wait (Section 1.10). `Changes` is set when sending the call again may repeat a change. The message is "TITLE timed out after WAIT.", then "Check whether the change took effect before retrying." when `Changes` is set, then "If this persists, check the server logs.", where TITLE is the procedure in words (`Title`). |
+| `Silent{Procedure, Wait}` | `unavailable`, with the `Silent` as its cause | A stream stayed quiet for the quiet wait, and the server did not answer the ping that followed (Section 1.10). The message is "TITLE was idle for WAIT. The server did not respond. Reconnecting." |
+| `ErrMoved` | `unavailable`, with `ErrMoved` as its cause | A stream ended because a client made with `Connect` moved to another server (Section 1.13). A unary call finishes on the server it went to. |
+| `ErrClosed` | `unavailable`, with `ErrClosed` as its cause | The client was closed before the call, or while the call ran. |
+| A restart without an end | `unavailable` with "icebath did not come back from its restart in time. Nothing was opened.", or `canceled` with "Stopped waiting for icebath to restart. Nothing was opened." | A restartable call waited for a settings folder's next server (Section 1.10). |
+| `UnreachedError{Address, Rejected, Fix}` | On a call: the call's code, `unavailable` when the server did not answer and `unauthenticated` when it refused the password, with the `UnreachedError` as its cause. From `Remote`: the `UnreachedError` without a code. | A server reached over the network did not answer, or refused the password (`Rejected`). The message is "icebath cannot reach the server at ADDRESS." or "The server at ADDRESS rejected the password.", then `Fix`. |
+| `ErrCut` | no code | A task stream ended before the message that sets `done` (Section 2.1): the server stopped before the task finished, and the task may have done part of its work. `Through` returns it. |
+| `HeldError{Observation}` | no code | `Start`, or `Connect` after it failed to attach, found another process that serves the settings folder now or soon. The program attaches to it with `Local` or `Connect`. |
+| `BlockedError{Block}` | no code | `Switch` or `Move` would cut off work running on the embedded server the client uses. The client stays on that server, and `Block` counts the work. |
+| `AttachError{Verdict}` | no code | `Local` did not find a server it could attach to for the settings folder. |
+| `DeclinedError{Program, About}` | no code | `ReadAloud` ended because `SpeechService.Speak` sent `install`: the user declined to install a program the voice needs (Section 4.2). |
+| `ErrNoMessage` | `internal` | A stream gave neither a message nor an error. A follower counts it as a break and opens the stream again (Section 4.6). |
+
+#### Refusals before a Connect route
+
+The listener may refuse a request with a plain HTTP answer before it reaches its Connect route (HTTP 401 and 503, Sections 1.1 and 1.2). Such an answer is not a Connect error and has no details. A Connect client reads it by its HTTP status: 401 as `unauthenticated`, 503 as `unavailable`, and 404, a route the server does not serve, as `unimplemented`.
+
+The Go package reads every error this way in `RefusalOf` (`refusal.go`): `Refusal` gives `Code`, `Message`, `Kinds` (the type name of every detail, in order), and the decoded `Session`, `Import` and `MCP` details, `Marked` finds a code detail by its type with a constant for each code (`DetailConfigConsent`, `DetailAgentNeedsModel` and the others), and `RefusalOf` reports false for an error without a code. `pkg/rpcerr` does the same for any Go program with `Typed`, `Detail`, `Kinds` and `Marked`.
+
+### 4.11 Managed programs
+
+`PackageService` (`proto/icebath/packages/v1/packages.proto`) manages the programs and Python package sets that the server downloads, installs and runs on its computer, such as `node`, `git` or a feature's Python set, and lists the files that some features keep there, such as a tokenizer. The server does every operation itself. A client lists the programs, asks questions that change nothing, starts runs and follows what each run sends. `/programs` runs the same operations and answers in text.
+
+#### Shared and per-profile state
+
+All profiles in a settings folder share the installed programs, their pins, the Python sets' environments and the download caches: a program installs once, and a pin or an update moves it for every profile. Each profile keeps its own choices (the default programs it removed, and the programs and Python sets it uses), its last 30 runs and any older run still in progress, its last 20 failure logs, the Python environments that `Environment` prepares for it, and the Node folders its features track. `Remove` deletes a program's files only when no other profile uses it. `Pin`, `Update`, `Clean` and `Verify` with `repair` change what every profile uses, so a connection held to one profile is refused them.
+
+#### Listing
+
+`List{profile}` answers `programs`: every program, Python set and kept file, ordered by `feature`, then by `title` in any letter case. A `Program` has:
+
+- `name`: the identifier every call and `/programs` take. A call matches a program name exactly. A Python set also answers to its aliases, and to its name with `-`, `_` and `.` in any mix and any letter case. A kept file's name works in `Install`, `Remove` and `Check`.
+- `title`, `about` and `feature`: what it is called, what it does, and the title of the feature that uses it.
+- `section`: the settings section key for that feature, empty when no section configures it or the server does not know that section. A client links the program to that section (Section 3), and `/settings <key>` shows it.
+- `state` (below), and `unsupported`: why this computer cannot run it.
+- `python`: true for a Python set. A set has packages instead of one version, so `Pin` only resets it to the build's packages.
+- `version`, `pinned` and `build`: the installed version, the pin in force, and the version this build pins. `build` is empty for a program that follows the Termux repository on Android.
+- `optional`, `default` and `removed`: installed only on demand or by name, installed with the required programs unless the profile removed it, and removed by the profile.
+- `used`, `shared` and `needed_by`: the profile uses it (it is required, a default the profile kept, installed by name, or used by a feature), another profile uses it, and the titles of the installed programs and Python sets that need it, which keep it from being removed.
+- `updated`: a Python set resolved to newer packages than the build pins.
+- `provided`: the Nix package that installed icebath supplies the program, so the server does not install it.
+- `kept` and `size`: files a feature keeps itself, which the feature downloads again after `Remove`, and their bytes on disk.
+- `actions` and `note`: below.
+
+| `state` | Meaning |
+| --- | --- |
+| `STATE_ABSENT` | Not installed. |
+| `STATE_CURRENT` | Installed at its pin. Kept files are always current. |
+| `STATE_OUTDATED` | Installed at another version or from other downloads than the pin, or a Python set built with older package versions. |
+| `STATE_BROKEN` | Recorded as installed, but files it needs are missing, or its program file is not executable. |
+| `STATE_UNSUPPORTED` | This computer cannot run any build of it, and `unsupported` says why. |
+
+`actions` lists what the user can do to the program now, in the order a client offers it, worked out from the program's state and the profile's choices. Each `Action` has `verb`, `about` (one sentence without a final period) and `confirm`: a question a client asks before it acts, set when the action deletes files or changes the program for every profile. `note` is one sentence about the program's state that gives the `/programs` verb to run, empty when nothing needs doing. A client runs each verb with one call:
+
+| `verb` | Call |
+| --- | --- |
+| `install` | `Install` with `names` set to the program's name |
+| `check` | `Check` with that name |
+| `update` | `Update` with that name |
+| `pin` | `Pin{name, version}` with the version the user gives |
+| `reset` | `Pin{name}` with `version` empty |
+| `remove` | `Remove` with that name |
+| `env` | `Env` with that name |
+
+#### Questions that change nothing
+
+`Updates` and `Verify` are long calls, and the other questions are prompt calls (Section 1.10). Every question but `Verify` is `NO_SIDE_EFFECTS`, and `Verify` is `IDEMPOTENT`.
+
+- **Updates.** `Updates{profile, names}` asks upstream which programs have newer versions. With `names` empty it covers every pinned program in `List` that this computer supports, and `uv`, together with the outdated and broken Python sets, the Python packages that the profile's own Python environments require, and the profile's Node folders. Each `Newer` in `programs` has `name`, `pinned`, and either `newest` (with `rebuilt` set when upstream published the pinned version again with other downloads) or `failure`, the reason the lookup failed. `sets` gives the titles of the Python sets an update resolves again or reinstalls (every named set, or the outdated and broken sets), `environments` and `node` give the names of the Python and Node packages that an update upgrades, and `held` gives `name@version` for each Node package that the minimum release age (`packages.release_age`) keeps back.
+- **Env.** `Env{names}` answers `env`: the environment variables that the named installed programs and their dependencies set, or that every installed pinned program sets when `names` is empty. `PATH` lists only their folders, joined with the server's path list separator. A name the server does not know, or a program that is not installed, adds nothing. The answer is the same for every profile.
+- **History.** `History{profile}` answers in `runs` the profile's last 30 runs and any older run still in progress, newest first. A `Run` has `kind` (`KIND_INSTALL`, `KIND_REMOVE`, `KIND_CHECK`, `KIND_UPDATE`, `KIND_PIN` for a pin or a reset, or `KIND_CLEAN`), `started`, `finished` (unset while the run is in progress, and for a run cut short when its server process stopped), `running` (a live server process still runs the run), `ok`, `names` (the names in the request, empty when the run covered every program), `steps` in order (each a `Step` with `log_tail` empty), `warnings` and `refusal`. A run with `finished` unset and `running` false was cut short, and its `steps` say how far it got. `History` does not record `Environment` runs.
+- **Log.** `Log{profile, path}` answers `text`: the whole failure log at `path`, a path from one of the profile's `Step.log` values, with invalid UTF-8 replaced by U+FFFD. A path outside the profile's program logs, a log the profile no longer keeps, and a log the server cannot read answer `not_found`.
+- **Verify.** `Verify{profile, repair}` checks every pinned program against its pin and against the digest recorded when it was installed, without changing any program, and checks the shared uv cache, deleting its corrupt entries when `repair` is set. `programs` has one `Verified{name, verdict, version, detail, optional}` for each pinned program, internal programs included, and `optional` says that the program being absent or outdated does not fail the check. `cache` is the uv cache folder, `corrupt` lists the packages with corrupt cache entries left, `repaired` lists the packages whose corrupt entries `repair` deleted, and `cache_error` says why checking or repairing the cache failed. `ok` is true when no program is broken, tampered or unreadable, no required program is absent or outdated, and the cache has neither a corrupt entry nor an error.
+- **Resolve.** `Resolve{profile, command, program}` reports where a command resolves for the profile, without installing or starting anything. An absolute path is checked as given. Otherwise the server checks the profile's `PATH` up to the first usable file, then the program store, where it checks `program`, or the program whose commands include `command` when `program` is empty, then the folders where tools install outside `PATH`: the icebath link folders, `~/.local/bin`, Homebrew's folders on macOS, `~/.cargo/bin`, the npm, Bun and Volta folders, the Windows per-user program folders, `/snap/bin` and the Flatpak export folders. `candidates` lists every place checked, in that order, each `Candidate{value, source, present, excluded}` with `source` `explicit`, `PATH`, `store` or `known_dir:<folder>`, and `excluded` set on a present file the server does not use, such as a file inside a Windows app package, which starts only through its app execution alias. `found` and `path` come from the first candidate that is present and not excluded. A `command` with a path separator that is not absolute is never found.
+
+| `verdict` | Meaning |
+| --- | --- |
+| `VERDICT_OK` | Installed at its pin, it works, and its files match the recorded digest. A program built into a container image is `VERDICT_OK`, and `detail` says where it is. |
+| `VERDICT_ABSENT` | Not installed. |
+| `VERDICT_OUTDATED` | Installed at another version, or from downloads other than the pinned downloads. |
+| `VERDICT_BROKEN` | Installed but its check fails, or its files are missing, or a program the container image bundles is missing. |
+| `VERDICT_TAMPERED` | Its files no longer match the digest recorded at install time. |
+| `VERDICT_UNREADABLE` | Its files cannot be read. |
+| `VERDICT_UNSUPPORTED` | This computer cannot run any build of it. |
+| `VERDICT_PROVIDED` | The Nix package that installed icebath supplies it. |
+| `VERDICT_STAGED` | Recorded for this computer, and its files verify, but this computer's glibc is older than the build needs, so it cannot run them. |
+
+| `found` | Where the first usable candidate is |
+| --- | --- |
+| `FOUND_EXPLICIT` | The absolute path given. |
+| `FOUND_PATH` | On the profile's `PATH`. |
+| `FOUND_STORE` | In the program store. |
+| `FOUND_KNOWN_DIR` | In a folder where tools install outside `PATH`. |
+| `FOUND_MISSING` | Nowhere, and `path` is empty. |
+
+#### Runs
+
+`Install`, `Remove`, `Check`, `Update`, `Pin`, `Clean` and `Environment` are runs: each streams `Event` messages from its start to its end. Every request takes `profile`, which defaults to the window's profile (`Icebath-Profile`) and then to the server's active profile.
+
+| RPC | Fields | The run |
+| --- | --- | --- |
+| `Install` | `names`, `without`, `target`, `trust` | Installs the named programs and Python sets, reports a named kept file as already there, and records that the profile uses what it installed. With `names` empty it installs the required programs, skipping those the Nix package supplies, and fails when a required program is still missing or not at its pin, then installs each default the profile did not remove, one at a time, where a default that fails gives a warning instead of failing the run. `without` lists optional defaults to leave out of this and later default installs, and needs `names` empty. Installing such a program by name takes it back. `target` stages the named programs and their dependencies for another system, without recording them as installed. `trust` takes each installed program's recorded digest instead of hashing its files again. |
+| `Remove` | `names`, required | Stops the profile's use of each name, and deletes the files when no other profile uses them. A default program is also marked removed, so later default installs skip it. A required program, a program that an installed program needs, and a program the container image pins stay, each with a `TONE_BAD` line, and the run fails. A kept file is deleted, and its feature downloads it again when it needs it. |
+| `Check` | `names` | Checks each named program, Python set and kept file, and reinstalls a program or set that is broken, outdated or changed since it was installed, and a set whose modules no longer import. With `names` empty it checks every pinned program, where a missing required program is a failed step, checks every Python set, rebuilds the profile's broken Python environments, deletes corrupt cached Python downloads, and ends with the line "Everything works." when nothing failed. |
+| `Update` | `names` | Looks up the newest version of each named program, pins it for every profile and installs it, and resolves each named Python set to newer compatible packages, reinstalling the set when it is installed. With `names` empty it pins every pinned program that has a newer version to that version for every profile, and installs the new version only for the programs installed on this computer, including broken ones. A program that is not installed gets only its new pin, with a `TONE_GOOD` line and a successful step that gives the version. Then the run reinstalls the outdated and broken Python sets, upgrades the profile's Python environments, and runs `npm update` in the profile's Node folders. A program the container image pins keeps its version. |
+| `Pin` | `name`, required, and `version` | Pins the program to `version` for every profile, and reinstalls it when it is installed. An empty `version` resets a program to the build's pin, and a Python set to the build's packages, which is the only pin a set takes. Pinning `python` resolves the Python sets again for its minor version, and when that fails the previous pin comes back and the run fails. A `version` with spaces, an internal program and a program the container image pins are refused in a `TONE_BAD` line. On Android an empty `version` pins a Termux program to the repository's current version. |
+| `Clean` | none | Deletes the store entries that no pin keeps, the pins kept for icebath installations that no longer exist, partial downloads older than 6 hours, the Termux repository indexes when no Termux program is installed, and Python environment generations older than 24 hours that are not selected, then prunes the uv cache. One line says how many downloads and environments it deleted and how many installed programs it kept. |
+| `Environment` | `name`, required, and `sets`, `requirements`, `project`, `extras`, `groups` | Prepares or reuses an isolated Python environment for the profile and gives its interpreter in `done.result`. `name` starts with a letter or a digit, followed by letters, digits, `.`, `_` and `-`. The environment installs the named Python sets' requirements and the PEP 508 `requirements`, or with `project` the Python project's locked dependencies, from `pyproject.toml` and `uv.lock` in that folder on the server's computer, without the project itself, together with its `extras` and dependency `groups`. A change to these inputs, or to either project file, builds a new generation. An invalid `name`, an unknown set, `sets` or `requirements` beside `project`, and `extras` or `groups` without `project` end the run with `done.error`. The last line says "Python environment NAME is ready at PATH." |
+
+A `target` is one of `win32-x64`, `win32-arm64`, `linux-x64`, `linux-arm64`, `linux-x64-musl`, `linux-arm64-musl`, `linux-arm64-bionic`, `darwin-x64`, `darwin-arm64`, `linux-arm-bionic`, `linux-x64-bionic` and `linux-x86-bionic`. Staging needs program names, and refuses an unknown target, this computer's own target, Python sets and `without`, each in a `TONE_BAD` line. An unknown name in any run is a `TONE_BAD` line, and the run fails.
+
+#### Following a run
+
+1. The client calls the RPC. A call the server refuses before the run starts (a guard, a missing field, a connection held to one profile, a profile that does not exist) ends without any event, with a code from Errors below.
+2. The events come in the order the run makes them: lines, progress, step results, warnings and refusals. A `step` or a `warning` comes after the line that says the same in words.
+3. One `done` ends the stream, and nothing follows it.
+
+| Kind | Fields | What it is |
+| --- | --- | --- |
+| `line` | `Line{text, tone}` | One line of the run in words. `tone` is `TONE_STEP` (a step header), `TONE_GOOD` (a step or check that succeeded), `TONE_WARN` (a problem that did not stop the run), `TONE_BAD` (a failure), `TONE_DETAIL` (a detail, such as a path) or `TONE_UNSPECIFIED` (a plain line). |
+| `progress` | `Progress{stage, program, done, total, text}` | Progress that replaces the progress before it. `stage` is `STAGE_STEP` (a labelled step, such as waiting for another install), `STAGE_DOWNLOAD` (`done` and `total` count bytes, at most one update every 100 milliseconds), `STAGE_UNPACK` or `STAGE_VERIFY`. `program` is the program or Python set, empty for a step that covers the whole run. `text` says the update in one line, such as "Downloading node: 42%, 12 MB of 29 MB", and an empty `text` clears the progress. |
+| `step` | `Step{name, ok, detail, log, at, log_tail}` | One step's result, sent when the run records it: a program, a Python set, an environment, a Node folder, or a part of the store such as `Downloads` or `Python package cache`. `detail` is the version or the outcome for a success, and the reason for a failure. `log` is the failure log's path on the server's computer, which `Log` reads, and `log_tail` is its end: at most 30 lines from its last 8 KiB. |
+| `warning` | text | A problem that did not fail the run: an optional default program that an `Install` with `names` empty could not install. |
+| `refusal` | text | Why the run refused to install a program it needed but was not asked to install: downloads when needed (`packages.allow_lazy_installs`) are off, or nothing could approve the download. `History` keeps it in `Run.refusal`. |
+| `done` | `Done{ok, error, result, failed}` | The end of the run (below). |
+
+`done.ok` says whether the run did everything it was asked to do, and a run can succeed with warnings. When `ok` is false, `error` says why when no line said it, `failed` repeats every failed step with its `log_tail`, so a client that showed no `step` events still shows why, and the `TONE_BAD` lines say the rest. `result` is the value the run produced, which only `Environment` sets: the prepared environment's interpreter path.
+
+Text in lines, steps, warnings, refusals and logs comes from the programs, their download sources and their tools, and the server does not take control characters out of it. `/programs` takes them out before it answers, and a client that shows such text does the same.
+
+A stream that ends before `done` (the client closed it, the connection broke, or the server stopped) says nothing about how the run ended. The server writes the run's record when the run starts, again after each step, warning and refusal, and a last time when the run stops, also when its stream is gone. So `History` shows every run but `Environment` from its start: a run in progress has `running` set, a finished run has `finished` set and `ok` says whether it succeeded, and a run cut short when its server process stopped has neither `running` nor `finished`, and keeps the steps it recorded. A run that stops on a fault in icebath while the server keeps running ends as finished and not `ok`, with a failed step whose detail starts with "The run stopped unexpectedly". A client does not open a run's stream again (Section 4.6).
+
+A client cancels a run by cancelling the call. The server then stops the run at its next check. A wait for a lock that another run keeps while it changes the program store, builds a Python environment or resolves Python sets ends at once, a download stops and keeps the bytes it fetched, which the next run that needs the file resumes, and a command the run started ends with its whole process tree. A run other than `Environment` keeps its recorded steps and its end in `History`.
+
+Every run is `IDEMPOTENT`, none has a call class or `restartable`, and no request carries a `request_id` (Section 1.10). A client sends a run again only when the user asks. A run the user sends again does not redo finished work: an installed program that matches its pin and digest is kept, a removed program is reported as not installed, an unchanged Python environment comes back at once, and a second `Clean` finds nothing more to delete.
+
+Runs never refuse each other. Every run that installs, removes, stages or deletes programs takes the program store's lock, which other profiles, and other icebath processes that use the same store, also take. A run that waits more than 2 seconds for it sends the progress text "Waiting for another icebath install to finish..." and keeps waiting until the lock is free or its call ends. A Python set or environment builds under its own lock, so a second run that needs it waits for the first, until its own call ends. Resolving Python sets again (an `Update` that names a set, or a `Pin` of `python`) and resetting a set take one lock for all sets, so they run one at a time. A pin that another process changed while the run worked fails the run with `done.error` "Another icebath process changed the NAME pin meanwhile. Try again." `Clean` skips a Python environment whose lock it cannot take within 10 seconds, and fails when its call ends during that wait.
+
+#### Standing and guards
+
+| RPC | Capability | A connection held to one profile |
+| --- | --- | --- |
+| `List`, `Updates`, `Env`, `History`, `Log`, `Resolve` | none | answered for its profile |
+| `Verify` | none, and `protections:lower` with `repair` | refused with `repair` |
+| `Install`, `Remove`, `Check`, `Environment` | `protections:lower` | answered for its profile |
+| `Update`, `Pin`, `Clean` | `protections:lower` | refused |
+
+On a ticketed connection, a call without a capability still needs an `interactive` ticket (Section 1.4). A caller that nothing proves the user started waits for `/confirm` before a guarded call runs. Every call is refused to a process the agent started, reads included, because none of these procedures is readable.
+
+A connection held to one profile gets its ticket's profile in every empty `profile` field, and a request for another profile is refused (Section 1.4). It sees every program with its own profile's choices, and `shared` says that another profile uses a program without saying which. When it calls `Update`, `Pin`, `Clean`, or `Verify` with `repair`, the answer is `permission_denied` before anything runs, in a sentence that ends "Connect for the whole settings folder." `Verify` resolves the profile first, then refuses such a connection, then demands `protections:lower` under the name "Repairing the shared uv cache".
+
+No call checks where its caller runs. A password connection from another computer has every capability and reaches every profile (Section 1.4), so it may make every call, and it reads paths on the server's computer in `Step.log`, `Log`, `Env`, `Resolve` and `Verify`.
+
+#### Settings
+
+| Key | `scope` | Default | What it does |
+| --- | --- | --- | --- |
+| `packages.allow_lazy_installs` | `SCOPE_PROFILE` | `true` | A feature that needs a missing program may download it after the user approves (below). When it is off, the download is refused, and the refusal says to turn the setting on, and for a program `List` shows, also to install it with `/programs install`. The environment variable `ICEBATH_LAZY_INSTALLS` overrides it. |
+| `packages.release_age` | `SCOPE_PROFILE` | `14` days | Node package versions published fewer days ago are held back when features install Node packages and when `Update` updates the profile's Node folders. `0` turns the hold off. |
+| `packages.release_exempt` | `SCOPE_PROFILE` | empty | Exact `name@version` entries, with several versions joined by `||`, that the hold lets through. After it updates the Node folders, `Update` drops each version that no tracked Node folder's lock has any more, and an entry left with no version. |
+| `packages_path.link_programs` | `SCOPE_GLOBAL` | `false` | Links installed program commands into the icebath bin folder, so other programs find them. A container image always links them. |
+| `packages_path.store_first` | `SCOPE_GLOBAL` | `false` | In the commands icebath runs, the program store's folders come ahead of the user's own `PATH` entries instead of after them, so the managed programs win over other copies. |
+| `packages_downloads.mirrors` | `SCOPE_GLOBAL` | empty | Mirrors tried in order when a download's own source fails, each serving a file at `<mirror>/<sha256>`. Every download is checked against its pinned digest. |
+
+`packages_path` and `packages_downloads` list their settings under the section `packages`, titled "Programs". A program's `section` links to the settings section of the feature that uses it.
+
+#### Prompts while features work
+
+A feature that needs a missing program while it works downloads it only after the user approves. A run of `PackageService` or `/programs` installs what it is asked for without asking. In a session the server asks with an approval (Section 2.5): `reason` is "Install NAME", `command` says what the download is (for a program: the name, the download size when the server knows it, and what the program does), and `keys` lists `install:NAME`, so a lasting answer covers that program's later downloads. With approvals off, or with `install:NAME` already allowed, nothing is asked. `SpeechService.Speak`, `Transcribe`, `Listen` and `InstallEngine` take `session` and `surface` to route this prompt, and report a declined program in `install` (Section 4.2). Without a session nothing can approve the download, and the feature fails with a sentence that says to install the program with `/programs install`.
+
+When `node` installs on Linux but cannot load `libatomic.so.1`, the server installs the distribution's libatomic package once per server process, through `sudo` when it does not run as root. A `sudo` that needs a password takes the run's profile's `terminal.sudo_password` when it is set, then the password last answered for that profile outside a session, and otherwise asks with a sudo prompt for the run's profile, outside any session (`SudoService.Asks`, with `SudoAsk.profile` that profile and `SudoAsk.session` empty, Section 2.5).
+
+#### `/programs`
+
+`/programs` (Section 2.6) runs every operation above as text, for the call's profile, or for the `@profile` given before the verb, which the connection must reach. It is offered only to icebath's own clients (`local_only`), runs without a session, and is refused to a process the agent started. `help`, `-h`, `--help` or `?` answers its usage.
+
+| Verb | Call |
+| --- | --- |
+| `list` or `ls`, or no verb | `List` |
+| `show <program>`, or the program's name alone | `List`, for one program |
+| `install [<program>...] [without <program>...] [for <target>] [trusted]` | `Install` with `names`, `without`, `target` and `trust` |
+| `remove <program>...` or `uninstall` | `Remove` |
+| `check [<program>...]` or `repair` | `Check` |
+| `updates [<program>...]` | `Updates` |
+| `update [<program>...]` or `upgrade` | `Update` |
+| `pin <program> [<version>]` | `Pin` |
+| `reset <program>` | `Pin` with `version` empty |
+| `clean` | `Clean` |
+| `history` or `runs` | `History` |
+| `log [<path>]` | `Log`, at most the last 200 lines, for the last failed step that left a log when no path is given |
+| `env [<program>...]` or `variables` | `Env` |
+| `verify [repair]` | `Verify` |
+| `resolve <command> [<program>]` or `which` | `Resolve` |
+| `environment <name> [<set or requirement>...] [project <folder> [extras <extra>...] [groups <group>...]]` | `Environment` |
+
+The verbs that change programs (`install`, `remove`, `check`, `update`, `pin`, `reset`, `clean`, `environment` and `verify repair`) are held like the RPCs: a chat app's sender is refused, the caller needs `protections:lower`, a caller that nothing proves the user started waits for `/confirm`, and `update`, `pin`, `reset`, `clean` and `verify repair` are refused to a connection held to one profile. `log`, `env`, `resolve` and `verify` show the server's files and folders, so they run only from an icebath client. A run answers with its lines, without its progress, and a failed run ends with a line that points to `/programs history` and `/programs log`. `list`, `show` and a program's name alone also send `UI_ACTION_KIND_OPEN_VIEW` with `target` `programs` and the argument as typed, and the bare command's listing asks the same view (Section 2.6).
+
+#### Reports and other services
+
+The doctor checks of managed programs are in the area `programs` (title "Programs"). Each finding's `ref` is `<check>/<key>`, and a repair runs only for a caller that may lower a protection (Section 1.4), never for a chat app's sender.
+
+| Check | Title | Findings by key | Repair |
+| --- | --- | --- | --- |
+| `packages.programs` | Programs | For each program the profile uses or another program needs: `broken:<name>`, `outdated:<name>` and `unsupported:<name>` | `Check` of that program, for `broken` and `outdated` |
+| `packages.path` | Programs on PATH | `lost:<name>` for a program the container image bundles that is missing, `unlinked:<problem>` for a command that could not be linked | links the commands again |
+| `packages.commands` | Core commands | `commands:git`, `commands:rg` and `commands:node` when the command is not found, `commands:git-stub` for the macOS placeholder `git` | installs the managed program that provides the command |
+| `packages.termux` (Android only) | Programs from Termux | `termux:<name>` for a program that failed to run, `termux-wanted:<name>`, `termux-stranded:<name>` | `Check` of that program, for `termux:<name>` |
+
+A status report of depth `DEPTH_FULL` or `DEPTH_DEEP` adds rows to the section `tools`: `Programs` (how many programs are installed, broken or outdated, with a row for each installed program), `On PATH` (when linking is on or commands are linked), `Pinned by the image` (inside a container image) and `Termux` (on Android, when programs come from Termux). A report of depth `DEPTH_UNSPECIFIED` adds none of them. `LogsService` lists the profile's last three failure logs among its files, each titled "Failed step" and the file name, and the diagnostic report (`DebugService.Collect`) includes them.
+
+The security audit (`SecurityService`) has the check `packages.store`, which finds a program store that other accounts can write or replace, and it checks the managed programs, the packages in the Python sets and in the profile's Python environments, and the profile's Node packages against known vulnerabilities. A vulnerability finding about one of them gives `/programs update <name>` in `slash`, or `/programs update` when no single program or Python set owns the package, and its repair runs `Update` with that name, or with `names` empty. For a connection held to one profile, and for an HTTP API request with a profile's API key, that repair fails with the sentence that ends "Connect for the whole settings folder."
+
+`RunnerService.Services` lists the background service `programs`, titled "Programs on PATH": at start and every minute it links program commands onto `PATH` when linking is on, and installs the programs a container image bundles. A backup keeps the profile's choices, run history and tracked Node folders under the title "Programs chosen", snapshots included, and never the installed programs or the Python environments, which a restore does not overwrite. The uninstall plan lists "Package command links" and each "Package manager folder" among what an uninstall removes.
+
+A client that offers its computer (Section 1.9) declares `computer_use` when it finds `cua-driver`. The Go package asks the server that serves the settings folder on the client's own computer `PackageService.Resolve{command: "cua-driver"}` for at most 2 seconds, takes `path` when it is a file, and otherwise looks for `cua-driver` on its own `PATH` (`DeviceOptions.Driver` in `device.go`). No picker kind lists managed programs (Section 3.4).
+
+#### Errors
+
+| Code | When |
+| --- | --- |
+| `invalid_argument` | `Remove` without `names`, `Pin` without `name` ("Give a program to pin."), `Environment` without `name` ("Give the environment a name.") or with nothing to install ("Give the Python sets, requirements, or locked project the environment installs."), and `Resolve` without `command` ("Give a command to resolve."). |
+| `not_found` | A `profile` that does not exist. A program name that `Updates` or `Resolve` does not know ("Unknown program NAME. /programs lists the programs."). A `Log` path outside the profile's program logs, gone, or unreadable. |
+| `permission_denied` | The guards and refusals above and in Section 1.4. |
+| `failed_precondition` | `List`, `Updates`, `Verify` or `Resolve` stopped by a failure the server explains in a sentence, such as an unreadable choices file or a program store this account cannot write. |
+| `unavailable` | The profile's remote settings store cannot be read. |
+| `canceled`, `deadline_exceeded` | A call stopped or out of time before it answered, such as `Updates` or `Verify`, and a run whose call ended before its first event, such as during a `/confirm` wait (Section 4.10). |
+| `unknown` | Any other failure in a call that is not a run (Section 4.10). |
+
+Once a run has started, a failure never ends its stream with a code: it comes in `done`. `PackageService` errors come without details, so a client branches on the code (Section 4.10). For managed programs a Go client calls the generated client in `pkg/gen/icebath/packages/v1/packagesv1connect`, because the module root package exports none.
 
 ## 5. Catalog
 
@@ -2959,7 +3859,7 @@ Manages the language servers that check the files the agent edits, on the server
 
 The MCP servers a profile's agent uses (adding, changing, testing, signing in, choosing their tools), the catalog, the connection prompts a session asks the user to answer, event subscriptions, and icebath serving MCP to other programs: the tools it offers (ServeTools, CallTool, Bridge), a session carried over a stream (Serve), and the address and key of its endpoint on the server's listener (Endpoint).
 
-The endpoint, for an MCP client in any language: POST, GET and DELETE at \<server address>/p/\<profile>/v1/mcp (or /v1/mcp for the server's active profile), the Streamable HTTP transport of the MCP specification. Every request sends "Authorization: Bearer \<key>", the profile's API key (Endpoint gives it), or is a local client's request with an Icebath-Ticket minted for purpose "native-http". The POST of initialize starts a session and its answer carries Mcp-Session-Id, which every later request sends; MCP-Protocol-Version names the agreed revision. POST answers application/json (202 for notifications alone). GET opens the session's text/event-stream, which carries notifications/tools/list_changed and replays from Last-Event-ID. DELETE ends the session. An unknown or ended session is answered 404 and the client starts a new one. A browser's Origin must be the server's own or listed in api.cors_origins (403 otherwise). A profile whose tools.mcp.serve.enabled is off answers 404. Query parameters of the POST of initialize: tools=1 or 0 (the agent's tools besides the chat app tools, default tools.mcp.serve.tools), accept_hooks=1 or 0 (run hooks unasked, default tools.mcp.serve.accept_hooks), directory=\<folder on the server's computer> (where the agent's tools work, default the profile's folder for new sessions).
+The endpoint, for an MCP client in any language: POST, GET and DELETE at \<server address>/p/\<profile>/v1/mcp (or /v1/mcp for the server's active profile), the Streamable HTTP transport of the MCP specification. Every request sends "Authorization: Bearer \<key>", the profile's API key (Endpoint gives it), or comes on a local client's connection that redeemed an Icebath-Ticket minted for purpose "native-http". The server password does not open a session, and OPTIONS answers a browser's preflight without a key. The POST of initialize starts a session and its answer carries Mcp-Session-Id, which every later request sends. A refused initialize does not start a session. A later request may send MCP-Protocol-Version with a revision the server speaks (400 for any other). POST answers application/json, or 202 when none of its messages is a request or the client cancelled every request in it. A body that is not JSON answers 400 with -32700, and JSON that is not a message or a batch of messages, such as an empty batch, answers 400 with -32600. GET opens the session's text/event-stream, which carries notifications/tools/list_changed for a session with the agent's tools once its client listed them, and replays from Last-Event-ID. DELETE ends the session. A request for an unknown, ended or expired session is answered 404 with -32001, and so is a POST when the session ended before it answered any request in it. The client then starts a new session. A request with an Origin passes when api.cors_origins lists that origin or "*", and is answered 403 otherwise. A profile with tools.mcp.serve.enabled off answers 404. Query parameters of the POST of initialize: tools=1 or 0 (the agent's tools besides the chat app tools, default tools.mcp.serve.tools), accept_hooks=1 or 0 (run hooks unasked, default tools.mcp.serve.accept_hooks), directory=\<folder on the server's computer> (where the agent's tools work, default the profile's folder for new sessions).
 
 | Route | Request | Response | Repeat | Wait | Restart | Comment |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -32,7 +32,8 @@ type MCPOptions struct {
 var errMCPEnded = errors.New("The icebath server ended the MCP session while the MCP client was still using it. Start the MCP client " +
 	"again to open a new session.")
 
-// deadlined is a reader whose waiting read can be ended, such as an *os.File pipe or a network connection.
+// deadlined is a reader that may end a waiting read, such as a network connection or a pipe os.Pipe made. Standard input inherited
+// as a pipe or a terminal refuses a deadline (os.ErrNoDeadline), since the runtime does not poll it.
 type deadlined interface {
 	SetReadDeadline(t time.Time) error
 }
@@ -74,9 +75,10 @@ func (c *Client) ServeMCP(ctx context.Context, in io.Reader, out io.Writer, opts
 		select {
 		case <-relayed:
 		default:
-			if waiting, ok := in.(deadlined); ok {
-				// A read that waits for the MCP client ends now, so the reading never outlives the session.
-				waiting.SetReadDeadline(time.Now())
+			// A read that waits for the MCP client ends now when in takes the deadline, so the reading never outlives the session.
+			// ServeMCP does not wait for a reader that refuses the deadline: its reading stops at the next line it delivers or when it
+			// closes, and sends nothing, since the stream closes before ServeMCP returns.
+			if waiting, ok := in.(deadlined); ok && waiting.SetReadDeadline(time.Now()) == nil {
 				<-relayed
 			}
 		}

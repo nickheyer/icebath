@@ -12,13 +12,18 @@ import "icebath/options/v1/options.proto";
 //
 // The endpoint, for an MCP client in any language: POST, GET and DELETE at <server address>/p/<profile>/v1/mcp (or /v1/mcp for the
 // server's active profile), the Streamable HTTP transport of the MCP specification. Every request sends "Authorization: Bearer <key>",
-// the profile's API key (Endpoint gives it), or is a local client's request with an Icebath-Ticket minted for purpose "native-http".
-// The POST of initialize starts a session and its answer carries Mcp-Session-Id, which every later request sends; MCP-Protocol-Version
-// names the agreed revision. POST answers application/json (202 for notifications alone). GET opens the session's text/event-stream,
-// which carries notifications/tools/list_changed and replays from Last-Event-ID. DELETE ends the session. An unknown or ended session is
-// answered 404 and the client starts a new one. A browser's Origin must be the server's own or listed in api.cors_origins (403
-// otherwise). A profile whose tools.mcp.serve.enabled is off answers 404. Query parameters of the POST of initialize: tools=1 or 0 (the
-// agent's tools besides the chat app tools, default tools.mcp.serve.tools), accept_hooks=1 or 0 (run hooks unasked, default
+// the profile's API key (Endpoint gives it), or comes on a local client's connection that redeemed an Icebath-Ticket minted for purpose
+// "native-http". The server password does not open a session, and OPTIONS answers a browser's preflight without a key. The POST of
+// initialize starts a session and its answer carries Mcp-Session-Id, which every later request sends. A refused initialize does not
+// start a session. A later request may send MCP-Protocol-Version with a revision the server speaks (400 for any other). POST
+// answers application/json, or 202 when none of its messages is a request or the client cancelled every request in it. A body that is
+// not JSON answers 400 with -32700, and JSON that is not a message or a batch of messages, such as an empty batch, answers 400 with
+// -32600. GET opens the session's text/event-stream, which carries notifications/tools/list_changed for a session with the agent's tools
+// once its client listed them, and replays from Last-Event-ID. DELETE ends the session. A request for an unknown, ended or expired
+// session is answered 404 with -32001, and so is a POST when the session ended before it answered any request in it. The client then
+// starts a new session. A request with an Origin passes when api.cors_origins lists that origin or "*", and is answered 403 otherwise. A
+// profile with tools.mcp.serve.enabled off answers 404. Query parameters of the POST of initialize: tools=1 or 0 (the agent's tools
+// besides the chat app tools, default tools.mcp.serve.tools), accept_hooks=1 or 0 (run hooks unasked, default
 // tools.mcp.serve.accept_hooks), directory=<folder on the server's computer> (where the agent's tools work, default the profile's folder
 // for new sessions).
 service McpService {
@@ -176,7 +181,8 @@ service McpService {
   // Speaks MCP with the caller over this stream, as the endpoint does over HTTP, for a program that relays an MCP client's standard
   // input and output: each line the MCP client writes goes in ServeRequest.message, and each ServeResponse.message is written to the MCP
   // client as one line. Requests run at once and in parallel, notifications/cancelled stops the one it names, and the stream carries
-  // notifications/tools/list_changed. The stream ends the session. It serves whether or not tools.mcp.serve.enabled is on.
+  // notifications/tools/list_changed for a session with the agent's tools once its client listed them. The stream ends the session. It
+  // serves whether or not tools.mcp.serve.enabled is on.
   rpc Serve(stream ServeRequest) returns (stream ServeResponse);
   // The address and key another program reaches the profile's MCP endpoint with, and what a session of it gets by default. It makes the
   // profile's API key when the profile has none and the caller may see it.
@@ -1176,17 +1182,21 @@ message BridgeRequest {
 message BridgeResponse {
   // The result, as JSON text.
   string result = 1;
+  // True when the tool failed. The result then is a JSON object with an error key.
+  bool failed = 2;
 }
 
 // One message of an MCP session carried over Serve. The first message of the stream also chooses what the session gets.
 message ServeRequest {
-  // Target profile. Defaults to the profile of the connection, then the active profile, when empty. Read from the first message only.
+  // Target profile. Defaults to the connection's profile, then the active profile, when empty. Read from the first message only. On a
+  // connection with a ticket for one profile, a later message for another profile ends the stream with permission_denied.
   string profile = 1;
   // Offers the agent's web, browser, image, skills and speech tools besides the chat app tools. Unset follows tools.mcp.serve.tools.
   // Read from the first message only.
   optional bool tools = 2;
-  // With tools, runs the profile's hooks without asking, which needs a caller allowed to lower a protection. Unset follows
-  // tools.mcp.serve.accept_hooks. Read from the first message only.
+  // With tools, runs the profile's hooks without asking, which needs a caller allowed to lower a protection. With tools, true from
+  // another caller ends the stream with permission_denied before any answer. Unset follows tools.mcp.serve.accept_hooks. Read from the
+  // first message only.
   optional bool accept_hooks = 3;
   // Folder on the server's computer the agent's tools work in. Empty uses the profile's folder for new sessions. Read from the first
   // message only.

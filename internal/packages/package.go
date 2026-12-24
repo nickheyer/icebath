@@ -89,8 +89,9 @@ type Package struct {
 	Stage func(b *Build) error
 	// Custom verification hook receiving standard() for default checks.
 	Verify func(entry, target string, standard func() string) string
-	// Post-failure repair hook returning updated verification error and optional remedy.
-	Repair func(ctx context.Context, h *Packages, r Reporter, entry, target, reason string) (string, string)
+	// Post-failure repair hook returning updated verification error and optional remedy. cfg is the run's profile config, and a sudo
+	// password prompt from the repair goes to that profile's windows
+	Repair func(ctx context.Context, h *Packages, cfg *config.Config, r Reporter, entry, target, reason string) (string, string)
 	// Custom environment overrides, or the binary's directory put first on PATH when nil.
 	Env func(entry, target string) Env
 }

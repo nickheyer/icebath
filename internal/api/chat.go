@@ -433,7 +433,7 @@ func (a *API) reserve(r *http.Request, cfg *config.Config, what string, identity
 			return nil, false, conflict
 		}
 		return nil, false, &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "unknown_execution",
-			Message: "An earlier request with this Idempotency-Key started and stored no reply, so it may have run. It is not run again. " +
+			Message: "An earlier request with this Idempotency-Key started and did not store a reply, so it may have run. It is not run again. " +
 				"Read the session to see what happened, or send the request with a new key."}
 	}
 	if strict {

@@ -112,7 +112,7 @@ func declare(b Backend, pin packages.Pin) packages.Package {
 			}
 			return smoke(entry, target)
 		},
-		Repair: func(_ context.Context, _ *packages.Packages, _ packages.Reporter, _, _, reason string) (string, string) {
+		Repair: func(_ context.Context, _ *packages.Packages, _ *config.Config, _ packages.Reporter, _, _, reason string) (string, string) {
 			return reason, remedy(b, reason)
 		},
 	}

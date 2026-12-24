@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2"
 
@@ -50,6 +51,12 @@ func (s *service) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handl
 	}
 }
 
+// Attended reports the endpoint's sessions with a running request or an open event stream, and when a request last reached one, so the
+// server stays up while an MCP client works through the endpoint (server.Attendant).
+func (s *service) Attended() (int, time.Time) {
+	return s.serving.Attended()
+}
+
 // offering is what a session of the MCP endpoint, or of Serve, gets.
 type offering struct {
 	// The agent's tools besides the chat app tools, and whether the profile's hooks run without asking during their calls.
@@ -82,7 +89,9 @@ func (s *service) endpoint(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return s.session(r.Context(), cfg, offer)
+		// An MCP client reads only a refusal's words, while McpService.Serve keeps the refusal's RPC code.
+		srv, err := s.session(r.Context(), cfg, offer)
+		return srv, plain(err)
 	})
 }
 
@@ -162,11 +171,13 @@ func (s *service) preflight(w http.ResponseWriter, r *http.Request) {
 }
 
 // session builds the MCP server of one session for cfg's profile: the chat app tools, and the agent's tools working in the offer's folder
-// when it offers them. A session that runs hooks without asking approves them first.
+// when it offers them. A session that runs hooks without asking approves them first. When the caller may not approve them, session
+// returns the refusal with its RPC code, which McpService.Serve keeps and the MCP endpoint turns into plain words. A tool result that
+// reports an error reaches the client marked as an error, from a chat app tool and from one of the agent's tools alike.
 func (s *service) session(ctx context.Context, cfg *config.Config, offer offering) (*mcp.Server, error) {
 	if offer.agent && offer.hooks {
 		if err := s.acceptHooks(ctx, cfg, offer.guarded && offer.asked); err != nil {
-			return nil, plain(err)
+			return nil, err
 		}
 	}
 	srv := &mcp.Server{Name: serverName, Version: provider.Version(), Instructions: instructions(offer.agent)}
@@ -181,11 +192,13 @@ func (s *service) session(ctx context.Context, cfg *config.Config, offer offerin
 			name, agent := tool.GetName(), tool.GetAgent()
 			out = append(out, mcp.ServerTool{Name: name, Description: tool.GetDescription(), InputSchema: schema,
 				Handler: func(ctx context.Context, arguments map[string]any) (string, error) {
-					if !agent {
-						result, err := s.bridged(ctx, cfg, name, arguments, offer.guarded)
-						return result, plain(err)
+					var result string
+					var err error
+					if agent {
+						result, err = s.callTool(ctx, cfg, name, arguments, offer.directory)
+					} else {
+						result, err = s.bridged(ctx, cfg, name, arguments, offer.guarded)
 					}
-					result, err := s.callTool(ctx, cfg, name, arguments, offer.directory)
 					switch {
 					case err != nil:
 						return "", plain(err)

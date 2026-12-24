@@ -54,7 +54,8 @@ type Verification struct {
 	Corrupt, Repaired []string
 	// Error from checking or repairing the uv cache.
 	CacheError string
-	// True when no required program and no cache entry has a problem.
+	// True when no program is broken, changed since it was installed or unreadable, no required program is absent or at a version other
+	// than the pin, and the uv cache has neither a corrupt entry nor an error
 	OK bool
 }
 
@@ -220,7 +221,7 @@ func (h *Packages) purgeCache(ctx context.Context, cfg *config.Config, names []s
 	}
 	got, err := h.installed(p, true)
 	if err != nil || got == nil || got.Binary == "" || !fsx.IsFile(got.Binary) {
-		return removeCorrupt(cache, names)
+		return removeCorrupt(ctx, cache, names)
 	}
 	env, err := uvBase(h.spawned(cfg), "")
 	if err != nil {

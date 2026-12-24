@@ -36,6 +36,9 @@ type service struct {
 	passwords map[string]chan string
 	// Unspent viewer route tickets keyed by ticket.
 	tickets map[string]ticket
+	// Viewers the viewer route connects to the screen now, and when the last one left, which keep the server up (server.Attendant)
+	viewers int
+	viewed  time.Time
 	// Installs started with a request ID, which a stream sent again with it follows, keyed by install.name, and their names in the order
 	// they started
 	installs map[string]*install

@@ -792,7 +792,7 @@ func (s *service) Bridge(ctx context.Context, request *mcpv1.BridgeRequest) (*mc
 		if err != nil {
 			return nil, err
 		}
-		return &mcpv1.BridgeResponse{Result: result}, nil
+		return &mcpv1.BridgeResponse{Result: result, Failed: tools.Failed(result)}, nil
 	})
 }
 

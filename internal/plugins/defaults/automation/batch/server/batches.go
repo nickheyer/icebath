@@ -649,7 +649,13 @@ func (b *Batches) waitUnpaused(ctx context.Context, profile string) bool {
 
 // resume reloads and restarts an inactive batch, logging why if resumed automatically.
 func (b *Batches) resume(cfg *config.Config, name, why string) (*Record, error) {
-	dir := filepath.Join(Folder(cfg), strings.TrimSpace(name))
+	// Begin accepts only a name that validName passes, so any other name means a batch that does not exist. Checking the name here also
+	// keeps a path, which a URL can carry in the name as an escaped slash, from reaching a folder outside the profile's batches.
+	name = strings.TrimSpace(name)
+	if !validName(name) {
+		return nil, ErrNoBatch
+	}
+	dir := filepath.Join(Folder(cfg), name)
 	record, err := readRecord(dir)
 	if err != nil {
 		return nil, ErrNoBatch
@@ -731,9 +737,14 @@ func (b *Batches) spawn(cfg *config.Config, record *Record, resume bool, why str
 
 // Stop cancels a running batch in this process, preserving completed rows, and returns a status message.
 func (b *Batches) Stop(cfg *config.Config, name string) (string, error) {
-	r := b.going(cfg.Profile(), strings.TrimSpace(name))
+	// Only a valid name gives a batch folder, as in resume.
+	name = strings.TrimSpace(name)
+	if !validName(name) {
+		return "", ErrNoBatch
+	}
+	r := b.going(cfg.Profile(), name)
 	if r == nil {
-		record, err := readRecord(filepath.Join(Folder(cfg), strings.TrimSpace(name)))
+		record, err := readRecord(filepath.Join(Folder(cfg), name))
 		if err != nil {
 			return "", ErrNoBatch
 		}
@@ -753,7 +764,11 @@ func (b *Batches) Stop(cfg *config.Config, name string) (string, error) {
 
 // Remove stops the batch if active, then deletes its folder and associated row sessions.
 func (b *Batches) Remove(ctx context.Context, cfg *config.Config, name string) (string, error) {
+	// Only a valid name gives a batch folder, as in resume, so the folder this removes is always one inside the profile's batches.
 	name = strings.TrimSpace(name)
+	if !validName(name) {
+		return "", ErrNoBatch
+	}
 	if r := b.going(cfg.Profile(), name); r != nil {
 		r.stop("Removed by user.")
 		<-r.over
@@ -785,7 +800,11 @@ func (b *Batches) Remove(ctx context.Context, cfg *config.Config, name string) (
 
 // Record returns the named batch record, preferring live in-memory state when active.
 func (b *Batches) Record(cfg *config.Config, name string) (*Record, error) {
+	// Only a valid name gives a batch folder, as in resume. Rows reads through Record.
 	name = strings.TrimSpace(name)
+	if !validName(name) {
+		return nil, ErrNoBatch
+	}
 	if r := b.going(cfg.Profile(), name); r != nil {
 		r.mu.Lock()
 		record := *r.record

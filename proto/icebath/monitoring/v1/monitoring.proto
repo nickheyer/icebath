@@ -100,7 +100,10 @@ message OverviewResponse {
   repeated string unsent = 13;
   // Exported IDs for this installation, process, and each profile.
   repeated Id ids = 14;
-  // /metrics endpoint status, access policy, listen address, and whether an auth token is configured.
+  // /metrics endpoint status, access policy, the URL where a scraper reads /metrics, and whether an auth token is configured. The URL lies
+  // under server.public_url when that is set. Otherwise it is an address on this computer that other computers reach for a server on
+  // every interface, or loopback on a computer that no other computer reaches, and the listening address for any other server. It is
+  // empty while the server listens on no address.
   bool scrape = 15;
   string access = 16;
   string scrape_at = 17;

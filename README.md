@@ -261,7 +261,8 @@ Build it with `-tags goolm`, which the release builds use too. The package gives
 - `icebath.Connect` uses the server the profile saved while it answers. Otherwise it uses the settings folder's server on this
   computer, or failing that an embedded server it starts, and moves between them while your program keeps one connection.
 
-`icebath.Main` is the icebath program itself: `cmd/icebath` is `func main() { icebath.Main() }`. The package comment in `icebath.go`
+`icebath.Main` is the icebath program when it is started without a terminal: `cmd/icebath` calls it then, and is the terminal client
+when it is started in one. The package comment in `icebath.go`
 and `go doc github.com/lotekrelay/icebath/v2` cover events, waits, the window a client is, and what an embedded server leaves alone.
 
 ### From any other language

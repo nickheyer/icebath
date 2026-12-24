@@ -6001,7 +6001,9 @@ func (x *BridgeRequest) GetRequestId() string {
 type BridgeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The result, as JSON text.
-	Result        string `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	Result string `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	// True when the tool failed. The result then is a JSON object with an error key.
+	Failed        bool `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6043,16 +6045,25 @@ func (x *BridgeResponse) GetResult() string {
 	return ""
 }
 
+func (x *BridgeResponse) GetFailed() bool {
+	if x != nil {
+		return x.Failed
+	}
+	return false
+}
+
 // One message of an MCP session carried over Serve. The first message of the stream also chooses what the session gets.
 type ServeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Target profile. Defaults to the profile of the connection, then the active profile, when empty. Read from the first message only.
+	// Target profile. Defaults to the connection's profile, then the active profile, when empty. Read from the first message only. On a
+	// connection with a ticket for one profile, a later message for another profile ends the stream with permission_denied.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	// Offers the agent's web, browser, image, skills and speech tools besides the chat app tools. Unset follows tools.mcp.serve.tools.
 	// Read from the first message only.
 	Tools *bool `protobuf:"varint,2,opt,name=tools,proto3,oneof" json:"tools,omitempty"`
-	// With tools, runs the profile's hooks without asking, which needs a caller allowed to lower a protection. Unset follows
-	// tools.mcp.serve.accept_hooks. Read from the first message only.
+	// With tools, runs the profile's hooks without asking, which needs a caller allowed to lower a protection. With tools, true from
+	// another caller ends the stream with permission_denied before any answer. Unset follows tools.mcp.serve.accept_hooks. Read from the
+	// first message only.
 	AcceptHooks *bool `protobuf:"varint,3,opt,name=accept_hooks,json=acceptHooks,proto3,oneof" json:"accept_hooks,omitempty"`
 	// Folder on the server's computer the agent's tools work in. Empty uses the profile's folder for new sessions. Read from the first
 	// message only.
@@ -6839,9 +6850,10 @@ const file_icebath_plugins_mcp_v1_mcp_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
 	"\targuments\x18\x03 \x01(\tR\targuments\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x04 \x01(\tR\trequestId\"(\n" +
+	"request_id\x18\x04 \x01(\tR\trequestId\"@\n" +
 	"\x0eBridgeResponse\x12\x16\n" +
-	"\x06result\x18\x01 \x01(\tR\x06result\"\xbe\x01\n" +
+	"\x06result\x18\x01 \x01(\tR\x06result\x12\x16\n" +
+	"\x06failed\x18\x02 \x01(\bR\x06failed\"\xbe\x01\n" +
 	"\fServeRequest\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x19\n" +
 	"\x05tools\x18\x02 \x01(\bH\x00R\x05tools\x88\x01\x01\x12&\n" +

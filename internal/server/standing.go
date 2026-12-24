@@ -102,10 +102,6 @@ func (s *Server) judged(peer Peer) Peer {
 	return peer
 }
 
-// agentHTTP is returned when an agent process calls the HTTP API with its ticket, or from this computer with a password or API key.
-const agentHTTP = "Processes started by the agent cannot access this server's HTTP API, even with a valid key. " +
-	"Call it from a terminal you opened outside icebath."
-
 // agentConnection checks whether an HTTP/Connect request from this computer (a loopback address or an address of one of its own
 // interfaces) comes from an agent process and caches the result per connection. It returns 0 for connections from other computers and
 // verified non-agent local processes, the agent PID when an agent process owns the client socket, and -1 when the socket ownership of
@@ -170,13 +166,18 @@ func Enclose() {
 	}
 }
 
-// proven reports whether ctx comes from a seated terminal peer or from the live window of a client that answers server requests.
+// proven reports whether ctx comes from a seated terminal peer or from the live window of a client that answers server requests. A request
+// that did not reach a server, such as a request to a plain HTTP route, has a nil s: then no window can prove the caller, and a seated
+// grant is proven all the same.
 func (s *Server) proven(ctx context.Context, grant Grant) bool {
 	if grant.Agent {
 		return false
 	}
 	if grant.Seated {
 		return true
+	}
+	if s == nil {
+		return false
 	}
 	window := WindowID(ctx)
 	return window != "" && s.Windows.Live(window) && s.Windows.Answers(window)
@@ -194,7 +195,7 @@ func Held(ctx context.Context) string {
 		return ""
 	}
 	s, _ := ctx.Value(sharingKey{}).(*Server)
-	if s != nil && s.proven(ctx, grant) {
+	if s.proven(ctx, grant) {
 		return ""
 	}
 	return unprovenGuard

@@ -457,7 +457,8 @@ type McpServiceClient interface {
 	// Speaks MCP with the caller over this stream, as the endpoint does over HTTP, for a program that relays an MCP client's standard
 	// input and output: each line the MCP client writes goes in ServeRequest.message, and each ServeResponse.message is written to the MCP
 	// client as one line. Requests run at once and in parallel, notifications/cancelled stops the one it names, and the stream carries
-	// notifications/tools/list_changed. The stream ends the session. It serves whether or not tools.mcp.serve.enabled is on.
+	// notifications/tools/list_changed for a session with the agent's tools once its client listed them. The stream ends the session. It
+	// serves whether or not tools.mcp.serve.enabled is on.
 	Serve(context.Context) (McpServiceServeClientStream, error)
 	// The address and key another program reaches the profile's MCP endpoint with, and what a session of it gets by default. It makes the
 	// profile's API key when the profile has none and the caller may see it.
@@ -652,7 +653,8 @@ type McpServiceHandler interface {
 	// Speaks MCP with the caller over this stream, as the endpoint does over HTTP, for a program that relays an MCP client's standard
 	// input and output: each line the MCP client writes goes in ServeRequest.message, and each ServeResponse.message is written to the MCP
 	// client as one line. Requests run at once and in parallel, notifications/cancelled stops the one it names, and the stream carries
-	// notifications/tools/list_changed. The stream ends the session. It serves whether or not tools.mcp.serve.enabled is on.
+	// notifications/tools/list_changed for a session with the agent's tools once its client listed them. The stream ends the session. It
+	// serves whether or not tools.mcp.serve.enabled is on.
 	Serve(context.Context, McpServiceServeServerStream) error
 	// The address and key another program reaches the profile's MCP endpoint with, and what a session of it gets by default. It makes the
 	// profile's API key when the profile has none and the caller may see it.

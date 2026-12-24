@@ -38,7 +38,7 @@ type Receipt struct {
 	Schema  int       `json:"schema"`
 	Kind    Kind      `json:"kind"`
 	Started time.Time `json:"started"`
-	// Zero if the operation did not complete.
+	// Zero while the run is in progress, and for a run cut short when its server process stopped
 	Finished time.Time `json:"finished,omitzero"`
 	OK       bool      `json:"ok"`
 	// Target names, or empty for operations over all packages.
@@ -47,9 +47,15 @@ type Receipt struct {
 	Warnings []string `json:"warnings"`
 	// Refusal reason if on-demand installation was blocked.
 	Refusal string `json:"refusal,omitempty"`
+	// True while a server process still runs the run, which History reads from the lock the run holds until it ends
+	Running bool `json:"-"`
 	mu      sync.Mutex
 	// The receiver of the run, told each step, warning and refusal as they are recorded when it is a Recorder
 	told Recorder
+	// The profile's receipts folder and this receipt's file in it, both empty when the receipt stays in memory
+	dir, file string
+	// Releases the lock the run holds until it ends, or nil when the run has not taken it
+	held func()
 }
 
 // Step records the outcome of one package or Python set within a Receipt.
@@ -73,6 +79,16 @@ func beginReceipt(ctx context.Context, kind Kind, names []string, rep Reporter) 
 	return context.WithValue(ctx, receiptKey{}, r), r
 }
 
+// begin starts a run's receipt for cfg's profile and writes it at once, unfinished, so History lists the run even when its server
+// process stops before the run ends. Each step, warning and refusal writes it again, and finish writes it a last time.
+func (h *Packages) begin(ctx context.Context, cfg *config.Config, kind Kind, names []string, rep Reporter) (context.Context, *Receipt) {
+	ctx, r := beginReceipt(ctx, kind, names, rep)
+	r.dir = h.receiptsDir(cfg)
+	r.file = fmt.Sprintf("run-%s-%s-%d-%s.json", r.Started.Format("20060102T150405.000000Z"), r.Kind, os.Getpid(), strs.Random(8))
+	r.save()
+	return ctx, r
+}
+
 // receiptOf returns the Receipt attached to ctx, or nil.
 func receiptOf(ctx context.Context) *Receipt {
 	r, _ := ctx.Value(receiptKey{}).(*Receipt)
@@ -88,6 +104,7 @@ func (r *Receipt) step(name string, ok bool, detail, log string) {
 	r.mu.Lock()
 	r.Steps = append(r.Steps, step)
 	r.mu.Unlock()
+	r.save()
 	if r.told != nil {
 		r.told.Stepped(step)
 	}
@@ -110,6 +127,7 @@ func (r *Receipt) warn(message string) {
 	r.mu.Lock()
 	r.Warnings = append(r.Warnings, message)
 	r.mu.Unlock()
+	r.save()
 	if r.told != nil {
 		r.told.Warned(message)
 	}
@@ -123,6 +141,7 @@ func (r *Receipt) refuse(detail string) {
 	r.mu.Lock()
 	r.Refusal = detail
 	r.mu.Unlock()
+	r.save()
 	if r.told != nil {
 		r.told.Refused(detail)
 	}
@@ -133,27 +152,96 @@ func (h *Packages) receiptsDir(cfg *config.Config) string {
 	return filepath.Join(h.own(cfg.Profile()), "runs")
 }
 
-// finish finalizes receipt r, writes it under the directory lock, and prunes old receipts beyond runsKept.
-func (h *Packages) finish(cfg *config.Config, r *Receipt, ok bool) {
+// finish records whether the run succeeded and writes receipt r a last time.
+func (r *Receipt) finish(ok bool) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	r.OK, r.Finished = ok, time.Now().UTC()
 	r.mu.Unlock()
-	dir := h.receiptsDir(cfg)
-	release, err := fsx.Lock(context.Background(), filepath.Join(dir, ".runs.lock"), -1)
-	if err != nil {
+	r.save()
+}
+
+// settle ends receipt r when its run ended without finish, so the run's lock never outlives the run. When the run's function panicked
+// and the server recovered the panic and kept running, settle records the run as failed, with a failed step that gives the panic, then
+// panics again with the same value. After finish it does nothing.
+func (r *Receipt) settle() {
+	recovered := recover()
+	if r != nil {
+		r.mu.Lock()
+		open := r.Finished.IsZero()
+		if open && recovered != nil {
+			// The step is kept without telling the run's receiver, which may be the code that panicked.
+			about := strs.And(r.Names)
+			if about == "" {
+				about = "All programs"
+			}
+			detail := fmt.Sprintf("The run stopped unexpectedly: %v. This is an icebath bug.", recovered)
+			r.Steps = append(r.Steps, Step{Name: about, Detail: detail, At: time.Now().UTC()})
+		}
+		r.mu.Unlock()
+		if open {
+			r.finish(false)
+		}
+	}
+	if recovered != nil {
+		panic(recovered)
+	}
+}
+
+// save writes receipt r to the file named when its run began, then prunes the folder (prune). Until the run ends it holds a lock file
+// beside the receipt, which it releases and deletes after the last write, so History tells a run in progress from one cut short when
+// its server process stopped. The folder's lock serializes every save and prune in the folder. A save that cannot take it still writes
+// the receipt and takes or releases the run's lock, and leaves the pruning to a later save. A receipt that stays in memory is never
+// written.
+func (r *Receipt) save() {
+	if r.dir == "" {
 		return
 	}
-	defer release()
-	name := fmt.Sprintf("run-%s-%s-%d-%s.json", r.Started.Format("20060102T150405.000000Z"), r.Kind, os.Getpid(), strs.Random(8))
-	if writeJSON(filepath.Join(dir, name), r) != nil {
-		return
+	release, err := fsx.Lock(context.Background(), filepath.Join(r.dir, ".runs.lock"), -1)
+	locked := err == nil
+	if locked {
+		defer release()
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lock := filepath.Join(r.dir, runLock(r.file))
+	if r.held == nil && r.Finished.IsZero() {
+		// Under the folder's lock, a prune never deletes the lock file between its creation and its lock. Without it, a prune elsewhere
+		// that deleted the new file makes TryLock fail, and the next save tries again.
+		r.held, _, _ = fsx.TryLock(lock)
+	}
+	err = writeJSON(filepath.Join(r.dir, r.file), r)
+	if r.held != nil && !r.Finished.IsZero() {
+		r.held()
+		r.held = nil
+		os.Remove(lock)
+	}
+	if locked && err == nil {
+		prune(r.dir)
+	}
+}
+
+// runLock returns the name of the lock file that the run with receipt file holds until it ends.
+func runLock(file string) string {
+	return "." + strings.TrimSuffix(file, ".json") + ".lock"
+}
+
+// prune deletes the oldest receipts in dir beyond runsKept, except a receipt for a run in progress, and deletes each run lock that is no
+// longer held. The caller holds the folder's lock.
+func prune(dir string) {
 	runs := receiptFiles(dir)
 	for _, stale := range runs[:max(0, len(runs)-runsKept)] {
-		os.Remove(filepath.Join(dir, stale))
+		if _, running := fsx.Holding(filepath.Join(dir, runLock(stale))); !running {
+			os.Remove(filepath.Join(dir, stale))
+		}
+	}
+	locks, _ := filepath.Glob(filepath.Join(dir, ".run-*.lock"))
+	for _, lock := range locks {
+		if _, held := fsx.Holding(lock); !held {
+			os.Remove(lock)
+		}
 	}
 }
 
@@ -170,19 +258,38 @@ func receiptFiles(dir string) []string {
 	return runs
 }
 
-// History returns recorded Receipts for the active profile, newest first.
+// History returns recorded Receipts for the active profile, newest first. An unfinished run is Running while a server process still
+// holds its run lock.
 func (h *Packages) History(cfg *config.Config) []*Receipt {
 	dir := h.receiptsDir(cfg)
 	var out []*Receipt
 	for _, name := range slices.Backward(receiptFiles(dir)) {
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
+		r, ok := readReceipt(filepath.Join(dir, name))
+		if !ok {
 			continue
 		}
-		var r Receipt
-		if json.Unmarshal(data, &r) == nil && r.Schema == 2 {
-			out = append(out, &r)
+		if r.Finished.IsZero() {
+			if _, r.Running = fsx.Holding(filepath.Join(dir, runLock(name))); !r.Running {
+				// A run writes its last record before it releases its lock, so a run that ended after the first read reads as ended now.
+				if again, ok := readReceipt(filepath.Join(dir, name)); ok {
+					r = again
+				}
+			}
 		}
+		out = append(out, r)
 	}
 	return out
+}
+
+// readReceipt reads the receipt at path, or reports false when the file cannot be read or holds another schema.
+func readReceipt(path string) (*Receipt, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	var r Receipt
+	if json.Unmarshal(data, &r) != nil || r.Schema != 2 {
+		return nil, false
+	}
+	return &r, true
 }

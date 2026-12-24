@@ -23,14 +23,14 @@
 
 ## 2. Icebath Is a Go Package With a Server Entrypoint
 
-Icebath is a **Go package that is also a server when built as a standalone program**. Between icebath and any UI there is a ConnectRPC boundary and that is all. A UI is another program: it decides what a screen is and what to do with the data that crosses the wire.
+Icebath is a **Go package that is also a server when built as a standalone program**. Between icebath and any UI there is a ConnectRPC boundary and that is all, and that holds for the program's own terminal client too. A UI decides what a screen is and what to do with the data that crosses the wire.
 
-- **The program** (`cmd/icebath`) takes no arguments and starts the server: `func main() { icebath.Main() }`.
+- **The program** (`cmd/icebath`) takes no arguments. Started in a terminal (its standard input and its standard output are both one) it is the terminal client: it joins a server with `icebath.Connect` and draws with the matrix framework (`github.com/lotekrelay/matrix`). Started without a terminal, as a service manager starts it or with its input or output redirected, it starts the server: `icebath.Main()`.
 - **The package** (the module root, `github.com/lotekrelay/icebath/v2`, package `icebath`) gives a Go program two things: a way to start an icebath server inside its own process (`icebath.Start`), and the client of that server or of any other icebath server (`Server.Client`, `icebath.Local`, `icebath.Remote`, `icebath.Connect`). The program that imports it stays in control: icebath never runs the importing program's main loop, and an embedded server never touches the importing program's process-wide state (signals, exit, environment, working folder, standard streams, resource limits, default HTTP transport).
 - **Every other language** gets the same functionality by generating a Connect client from `proto/icebath/**`, or by calling the HTTP routes of the server directly.
 
 ### 2.1 Hard UI Ban And The Parity Rule
-- **No UI in this module:** No package may import a terminal or UI toolkit, draw anything (escape sequences, cells, glyphs, colors, layouts), read or change the state of a terminal, hold a command line, or take control of a frontend's main loop.
+- **UI only in the terminal client:** Outside `cmd/icebath` no package may import a terminal or UI toolkit, draw anything (escape sequences, cells, glyphs, colors, layouts), read or change the state of a terminal, hold a command line, or take control of a frontend's main loop. The terminal client is `cmd/icebath` and the packages under `cmd/icebath/internal`, which Go lets no other package import. It is a client like any other: it imports the public package (`github.com/lotekrelay/icebath/v2`), `pkg/gen` and `pkg/`, never a package under the module's own `internal/`, and no RPC, field or setting exists for its sake.
 - **The frontend handles the frontend:** The server holds nothing that exists only so that a frontend looks or behaves a certain way. It does not store, serve, validate, declare, configure or stream any of it:
   - **No looks:** no styles, skins, themes, colors, glyphs, spinners, borders, backdrops, indicators, brand art or any other presentation preference, in a setting, a profile folder, an extension, a proto field or an RPC.
   - **No frontend content:** no tips, placeholder prompts or one-time hints for a client's own interface. The tips the server itself sends to chat apps through the gateway are the server's.
@@ -141,7 +141,7 @@ Write plain, natural English everywhere (strings, comments, docs, locales). Neve
 | `/home/nick/code/icebath/pkg/gen/` | **GENERATED ONLY** Never hand-edit. Regenerated solely via `make gen` (`buf generate`). |
 | `/home/nick/code/icebath/go.mod`, `go.sum` | **ORCHESTRATOR-LOCKED** Workers must use existing modules in `go.mod` unless explicitly authorized by the orchestrator. |
 
-- Place new `.proto` files under `proto/icebath/<feature>/v1/` or `proto/icebath/plugins/<name>/v1/`, follow Connect v2 pointer-handler conventions (`*connect.Request[T]` / `*connect.Response[T]`), and immediately notify the orchestrator whenever any `.proto` file changes so `make gen` runs before testing.
+- Place new `.proto` files under `proto/icebath/<feature>/v1/` or `proto/icebath/plugins/<name>/v1/`, follow the Connect v2 handler conventions that `pkg/gen` generates (a unary handler takes `context.Context` and the request message pointer and returns the response message pointer and an `error`, a streaming handler takes the generated `<Service><Method>ServerStream`, and a handler reads request headers through `connect.CallInfoForServerContext`), and immediately notify the orchestrator whenever any `.proto` file changes so `make gen` runs before testing.
 
 ---
 

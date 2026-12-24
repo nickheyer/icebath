@@ -40,12 +40,15 @@ const (
 )
 
 // Serving serves MCP sessions over the Streamable HTTP transport of the MCP specification, on one address. A POST carries one
-// JSON-RPC message or a batch and is answered with application/json: the answers to the requests in it, or 202 Accepted when it holds
-// none. The POST of initialize starts a session and names it in the Mcp-Session-Id header of its answer, and every later request of the
-// session sends that header (400 without it). A GET opens the session's event stream (text/event-stream), which carries
+// JSON-RPC message or a batch and is answered with application/json: the answers to the requests in it, or 202 Accepted when none of
+// its messages is a request or the client cancelled every request in it. The POST of initialize starts a session and names it in the
+// Mcp-Session-Id header of its answer, and every later request of the session sends that header (400 without it). A refused initialize
+// does not start a session. A GET opens the session's event stream (text/event-stream), which carries
 // notifications/tools/list_changed and replays what a stream that reopens with Last-Event-ID missed. A DELETE ends the session. A
-// request for an unknown or ended session is answered 404, so the client starts a new session. A request runs until it ends, the client
-// cancels it with notifications/cancelled, the session ends or the Serving closes: a client that hangs up does not cancel it.
+// request for an unknown, ended or expired session is answered 404, so the client starts a new session, and so is a POST when its
+// session ended before any request it carries was answered. In a batch that has other answers, a request stopped by the end of the
+// session is answered with -32001. A request runs until it ends, the client cancels it with notifications/cancelled, the session ends or
+// the Serving closes: a client that hangs up does not cancel it.
 type Serving struct {
 	mu       sync.Mutex
 	sessions map[string]*served
@@ -74,6 +77,9 @@ type served struct {
 	// Closed to end the event stream open now, nil while none is.
 	viewing chan struct{}
 }
+
+// errEnded is the cause a request's context ends with when its session ends while the request runs, and the words its answer gets.
+var errEnded = errors.New("The MCP session ended before it answered. Start a new one with initialize.")
 
 // told is one notification of a session's event stream.
 type told struct {
@@ -113,10 +119,12 @@ func (h *Serving) Close() {
 	}
 }
 
-// Count reports how many open sessions have an owner of reports true.
+// Count reports how many open sessions have an owner of reports true. It ends the sessions that expired first, so a session that would
+// answer 404 is never counted.
 func (h *Serving) Count(of func(owner string) bool) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.sweep(time.Now())
 	n := 0
 	for _, s := range h.sessions {
 		if s.ctx.Err() == nil && of(s.owner) {
@@ -124,6 +132,27 @@ func (h *Serving) Count(of func(owner string) bool) int {
 		}
 	}
 	return n
+}
+
+// Attended reports how many open sessions have a running request or an open event stream, and when a request last reached an open
+// session, so the server stays up while an MCP client works through the address.
+func (h *Serving) Attended() (int, time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n, last := 0, time.Time{}
+	for _, s := range h.sessions {
+		if s.ctx.Err() != nil {
+			continue
+		}
+		idle, used := s.idle()
+		if !idle {
+			n++
+		}
+		if used.After(last) {
+			last = used
+		}
+	}
+	return n, last
 }
 
 // Refuse answers status with a JSON-RPC error that answers no request, as a Serving refuses a request.
@@ -191,7 +220,8 @@ func (h *Serving) post(w http.ResponseWriter, r *http.Request, owner string, ope
 	}
 	msgs, err := DecodeMessages(body)
 	if err != nil || len(msgs) == 0 {
-		Refuse(w, http.StatusBadRequest, CodeParseError, "The message is not valid JSON-RPC.")
+		code, message := malformed(body, err)
+		Refuse(w, http.StatusBadRequest, code, message)
 		return
 	}
 	batch := trimSpace(body)[0] == '['
@@ -218,6 +248,8 @@ func (h *Serving) post(w http.ResponseWriter, r *http.Request, owner string, ope
 		return
 	}
 	answers := make([]*Message, len(requests))
+	// Whether the end of the session stopped the request at the same index. Its answer then says the session ended.
+	stopped := make([]bool, len(requests))
 	var calls sync.WaitGroup
 	for i, msg := range requests {
 		call, done, ok := s.call(r, msg.ID)
@@ -227,9 +259,14 @@ func (h *Serving) post(w http.ResponseWriter, r *http.Request, owner string, ope
 		}
 		calls.Go(func() {
 			defer done()
-			// A cancelled request is not answered.
-			if reply := s.server.Answer(call, msg); call.Err() == nil {
+			reply := s.server.Answer(call, msg)
+			// A request cancelled by the client is not answered, and one stopped by the end of the session gets an answer saying the
+			// session ended.
+			switch {
+			case call.Err() == nil:
 				answers[i] = reply
+			case errors.Is(context.Cause(call), errEnded):
+				answers[i], stopped[i] = NewErrorResponse(msg.ID, CodeSessionNotFound, errEnded.Error()), true
 			}
 		})
 	}
@@ -244,10 +281,20 @@ func (h *Serving) post(w http.ResponseWriter, r *http.Request, owner string, ope
 		// The client hung up. Its requests go on under the session until they end or are cancelled, and their answers reach no one.
 		return
 	}
+	replied := 0
+	for i, msg := range answers {
+		if msg != nil && !stopped[i] {
+			replied++
+		}
+	}
 	answered := slices.DeleteFunc(answers, func(msg *Message) bool { return msg == nil })
 	switch {
 	case len(answered) == 0:
 		w.WriteHeader(http.StatusAccepted)
+	case replied == 0:
+		// The session ended before it answered any of these requests. The client then starts a new session, the same as after a 404 for
+		// any other request.
+		Refuse(w, http.StatusNotFound, CodeSessionNotFound, errEnded.Error())
 	case batch:
 		answer(w, http.StatusOK, answered)
 	default:
@@ -255,7 +302,8 @@ func (h *Serving) post(w http.ResponseWriter, r *http.Request, owner string, ope
 	}
 }
 
-// initialize starts a session with the initialize request msgs holds alone, and answers it with the session's ID.
+// initialize starts a session with the initialize request msgs holds alone, and answers it with the session's ID. A refused initialize
+// gets only the refusal for an answer, and does not start a session or get an ID.
 func (h *Serving) initialize(w http.ResponseWriter, r *http.Request, owner string, open func() (*Server, error), msgs []*Message, batch bool) {
 	switch {
 	case batch || len(msgs) != 1 || !msgs[0].IsRequest():
@@ -270,14 +318,18 @@ func (h *Serving) initialize(w http.ResponseWriter, r *http.Request, owner strin
 		answer(w, http.StatusOK, NewErrorResponse(msgs[0].ID, CodeInternalError, err.Error()))
 		return
 	}
+	// The server answers initialize before the session starts, so a refused initialize takes no room among the sessions and ends none to
+	// make room.
+	reply := server.Answer(r.Context(), msgs[0])
+	if reply.Error != nil {
+		answer(w, http.StatusOK, reply)
+		return
+	}
 	s, err := h.start(owner, server)
 	if err != nil {
 		Refuse(w, http.StatusServiceUnavailable, CodeInternalError, err.Error())
 		return
 	}
-	call, done, _ := s.call(r, msgs[0].ID)
-	defer done()
-	reply := server.Answer(call, msgs[0])
 	w.Header().Set(SessionHeader, s.id)
 	answer(w, http.StatusOK, reply)
 }
@@ -361,16 +413,10 @@ func (h *Serving) start(owner string, server *Server) (*served, error) {
 		end()
 		return nil, errors.New("The server is stopping, so it starts no MCP session. Connect again once it restarts.")
 	}
-	now := time.Now()
+	h.sweep(time.Now())
 	var idlest *served
-	for id, kept := range h.sessions {
-		idle, since := kept.idle()
-		switch {
-		case !idle:
-		case now.Sub(since) > sessionIdle:
-			kept.end()
-			delete(h.sessions, id)
-		case idlest == nil || since.Before(idlest.usedAt()):
+	for _, kept := range h.sessions {
+		if idle, since := kept.idle(); idle && (idlest == nil || since.Before(idlest.usedAt())) {
 			idlest = kept
 		}
 	}
@@ -400,12 +446,10 @@ func (h *Serving) find(w http.ResponseWriter, r *http.Request, owner string) (*s
 	}
 	h.mu.Lock()
 	s := h.sessions[id]
-	if s != nil {
-		if idle, since := s.idle(); idle && time.Since(since) > sessionIdle {
-			s.end()
-			delete(h.sessions, id)
-			s = nil
-		}
+	if s != nil && s.expired(time.Now()) {
+		s.end()
+		delete(h.sessions, id)
+		s = nil
 	}
 	h.mu.Unlock()
 	if s == nil || s.owner != owner || s.ctx.Err() != nil {
@@ -428,11 +472,27 @@ func (h *Serving) drop(s *served) {
 	s.end()
 }
 
+// sweep ends and forgets every session that expired by now. The caller holds h.mu.
+func (h *Serving) sweep(now time.Time) {
+	for id, kept := range h.sessions {
+		if kept.expired(now) {
+			kept.end()
+			delete(h.sessions, id)
+		}
+	}
+}
+
 // idle reports whether the session has no request under way and no open event stream, and when a request last reached it.
 func (s *served) idle() (bool, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.busy == 0 && s.viewing == nil, s.used
+}
+
+// expired reports whether the session stayed idle for longer than sessionIdle by now, which ends it.
+func (s *served) expired(now time.Time) bool {
+	idle, since := s.idle()
+	return idle && now.Sub(since) > sessionIdle
 }
 
 // usedAt returns when a request last reached the session.
@@ -443,11 +503,13 @@ func (s *served) usedAt() time.Time {
 }
 
 // call starts the request id of r in the session: its context keeps r's values and ends when the client cancels the request, the session
-// ends, or done runs, which the caller does once the request was answered. It reports false when a request with that id is under way.
+// ends, or done runs, which the caller does once the request was answered. The end of the session leaves errEnded as the context's
+// cause. It reports false when a request with that id still runs in the session.
 func (s *served) call(r *http.Request, id json.RawMessage) (context.Context, func(), bool) {
 	key := IDKey(id)
-	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
-	ended := context.AfterFunc(s.ctx, cancel)
+	ctx, stop := context.WithCancelCause(context.WithoutCancel(r.Context()))
+	cancel := func() { stop(nil) }
+	ended := context.AfterFunc(s.ctx, func() { stop(errEnded) })
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, taken := s.inflight[key]; taken {

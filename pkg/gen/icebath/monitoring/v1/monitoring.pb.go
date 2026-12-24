@@ -347,7 +347,10 @@ type OverviewResponse struct {
 	Unsent   []string     `protobuf:"bytes,13,rep,name=unsent,proto3" json:"unsent,omitempty"`
 	// Exported IDs for this installation, process, and each profile.
 	Ids []*Id `protobuf:"bytes,14,rep,name=ids,proto3" json:"ids,omitempty"`
-	// /metrics endpoint status, access policy, listen address, and whether an auth token is configured.
+	// /metrics endpoint status, access policy, the URL where a scraper reads /metrics, and whether an auth token is configured. The URL lies
+	// under server.public_url when that is set. Otherwise it is an address on this computer that other computers reach for a server on
+	// every interface, or loopback on a computer that no other computer reaches, and the listening address for any other server. It is
+	// empty while the server listens on no address.
 	Scrape   bool   `protobuf:"varint,15,opt,name=scrape,proto3" json:"scrape,omitempty"`
 	Access   string `protobuf:"bytes,16,opt,name=access,proto3" json:"access,omitempty"`
 	ScrapeAt string `protobuf:"bytes,17,opt,name=scrape_at,json=scrapeAt,proto3" json:"scrape_at,omitempty"`

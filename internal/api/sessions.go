@@ -110,9 +110,14 @@ func (a *API) open(ctx context.Context, cfg *config.Config, store sessions.Store
 	return a.openIn(ctx, cfg, store, dir, who, title, history, bound)
 }
 
-// resolve looks up a profile session by ID or alias, returning 404 if missing or owned by another profile.
+// resolve looks up a profile session by ID or alias, returning 404 if missing or owned by another profile. A title is also looked up in
+// its stored form (sessions.SanitizeTitle), so a session is found by the title it was given.
 func (a *API) resolve(ctx context.Context, cfg *config.Config, store sessions.Store, ref string) (*sessionsv1.Session, error) {
 	session, err := store.Resolve(ctx, cfg.Profile(), ref)
+	clean, bad := sessions.SanitizeTitle(ref)
+	if errors.Is(err, sessions.ErrNotFound) && bad == nil && clean != "" && clean != strings.TrimSpace(ref) {
+		session, err = store.Resolve(ctx, cfg.Profile(), clean)
+	}
 	if errors.Is(err, sessions.ErrNotFound) || err == nil && session.GetProfile() != cfg.Profile() {
 		return nil, missing("session_not_found", "Session %s was not found.", ref)
 	}
@@ -159,10 +164,11 @@ func (a *API) leads(ctx context.Context, cfg *config.Config, store sessions.Stor
 }
 
 // conversing resolves or creates a session for key. For full-history matching, it reuses an existing generation matching history,
-// and otherwise it binds a new generation.
-func (a *API) conversing(ctx context.Context, cfg *config.Config, store sessions.Store, key, who, title string, history []said,
+// and otherwise it binds a new generation. first is the first user message, and a session it makes is titled from it by
+// sessions.DeriveTitle, like every other session the API makes.
+func (a *API) conversing(ctx context.Context, cfg *config.Config, store sessions.Store, key, who, first string, history []said,
 	whole bool) (string, error) {
-	base := declaredKey(cfg, key)
+	base, title := declaredKey(cfg, key), sessions.DeriveTitle(first, "")
 	for tries := 1; ; tries++ {
 		g, err := declared(ctx, store, base)
 		if err != nil {

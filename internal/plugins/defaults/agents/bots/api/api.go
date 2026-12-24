@@ -63,7 +63,7 @@ func (s served) answer(handle func(w http.ResponseWriter, r *http.Request, from 
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		err := handle(w, r, server.From{Profile: cfg.Profile(), Scoped: true})
 		if code := server.Code(err); code != "" {
-			api.Write(w, refusalStatus(code), map[string]any{"error": map[string]any{"message": err.Error(), "code": code}})
+			api.Refuse(w, refusalStatus(code), code, err.Error())
 			return nil
 		}
 		return err
@@ -174,6 +174,10 @@ func (s served) reading(w http.ResponseWriter, r *http.Request, from server.From
 	if err != nil {
 		return err
 	}
+	// A client waiting for the message to end counts as attached, as the API counts its own delivery waits.
+	if wait > 0 {
+		defer api.Attend(r)()
+	}
 	found, err := s.verbs.Message(r.Context(), from, r.PathValue("id"), wait)
 	if err != nil {
 		return err
@@ -187,10 +191,8 @@ func (s served) stopping(w http.ResponseWriter, r *http.Request, from server.Fro
 	var body struct {
 		Why string `json:"why"`
 	}
-	if r.ContentLength != 0 {
-		if err := api.Decode(w, r, &body); err != nil {
-			return err
-		}
+	if err := api.Optional(w, r, &body); err != nil {
+		return err
 	}
 	stopped, err := s.verbs.Stop(r.Context(), from, r.PathValue("id"), strings.TrimSpace(body.Why))
 	if err != nil {
@@ -207,6 +209,10 @@ func (s served) sending(w http.ResponseWriter, r *http.Request, from server.From
 		return err
 	}
 	body.Wait = min(max(body.Wait, 0), mostWait)
+	// A sender waiting for the message to end counts as attached, as the API counts its own delivery waits.
+	if body.Wait > 0 {
+		defer api.Attend(r)()
+	}
 	var d mail.Delivery
 	var replayed bool
 	var err error

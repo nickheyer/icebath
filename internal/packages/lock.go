@@ -122,14 +122,15 @@ type StaleError struct{ Message string }
 
 func (e *StaleError) Error() string { return e.Message }
 
-// lockDocument acquires an exclusive cross-process file lock for a state JSON document.
-func lockDocument(path string) (func(), error) {
-	return fsx.Lock(context.Background(), filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock"), -1)
+// lockDocument acquires an exclusive cross-process file lock for a state JSON document, waiting for it until ctx ends.
+func lockDocument(ctx context.Context, path string) (func(), error) {
+	return fsx.Lock(ctx, filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock"), -1)
 }
 
-// save writes modified pins to lock.json under a file lock, failing with StaleError on concurrent edits.
+// save writes modified pins to lock.json under a file lock, failing with StaleError on concurrent edits. Every holder of that lock
+// keeps it only while it reads and writes the file, so the wait is short and ignores the end of the run.
 func (l *lockfile) save() error {
-	release, err := lockDocument(l.path)
+	release, err := lockDocument(context.Background(), l.path)
 	if err != nil {
 		return err
 	}

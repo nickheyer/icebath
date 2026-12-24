@@ -350,7 +350,8 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request, cfg *config.C
 		return err
 	}
 	query := r.URL.Query()
-	limit, offset := counted(r, "limit", 50, 200), counted(r, "offset", 0, 1_000_000)
+	// The store reads a limit of 0 as no limit at all, so a page holds at least one session.
+	limit, offset := max(counted(r, "limit", 50, 200), 1), counted(r, "offset", 0, 1_000_000)
 	title := strings.TrimSpace(query.Get("title"))
 	filter := &sessionsv1.Filter{Limit: int32(limit), Offset: int32(offset), Source: strings.TrimSpace(query.Get("source")),
 		UserId:  strings.TrimSpace(query.Get("user_id")),
@@ -395,10 +396,8 @@ func lazyRegexp(expr string) func() *regexp.Regexp {
 // createSession creates a session in the profile using optional id, title, directory, model, and system prompt fields.
 func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body map[string]json.RawMessage
-	if r.ContentLength != 0 {
-		if err := Decode(w, r, &body); err != nil {
-			return err
-		}
+	if err := Optional(w, r, &body); err != nil {
+		return err
 	}
 	// Parse optional string fields strictly as JSON strings.
 	text := func(name, code string) (string, error) {
@@ -413,15 +412,16 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 		}
 		return value, nil
 	}
+	// The fields are read in a fixed order, so a request with two malformed fields always hears about the same one.
 	fields := map[string]string{}
-	for name, code := range map[string]string{"id": "invalid_session_id", "session_id": "invalid_session_id", "title": "invalid_title",
-		"system_prompt": "invalid_system_prompt", "directory": "invalid_directory", "model": "invalid_model", "provider": "invalid_provider",
-		"user_id": "invalid_user_id"} {
-		value, err := text(name, code)
+	for _, field := range []struct{ name, code string }{{"id", "invalid_session_id"}, {"session_id", "invalid_session_id"},
+		{"title", "invalid_title"}, {"system_prompt", "invalid_system_prompt"}, {"directory", "invalid_directory"}, {"model", "invalid_model"},
+		{"provider", "invalid_provider"}, {"user_id", "invalid_user_id"}} {
+		value, err := text(field.name, field.code)
 		if err != nil {
 			return err
 		}
-		fields[name] = strings.TrimSpace(value)
+		fields[field.name] = strings.TrimSpace(value)
 	}
 	store, err := a.runner.Store(cfg)
 	if err != nil {
@@ -441,7 +441,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	}
 	title, err := sessions.SanitizeTitle(fields["title"])
 	if err != nil {
-		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Message: err.Error()}
+		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title", Message: err.Error()}
 	}
 	// A create titled as the Bot Session without an id is a peer's create-if-missing: the bots plugin answers it with the Bot Session.
 	if id == "" {
@@ -449,14 +449,13 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 			return err
 		}
 	}
+	// The folder is checked before anything is made, with the rules SessionService.Create and /v1/runs apply to a new folder (API.folder).
+	dir, err := a.folder(cfg, fields["directory"])
+	if err != nil {
+		return err
+	}
 	if title != "" {
 		if title, err = store.NextTitle(ctx, cfg.Profile(), title); err != nil {
-			return err
-		}
-	}
-	dir := fields["directory"]
-	if dir == "" {
-		if dir, err = a.sessions.Folder(cfg); err != nil {
 			return err
 		}
 	}
@@ -1006,10 +1005,8 @@ func (a *API) forkSession(w http.ResponseWriter, r *http.Request, cfg *config.Co
 		Revision   *int64 `json:"expected_revision"`
 		Generation *int64 `json:"expected_generation"`
 	}
-	if r.ContentLength != 0 {
-		if err := Decode(w, r, &body); err != nil {
-			return err
-		}
+	if err := Optional(w, r, &body); err != nil {
+		return err
 	}
 	fenced := fences{request: strings.TrimSpace(body.Request), revision: body.Revision, generation: body.Generation}
 	if err := fenced.check(); err != nil {
@@ -1075,12 +1072,14 @@ func (a *API) sessionAsk(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), session.GetModel(), modelName(cfg))
 	route := a.route(cfg, body.Model, body.Provider, true)
+	// The Bot Session refuses what the request itself sets beyond its message, before the session's lock and prompt fill in.
+	refusable := botFields(route, strs.Filled(body.System, body.Instructions), tuning, false, false)
 	held := a.held(session)
 	tuning.effort = strs.Filled(tuning.effort, route.Effort, held.Effort)
 	tuning.speed = strs.Filled(tuning.speed, route.Speed, held.Speed)
 	ask := asking{session: session.GetId(), text: strs.Filled(strings.TrimSpace(read.text), lookAt), media: read.media,
 		system: strings.TrimSpace(strs.Filled(body.System, body.Instructions, sessionPrompt(session))),
-		route:  route, model: model, tuning: tuning, author: author, pinned: held.Provider != "" || held.Model != ""}
+		route:  route, model: model, tuning: tuning, author: author, pinned: held.Provider != "" || held.Model != "", botless: refusable}
 	return session, ask, strings.TrimSpace(read.text), nil
 }
 

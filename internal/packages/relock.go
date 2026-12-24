@@ -101,7 +101,7 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 	}
 	defer os.RemoveAll(scratch)
 	path := h.extrasPath()
-	release, err := lockDocument(path)
+	release, err := lockDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -164,10 +164,11 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 	return moved, nil
 }
 
-// resetExtra removes a user override from extras.json if present for the built-in Python version.
-func (h *Packages) resetExtra(name string) (bool, error) {
+// resetExtra removes a user override from extras.json if present for the built-in Python version. A relock holds the file's lock while
+// it resolves, so the wait for that lock ends when ctx ends.
+func (h *Packages) resetExtra(ctx context.Context, name string) (bool, error) {
 	path := h.extrasPath()
-	release, err := lockDocument(path)
+	release, err := lockDocument(ctx, path)
 	if err != nil {
 		return false, err
 	}

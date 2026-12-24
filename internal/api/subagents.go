@@ -92,7 +92,7 @@ func (a *API) subagentEvent(ctx context.Context, cfg *config.Config, event hooks
 	var following []*tracked
 	for _, run := range a.live {
 		run.mu.Lock()
-		if run.profile == cfg.Profile() && run.session == root && run.recorded && !run.ended && run.status != runQueued {
+		if run.profile == cfg.Profile() && run.session == root && !run.ended && run.status != runQueued {
 			following = append(following, run)
 		}
 		run.mu.Unlock()

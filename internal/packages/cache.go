@@ -184,13 +184,14 @@ func torn(path string, header *regexp.Regexp) bool {
 	return empty || !seen
 }
 
-// removeCorrupt deletes corrupt unpacked cache entries for names while holding the uv cache lock.
-func removeCorrupt(cache string, names []string) error {
+// removeCorrupt deletes corrupt unpacked cache entries for names while holding the uv cache lock. It waits at most 10 seconds for that
+// lock, and no longer than ctx lasts.
+func removeCorrupt(ctx context.Context, cache string, names []string) error {
 	archive := archiveRoot(cache)
 	if len(names) == 0 || runtime.GOOS == "windows" || archive == "" {
 		return nil
 	}
-	release, err := fsx.Lock(context.Background(), filepath.Join(cache, ".lock"), 10*time.Second)
+	release, err := fsx.Lock(ctx, filepath.Join(cache, ".lock"), 10*time.Second)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		return nil
 	}

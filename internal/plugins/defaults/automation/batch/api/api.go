@@ -9,6 +9,7 @@ import (
 	"github.com/lotekrelay/icebath/v2/internal/api"
 	"github.com/lotekrelay/icebath/v2/internal/config"
 	"github.com/lotekrelay/icebath/v2/internal/plugins/defaults/automation/batch/server"
+	"github.com/lotekrelay/icebath/v2/internal/tools"
 )
 
 // Register exposes batch HTTP API endpoints to list, start, inspect, stop, continue, or remove batches, and run /batch commands.
@@ -61,7 +62,7 @@ func refused(w http.ResponseWriter, err error) error {
 	case server.Conflicts(err):
 		status = http.StatusConflict
 	}
-	api.Write(w, status, map[string]any{"error": err.Error()})
+	api.Refuse(w, status, "", err.Error())
 	return nil
 }
 
@@ -81,6 +82,10 @@ func (h routes) start(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	if err := api.Decode(w, r, &o); err != nil {
 		return err
 	}
+	// started_by and started_in give the chat sender and the chat session a batch started from a chat app answers to (Options.By and
+	// Options.Asked), which only /batch run from that chat sets. A batch started over the HTTP API belongs to the profile owner, like a
+	// batch BatchService.Start starts, so a request body cannot pin its rows on a chat sender or bind them to a chat session.
+	o.By, o.Asked = tools.Author{}, ""
 	if strings.TrimSpace(o.Name) == "" {
 		o.Name = h.batches.Unused(cfg, strings.TrimSuffix(lastPart(o.Dataset), ".jsonl"))
 	}

@@ -38,7 +38,7 @@ func refuse(w http.ResponseWriter, status int, code string, err error) error {
 	if _, missing := errors.AsType[*meet.Missing](err); missing {
 		status, code = http.StatusNotFound, meet.CodeNoCall
 	}
-	api.Write(w, status, map[string]any{"error": map[string]any{"message": err.Error(), "code": code}})
+	api.Refuse(w, status, code, err.Error())
 	return nil
 }
 
@@ -79,7 +79,9 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	if calls == nil {
 		calls = []meet.Status{}
 	}
-	api.Write(w, http.StatusOK, meet.Answer{Calls: calls})
+	// The answer is the list of calls, also when it is empty, without the zero call status that meet.Answer would write. meet.Answer
+	// also leaves out an empty list.
+	api.Write(w, http.StatusOK, map[string]any{"calls": calls})
 	return nil
 }
 
@@ -126,17 +128,16 @@ func (s served) saying(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	if err != nil {
 		return refuse(w, http.StatusConflict, "refused", err)
 	}
-	api.Write(w, http.StatusOK, meet.Answer{Said: said})
+	// The answer is the sentence SayAt returns, without the zero call status that meet.Answer would write.
+	api.Write(w, http.StatusOK, map[string]any{"said": said})
 	return nil
 }
 
 // leaving instructs the bot to leave the profile's active call.
 func (s served) leaving(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
-	if r.ContentLength > 0 {
-		var ignored map[string]any
-		if err := api.Decode(w, r, &ignored); err != nil {
-			return err
-		}
+	var ignored map[string]any
+	if err := api.Optional(w, r, &ignored); err != nil {
+		return err
 	}
 	told, err := s.calls.LeaveAt(r.Context(), cfg, "")
 	if err != nil {

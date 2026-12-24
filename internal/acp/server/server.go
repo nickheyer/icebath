@@ -128,7 +128,20 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "Requests from external web origins are forbidden.")
 		return
 	case !websocket.IsWebSocketUpgrade(r):
-		refuse(http.StatusUpgradeRequired, "This endpoint uses the Agent Client Protocol over WebSocket, one message per frame.")
+		if r.ProtoMajor == 1 {
+			// RFC 9110 wants a 426 to carry Upgrade with the protocol that the endpoint speaks, and wants a sender of Upgrade to list upgrade
+			// in Connection so that proxies drop the field (sections 7.8 and 15.5.22). The HTTP server swaps a Connection field without close
+			// for close when the request closes its connection, so the answer to such a request lists both. HTTP/2 carries neither field and
+			// never upgrades a connection, so an HTTP/2 answer gives the protocol in its sentence.
+			w.Header().Set("Upgrade", "websocket")
+			connection := "Upgrade"
+			if r.Close {
+				connection = "Upgrade, close"
+			}
+			w.Header().Set("Connection", connection)
+		}
+		refuse(http.StatusUpgradeRequired, "This endpoint uses the Agent Client Protocol over WebSocket, one message per frame. Open "+
+			"it as a WebSocket over HTTP/1.1.")
 		return
 	}
 	s.mu.Lock()
@@ -162,4 +175,17 @@ func (s *service) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handl
 	for _, prefix := range []string{"", "/p/{profile}"} {
 		mux.Handle("GET "+prefix+"/acp", keyed(http.HandlerFunc(s.serve)))
 	}
+	// Another method on /acp gets the HTTP API's 405, which the API gives on /p/<profile>/acp, without authentication. It never reaches
+	// the Connect routes, which ask for the server password.
+	mux.HandleFunc("/acp", unallowed)
+}
+
+// unallowed answers a request to /acp with a method other than GET, in the form of the HTTP API's 405: the Allow field and the JSON error
+// with the code method_not_allowed.
+func unallowed(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Allow", http.MethodGet)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusMethodNotAllowed)
+	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": r.URL.Path + " requires GET, not " + r.Method + ".",
+		"type": "invalid_request_error", "param": nil, "code": "method_not_allowed"}})
 }

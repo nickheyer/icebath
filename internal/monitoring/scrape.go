@@ -11,7 +11,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/rs/zerolog/log"
+
 	monitoringconfig "github.com/lotekrelay/icebath/v2/internal/monitoring/config"
+	"github.com/lotekrelay/icebath/v2/internal/remote"
+	serverconfig "github.com/lotekrelay/icebath/v2/internal/server/config"
 	"github.com/lotekrelay/icebath/v2/pkg/httpx"
 	"github.com/lotekrelay/icebath/v2/pkg/strs"
 )
@@ -154,7 +158,10 @@ func (m *Monitoring) Admits(r *http.Request) (bool, int, string) {
 	}
 	token, err := m.Token()
 	if err != nil {
-		return false, http.StatusServiceUnavailable, "Failed to save the /metrics token: " + err.Error() + "."
+		// The save error can name paths on this computer, so it goes to the server's log, never to the caller, which has proven nothing yet.
+		log.Warn().Err(err).Msg("The /metrics token could not be saved, so /metrics refuses requests that need it")
+		return false, http.StatusServiceUnavailable, "The /metrics token could not be saved, so /metrics refuses requests that need it. " +
+			"Check the server's log for why, or set " + monitoringconfig.TokenVariable + " where the server starts."
 	}
 	if len(token) < tokenLength {
 		return false, http.StatusUnauthorized, "The /metrics token is shorter than " + strconv.Itoa(tokenLength) + " characters, so all " +
@@ -171,13 +178,45 @@ func (m *Monitoring) Admits(r *http.Request) (bool, int, string) {
 	return true, 0, ""
 }
 
-// local reports whether remote is a loopback address.
-func local(remote string) bool {
-	host, _, err := net.SplitHostPort(remote)
+// local reports whether address is a loopback address.
+func local(address string) bool {
+	host, _, err := net.SplitHostPort(address)
 	if err != nil {
-		host = remote
+		host = address
 	}
 	return httpx.Loopback(host)
+}
+
+// ScrapeAt returns the /metrics URL a Prometheus scraper reads on a server that listens at listen, and "" while the server listens on no
+// address. With server.public_url set, the URL lies under it. Without it, a server on every interface is reached at an address on this
+// computer's network interfaces that other computers reach, or at loopback when no other computer reaches this one, and any other server
+// at its listening address.
+func (m *Monitoring) ScrapeAt(listen string) string {
+	if listen == "" {
+		return ""
+	}
+	// A scrape URL needs neither the configured address nor the password, which Link uses only for the connection link and its problem
+	// sentence.
+	public := strings.TrimSpace(m.config.GetString(serverconfig.PublicURL))
+	linked := remote.Link(public, listen, "", "")
+	if linked.Address == "" && public != "" {
+		// An invalid server.public_url leaves the choice to the listening address.
+		linked = remote.Link("", listen, "", "")
+	}
+	if linked.Address != "" {
+		return strings.TrimRight(linked.Address, "/") + ScrapePath
+	}
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "http://" + listen + ScrapePath
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+		if ip != nil && ip.To4() == nil {
+			host = "::1"
+		}
+	}
+	return "http://" + net.JoinHostPort(host, port) + ScrapePath
 }
 
 // Serve handles HTTP GET and HEAD requests for /metrics.

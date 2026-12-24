@@ -228,6 +228,19 @@ func (a *API) attend() func() {
 	}
 }
 
+// servingKey carries the API that answers a request, so Attend counts a waiting client in that API.
+type servingKey struct{}
+
+// Attend counts a client that a registrant's route keeps waiting, on a stream or for a reply, as attached until the function it returns
+// is called, as the API counts its own streams and turns. The server then neither ends nor suspends itself for idleness while the client
+// waits (Attached). Outside the API's routes it counts nothing.
+func Attend(r *http.Request) (release func()) {
+	if a, ok := r.Context().Value(servingKey{}).(*API); ok {
+		return a.attend()
+	}
+	return func() {}
+}
+
 // Attached counts active API requests, open streams, delivery waits, and detached runs, and reports the last time any were active.
 func (a *API) Attached() (int, time.Time) {
 	a.mu.Lock()
@@ -238,6 +251,12 @@ func (a *API) Attached() (int, time.Time) {
 		return active, time.Now()
 	}
 	return 0, last
+}
+
+// Served counts the routes Mount serves under each prefix: the built-in routes and the registrants' routes, deduplicated by method and
+// path.
+func (a *API) Served() int {
+	return len(a.routes())
 }
 
 // routes returns built-in and registrant routes deduplicated by method and path, keeping the first match.
@@ -254,8 +273,14 @@ func (a *API) routes() []Route {
 	return out
 }
 
-// URL prefixes handled by the API for CORS preflight and JSON 404/405 responses.
-var places = []string{"/v1/", "/api/", "/p/", "/health", "/health/"}
+// URL prefixes handled by the API for CORS preflight and JSON 404/405 responses. Three disjoint patterns claim the paths under /p/: /p/
+// itself, /p/{profile}, and everything below /p/{profile}/. A preflight or an unknown path under a profile then answers with that
+// profile's api.cors_origins, like that profile's own routes. A single pattern over all of /p/ has no profile wildcard, and an OPTIONS
+// pattern over all of /p/ would conflict with the methodless patterns below it.
+var places = []string{"/v1/", "/api/", "/p/{$}", "/p/{profile}", "/p/{profile}/", "/health", "/health/"}
+
+// Methods the JSON 405 answer offers in Allow, in the order it lists them: every method the API's routes use.
+var probed = []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 
 // Mount registers all API routes under the default and /p/{profile} prefixes, applying keyed auth to non-open routes.
 func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
@@ -275,7 +300,7 @@ func (a *API) Mount(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	// Return structured JSON 404/405 responses for unmatched API paths instead of falling through to auth or plain-text handlers.
 	missed := a.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var allowed []string
-		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		for _, method := range probed {
 			probe := r.Clone(r.Context())
 			probe.Method = method
 			if _, pattern := mux.Handler(probe); strings.HasPrefix(pattern, method+" ") {
@@ -333,7 +358,8 @@ func (a *API) answer(handle Handler) http.Handler {
 				" has the HTTP API disabled. Enable it in /settings api."}
 		}
 		if err == nil {
-			err = handle(w, r, cfg)
+			// The handler's request carries the API, so a registrant's route that keeps its client waiting counts it (Attend, Feed).
+			err = handle(w, r.WithContext(context.WithValue(r.Context(), servingKey{}, a)), cfg)
 		}
 		if err != nil {
 			fail(w, err)

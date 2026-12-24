@@ -6,6 +6,7 @@ import (
 
 	"github.com/lotekrelay/icebath/v2/internal/config"
 	"github.com/lotekrelay/icebath/v2/internal/packages"
+	packagesserver "github.com/lotekrelay/icebath/v2/internal/packages/server"
 	"github.com/lotekrelay/icebath/v2/internal/security"
 	"github.com/lotekrelay/icebath/v2/pkg/fsx"
 )
@@ -37,7 +38,9 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 		component.Fix = "Update " + what + " with " + slash + "."
 		component.Slash = slash
 		component.Repairs = "Updates " + what + " to the newest versions."
-		component.Repair = func(ctx context.Context) (string, error) {
+		// An update moves pins that every profile on this computer uses, so a connection held to one profile is refused this repair, like
+		// PackageService.Update.
+		component.Repair = packagesserver.HeldWide(func(ctx context.Context) (string, error) {
 			if ok, err := c.packages.Update(ctx, cfg, names, nil); err != nil || !ok {
 				if err == nil {
 					err = fmt.Errorf("Updating %s did not finish. /programs history says why.", what)
@@ -45,7 +48,7 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 				return "", err
 			}
 			return "Updated " + what + ".", nil
-		}
+		})
 		out = append(out, component)
 	}
 	return out, err
