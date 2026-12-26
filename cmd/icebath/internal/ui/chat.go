@@ -41,6 +41,8 @@ type chatProps struct {
 	showRight          bool
 	initialInspTab     string // "info", "tasks", "snaps", "procs", "widgets"
 	inspTabSeq         uint64
+	onInspTabChange    func(string)
+	draftsRef          *m.Ref[map[string]string]
 	narrowModal        string // "", "sidebar", "inspector"
 	onCloseNarrowModal func()
 	onRequestDelete    func(id, title string)
@@ -72,6 +74,12 @@ const (
 	itemExhausted
 )
 
+type helpCmdEntry struct {
+	Title string
+	Sub   string
+	Text  string
+}
+
 type chatItem struct {
 	Key         string
 	Kind        chatItemKind
@@ -82,6 +90,8 @@ type chatItem struct {
 	NoBottomGap bool
 	HasDivider  bool
 	IsLast      bool
+	HelpMaxCmdW int
+	HelpGroup   []helpCmdEntry
 	Call        *sessionsv1.ToolCall
 	Result      *sessionsv1.Message
 	Progress    *agentv1.Progress
@@ -111,6 +121,22 @@ type acItem struct {
 	TakesArg bool
 }
 
+type acResult struct {
+	kind      string
+	from      int
+	items     []acItem
+	forPrefix string
+	idx       int
+}
+
+type tailModalState struct {
+	open        bool
+	title       string
+	text        string
+	childSessID string
+	loading     bool
+}
+
 type slashCmdMeta struct {
 	needsArg bool
 	takesArg bool
@@ -124,6 +150,17 @@ type diffPreviewLine struct {
 type widgetKeyAction struct {
 	Label string
 	Key   *protocolv1.Key
+}
+
+type denyReasonDraft struct {
+	id   string
+	text string
+}
+
+type questionInputDraft struct {
+	key   string
+	text  string
+	multi map[string]bool
 }
 
 var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
@@ -150,7 +187,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	centerW = max(24, centerW)
 	vpRightPad := L.PaneX
 	if p.showRight {
-		vpRightPad = 0
+		vpRightPad = 1
 	}
 	vpScrollGap := L.ScrollGap
 	if L.PaneX >= 2 {
@@ -168,55 +205,167 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	slashCmds := m.UseStore(c, p.app.SlashCmds)
 	voice := m.UseStore(c, p.app.Voice)
 
-	draft, setDraft := m.UseState(c, "")
-	caretByte, setCaretByte := m.UseState(c, 0)
-	composerFocused, setComposerFocused := m.UseState(c, true)
-	denyReason, setDenyReason := m.UseState(c, "")
-	questionInput, setQuestionInput := m.UseState(c, "")
-	qMultiSel, setQMultiSel := m.UseState(c, map[string]bool{})
+	hasOpenQuestion := hasActiveOpenQuestion(active)
+	uiModalOpen := useAnyUIModalOpen(c)
+	stackedUIModal := m.UseStoreSelect(c, activeModalStore, func(n int32) bool { return n > 1 })
+	topSeq := useTopModalSeq(c)
+	narrowInspSeqRef := m.UseRef(c, int64(0))
+	vpRangeRef := m.UseRef(c, chatVPRange{})
+	lastProfileSwitchSeqRef := m.UseRef(c, link.ProfileSwitchSeq)
+	localDraftsRef := m.UseRef(c, map[string]string{})
+	draftsRef := p.draftsRef
+	if draftsRef == nil {
+		draftsRef = localDraftsRef
+	}
+	initDraft := ""
+	if draftsRef.Current != nil {
+		initDraft = draftsRef.Current[active.ID]
+	}
+	draft, setDraft := m.UseState(c, initDraft)
+	caretByte, setCaretByte := m.UseState(c, len(initDraft))
+	composerFocused, setComposerFocused := m.UseState(c, !uiModalOpen && p.narrowModal == "" && !hasOpenQuestion)
+	denyDraft, updateDenyDraft := m.UseUpdater(c, denyReasonDraft{})
+	qDraft, updateQDraft := m.UseUpdater(c, questionInputDraft{})
 	expandedTools, setExpandedTools := m.UseState(c, map[string]bool{})
 	expandedReas, setExpandedReas := m.UseState(c, map[string]bool{})
+	expandedRev, bumpExpandedRev := m.UseUpdater(c, uint64(0))
 	inspTab, setInspTab := m.UseState(c, cmp.Or(p.initialInspTab, "info"))
-	checkpoints, setCheckpoints := m.UseState(c, []*checkpointsv1.Checkpoint(nil))
+	checkpoints, updateCheckpoints := m.UseUpdater(c, []*checkpointsv1.Checkpoint(nil))
+	setCheckpoints := func(next []*checkpointsv1.Checkpoint) {
+		updateCheckpoints(func([]*checkpointsv1.Checkpoint) []*checkpointsv1.Checkpoint { return next })
+	}
 	cpReloadSeq, setCpReloadSeq := m.UseUpdater(c, uint64(0))
 	confirmRestoreHash, setConfirmRestoreHash := m.UseState(c, "")
 	confirmRestoreShort, setConfirmRestoreShort := m.UseState(c, "")
 	confirmRestoreReason, setConfirmRestoreReason := m.UseState(c, "")
-	restoringHash, setRestoringHash := m.UseState(c, "")
-	promptSize, setPromptSize := m.UseState(c, (*promptv1.SizeResponse)(nil))
-	subagentsPaused, setSubagentsPaused := m.UseState(c, false)
+	restoringHash, updateRestoringHash := m.UseUpdater(c, "")
+	setRestoringHash := func(next string) {
+		updateRestoringHash(func(string) string { return next })
+	}
+	restoreSeqRef := m.UseRef(c, &atomic.Uint64{})
+	promptSize, updatePromptSize := m.UseUpdater(c, (*promptv1.SizeResponse)(nil))
+	setPromptSize := func(next *promptv1.SizeResponse) {
+		updatePromptSize(func(*promptv1.SizeResponse) *promptv1.SizeResponse { return next })
+	}
+	subagentsPaused, updateSubagentsPaused := m.UseUpdater(c, false)
+	setSubagentsPaused := func(next bool) {
+		updateSubagentsPaused(func(bool) bool { return next })
+	}
 	steerSubID, setSteerSubID := m.UseState(c, "")
 	steerSubText, setSteerSubText := m.UseState(c, "")
-	tailOpen, setTailOpen := m.UseState(c, false)
-	tailTitle, setTailTitle := m.UseState(c, "")
-	tailText, setTailText := m.UseState(c, "")
-	tailChildSessID, setTailChildSessID := m.UseState(c, "")
-	tailLoading, setTailLoading := m.UseState(c, false)
+	steerInputFocused, setSteerInputFocused := m.UseState(c, false)
+	focusedWidgetKey, updateFocusedWidgetKey := m.UseUpdater(c, "")
+	setWidgetFocused := func(key string, focused bool) {
+		updateFocusedWidgetKey(func(cur string) string {
+			if focused {
+				return key
+			}
+			if cur == key {
+				return ""
+			}
+			return cur
+		})
+	}
+	tail, updateTail := m.UseUpdater(c, tailModalState{})
+	setTail := func(next tailModalState) {
+		updateTail(func(tailModalState) tailModalState { return next })
+	}
+	tailFocusBtn, setTailFocusBtn := m.UseState(c, "")
 	tailSeqRef := m.UseRef(c, &atomic.Uint64{})
+	tailSubIDRef := m.UseRef(c, "")
 	modelDialogOpen, setModelDialogOpen := m.UseState(c, false)
+	mgScrollFocused, setMgScrollFocused := m.UseState(c, false)
+	restoreScrollFocused, setRestoreScrollFocused := m.UseState(c, false)
+	modelErrScrollFocused, setModelErrScrollFocused := m.UseState(c, false)
+	modelEmptyScrollFocused, setModelEmptyScrollFocused := m.UseState(c, false)
 	modelFilter, setModelFilter := m.UseState(c, "")
 	modelFilterFocused, setModelFilterFocused := m.UseState(c, true)
-	modelSelIdx, setModelSelIdx := m.UseState(c, 0)
-	modelLoading, setModelLoading := m.UseState(c, false)
-	modelErr, setModelErr := m.UseState(c, "")
-	modelList, setModelList := m.UseState(c, []modelEntry(nil))
+	modelClearFocused, setModelClearFocused := m.UseState(c, false)
+	modelEffortFocused, setModelEffortFocused := m.UseState(c, false)
+	modelManageFocused, setModelManageFocused := m.UseState(c, false)
+	modelSelIdx, updateModelSelIdx := m.UseUpdater(c, 0)
+	setModelSelIdx := func(next int) {
+		updateModelSelIdx(func(int) int { return next })
+	}
+	modelLoad, updateModelLoad := m.UseUpdater(c, modelPickerLoadState{})
+	modelLoading := modelLoad.loading
+	modelErr := modelLoad.err
+	modelList := modelLoad.list
+	setModelLoading := func(loading bool) {
+		updateModelLoad(func(cur modelPickerLoadState) modelPickerLoadState {
+			cur.loading = loading
+			return cur
+		})
+	}
+	setModelErr := func(errMsg string) {
+		updateModelLoad(func(cur modelPickerLoadState) modelPickerLoadState {
+			cur.err = errMsg
+			return cur
+		})
+	}
+	setModelList := func(list []modelEntry) {
+		updateModelLoad(func(cur modelPickerLoadState) modelPickerLoadState {
+			cur.list = list
+			return cur
+		})
+	}
 	atBottom, setAtBottom := m.UseState(c, true)
 	renameID, setRenameID := m.UseState(c, "")
 	renameDraft, setRenameDraft := m.UseState(c, "")
+	renameInitialTitle, setRenameInitialTitle := m.UseState(c, "")
+	renameCancelFocused, setRenameCancelFocused := m.UseState(c, false)
 	narrowSideIdx, setNarrowSideIdx := m.UseState(c, 0)
+	narrowSideSelID, setNarrowSideSelID := m.UseState(c, "")
+	narrowSideSearchFocused, setNarrowSideSearchFocused := m.UseState(c, true)
+	narrowSideFocusKind, updateNarrowSideFocusKind := m.UseUpdater(c, "")
+	setNarrowSideAction := func(kind string) {
+		updateNarrowSideFocusKind(func(string) string { return kind })
+	}
+	clearNarrowSideAction := func(kind string) {
+		updateNarrowSideFocusKind(func(cur string) string {
+			if cur == kind {
+				return ""
+			}
+			return cur
+		})
+	}
 
 	// Sidebar session search state.
 	sessQuery, setSessQuery := m.UseState(c, "")
-	searchHits, setSearchHits := m.UseState(c, []*sessionsv1.Hit(nil))
+	searchHits, updateSearchHits := m.UseUpdater(c, []*sessionsv1.Hit(nil))
+	setSearchHits := func(next []*sessionsv1.Hit) {
+		updateSearchHits(func([]*sessionsv1.Hit) []*sessionsv1.Hit { return next })
+	}
 	searchSeqRef := m.UseRef(c, &atomic.Uint64{})
 
 	// Autocomplete popup state for '/' slash commands and '@' references.
-	acKind, setAcKind := m.UseState(c, "")
-	acFrom, setAcFrom := m.UseState(c, 0)
-	acItems, setAcItems := m.UseState(c, []acItem(nil))
-	acIdx, setAcIdx := m.UseState(c, 0)
-	acDismissed, setAcDismissed := m.UseState(c, "")
+	ac, updateAc := m.UseUpdater(c, acResult{idx: -1})
+	acDismissedRef := m.UseRef(c, "")
+	acDismissSeq, bumpAcDismissSeq := m.UseUpdater(c, uint64(0))
+	setAcDismissed := func(prefix string) {
+		if acDismissedRef.Current == prefix {
+			return
+		}
+		acDismissedRef.Current = prefix
+		if prefix != "" {
+			bumpAcDismissSeq(func(n uint64) uint64 { return n + 1 })
+		}
+	}
 	acSeqRef := m.UseRef(c, &atomic.Uint64{})
+	acTopRef := m.UseRef(c, 0)
+	setAc := func(next acResult) {
+		updateAc(func(acResult) acResult { return next })
+	}
+	setAcIdx := func(next int) {
+		updateAc(func(cur acResult) acResult {
+			cur.idx = next
+			return cur
+		})
+	}
+	clearAc := func() {
+		acSeqRef.Current.Add(1)
+		setAc(acResult{idx: -1})
+	}
 
 	composerRef := m.UseRef(c, (*m.TextAreaHandle)(nil))
 	vpRef := m.UseRef(c, (*m.ViewportHandle)(nil))
@@ -226,13 +375,16 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	lastEndItemRef := m.UseRef(c, -1)
 	atBottomRef := m.UseRef(c, true)
 	atBottomRef.Current = atBottom
-	prevDimsRef := m.UseRef(c, [2]int{winW, winH})
+	preLayoutAtBottomRef := m.UseRef(c, true)
+	preLayoutAtBottomRef.Current = atBottom
+	prevDimsRef := m.UseRef(c, [4]int{winW, winH, centerW, -1})
 	draftRef := m.UseRef(c, draft)
 	draftRef.Current = draft
+	committedDraftRef := m.UseRef(c, draft)
 	caretByteRef := m.UseRef(c, caretByte)
 	caretByteRef.Current = caretByte
 	pendingCaretRef := m.UseRef(c, -1)
-	draftsRef := m.UseRef(c, map[string]string{})
+	pendingSetCaretRef := m.UseRef(c, -1)
 	lastSessRef := m.UseRef(c, active.ID)
 	lastNewRevRef := m.UseRef(c, active.NewSessionRev)
 	lastManualSwitchSeqRef := m.UseRef(c, active.ManualSwitchSeq)
@@ -243,32 +395,158 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	lastOpenModelSeqRef := m.UseRef(c, uint64(0))
 	cpSeqRef := m.UseRef(c, &atomic.Uint64{})
 	lastCpSessRef := m.UseRef(c, active.ID)
+	lastCpProfileSwitchSeqRef := m.UseRef(c, link.ProfileSwitchSeq)
 	modelSeqRef := m.UseRef(c, &atomic.Uint64{})
-	modelFilterRef := m.UseRef(c, modelFilter)
-	modelFilterRef.Current = modelFilter
-	narrowInspEmptyRef := m.UseRef(c, false)
+	modelGuardSeqRef := m.UseRef(c, &atomic.Uint64{})
+	knownProvidersRef := m.UseRef(c, &atomic.Pointer[map[string]struct{}]{})
+	mountedChatRef := m.UseRef(c, &atomic.Bool{})
+	mountedChatRef.Current.Store(true)
+	modelGuard, updateModelGuard := m.UseUpdater(c, (*chatModelGuardConfirm)(nil))
+	lastModelLinkRevRef := m.UseRef(c, link.Revision)
+	lastModelProfileRef := m.UseRef(c, link.Profile)
+	modelFilterRef := m.UseRef(c, &atomic.Pointer[string]{})
+	modelUserMovedRef := m.UseRef(c, &atomic.Bool{})
+	mfVal := modelFilter
+	modelFilterRef.Current.Store(&mfVal)
+	modelDialogOpenRef := m.UseRef(c, modelDialogOpen)
+	modelDialogOpenRef.Current = modelDialogOpen
+	closeModelPicker := func() {
+		modelSeqRef.Current.Add(1)
+		modelDialogOpenRef.Current = false
+		setModelDialogOpen(false)
+		setModelClearFocused(false)
+		setModelEffortFocused(false)
+		setModelManageFocused(false)
+		setModelErrScrollFocused(false)
+		setModelEmptyScrollFocused(false)
+		setModelLoading(false)
+		setModelErr("")
+	}
+	narrowInspStaticRef := m.UseRef(c, false)
+	pendingWidgetFocusRef := m.UseRef(c, "")
 	promptSeqRef := m.UseRef(c, &atomic.Uint64{})
+	lastPromptDirRef := m.UseRef(c, "")
+	lastPromptProfileRef := m.UseRef(c, link.Profile)
+	lastPromptRevRef := m.UseRef(c, link.Revision)
+	lastPromptProfileSwitchSeqRef := m.UseRef(c, link.ProfileSwitchSeq)
 	subagentSeqRef := m.UseRef(c, &atomic.Uint64{})
+	pauseReqSeqRef := m.UseRef(c, &atomic.Uint64{})
+	subagentsPausedConfirmedRef := m.UseRef(c, &atomic.Bool{})
 
-	// Restore keyboard focus to the chat composer whenever a Chat modal or narrow drawer closes.
-	anyChatModalOpen := modelDialogOpen || renameID != "" || confirmRestoreHash != "" || tailOpen || p.narrowModal != ""
+	openQMountedRef := m.UseRef(c, &atomic.Bool{})
+	focusComposer := func() {
+		if !anyUIModalOpen() && appHandle.SetFocus != nil {
+			appHandle.SetFocus("chat-composer")
+		}
+	}
+	focusPrimaryInput := func() {
+		if !anyUIModalOpen() && appHandle.SetFocus != nil {
+			if openQMountedRef.Current.Load() {
+				appHandle.SetFocus("q-input")
+			} else {
+				appHandle.SetFocus("chat-composer")
+			}
+		}
+	}
+
+	// Restore keyboard focus to the active clarifying question input or chat composer
+	// whenever a Chat modal or narrow drawer closes.
+	anyChatModalOpen := modelDialogOpen || modelGuard != nil || renameID != "" || confirmRestoreHash != "" || tail.open || p.narrowModal != ""
+	composerActive := composerFocused && !anyChatModalOpen && !uiModalOpen
 	prevChatModalOpenRef := m.UseRef(c, anyChatModalOpen)
 	m.UseEffect(c, func() m.Cleanup {
 		wasOpen := prevChatModalOpenRef.Current
 		prevChatModalOpenRef.Current = anyChatModalOpen
-		if wasOpen && !anyChatModalOpen && !anyUIModalOpen() && appHandle.SetFocus != nil {
-			appHandle.SetFocus("chat-composer")
+		if wasOpen && !anyChatModalOpen {
+			focusPrimaryInput()
 		}
 		return nil
 	}, anyChatModalOpen)
 
-	// Focus the active inspector tab button when the narrow Inspector drawer opens onto an empty tab.
-	m.UseEffect(c, func() m.Cleanup {
-		if p.narrowModal == "inspector" && narrowInspEmptyRef.Current && appHandle.SetFocus != nil {
-			appHandle.SetFocus("insp-" + inspTab)
+	// Hand focus back to the active input when a focused docked sidebar or inspector collapses.
+	sideFocusedRef := m.UseRef(c, &atomic.Bool{})
+	inspFocusedRef := m.UseRef(c, &atomic.Bool{})
+	centerFocusedRef := m.UseRef(c, &atomic.Bool{})
+	askDockFocusedRef := m.UseRef(c, &atomic.Bool{})
+	inspModalScrollFocusedRef := m.UseRef(c, &atomic.Bool{})
+	inspDockedScrollFocusedRef := m.UseRef(c, &atomic.Bool{})
+	sideFocusedIDRef := m.UseRef(c, "")
+	inspFocusedIDRef := m.UseRef(c, "")
+	narrowInspFocusedIDRef := m.UseRef(c, "")
+	narrowInspPreStackIDRef := m.UseRef(c, "")
+	askFocusedIDRef := m.UseRef(c, "")
+	centerFocusedIDRef := m.UseRef(c, "")
+	lastTopBarSeqRef := m.UseRef(c, &atomic.Uint64{})
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		return nil
+	}, m.OnMount)
+	syncTopBarFocus := func() {
+		cur := topBarFocusSeq.Load()
+		if topBarFocused.Load() || cur != lastTopBarSeqRef.Current.Load() {
+			lastTopBarSeqRef.Current.Store(cur)
+			sideFocusedRef.Current.Store(false)
+			inspFocusedRef.Current.Store(false)
+			centerFocusedRef.Current.Store(false)
+			askDockFocusedRef.Current.Store(false)
+			inspDockedScrollFocusedRef.Current.Store(false)
+			sideFocusedIDRef.Current = ""
+			inspFocusedIDRef.Current = ""
+			askFocusedIDRef.Current = ""
+			centerFocusedIDRef.Current = ""
+		}
+	}
+	markChatPaneFocus := func() {
+		topBarFocused.Store(false)
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+	}
+	prevShowSideFocusRef := m.UseRef(c, p.showSide)
+	prevShowRightFocusRef := m.UseRef(c, p.showRight)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		wasSide := prevShowSideFocusRef.Current
+		prevShowSideFocusRef.Current = p.showSide
+		wasRight := prevShowRightFocusRef.Current
+		prevShowRightFocusRef.Current = p.showRight
+		var collapsedFocused bool
+		if wasSide && !p.showSide {
+			if sideFocusedRef.Current.Swap(false) {
+				collapsedFocused = true
+			}
+		}
+		if wasRight && !p.showRight {
+			if inspFocusedRef.Current.Swap(false) {
+				collapsedFocused = true
+			}
+		}
+		if anyChatModalOpen || uiModalOpen {
+			sideFocusedRef.Current.Store(false)
+			inspFocusedRef.Current.Store(false)
+			centerFocusedRef.Current.Store(false)
+			askDockFocusedRef.Current.Store(false)
+			sideFocusedIDRef.Current = ""
+			inspFocusedIDRef.Current = ""
+			centerFocusedIDRef.Current = ""
+			askFocusedIDRef.Current = ""
+		}
+		if collapsedFocused && !anyChatModalOpen && !anyUIModalOpen() {
+			focusPrimaryInput()
 		}
 		return nil
-	}, p.narrowModal, inspTab)
+	}, p.showSide, p.showRight, anyChatModalOpen, uiModalOpen)
+
+	// Cancel in-flight model picker, subagent tail, and checkpoint restore responses when chatComp unmounts.
+	m.UseEffect(c, func() m.Cleanup {
+		return func() {
+			mountedChatRef.Current.Store(false)
+			chatOpenQMounted.Store(false)
+			modelSeqRef.Current.Add(1)
+			modelGuardSeqRef.Current.Add(1)
+			tailSeqRef.Current.Add(1)
+			restoreSeqRef.Current.Add(1)
+			pauseReqSeqRef.Current.Add(1)
+		}
+	}, m.OnMount)
 
 	// Tick once per second only while a live approval deadline or visible wait-until countdown is active.
 	_, bumpDeadlineTick := m.UseUpdater(c, uint64(0))
@@ -296,6 +574,22 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	setBottomState := func(v bool) {
 		atBottomRef.Current = v
 		setAtBottom(v)
+	}
+
+	scrollTranscriptEnd := func() {
+		centeredItemRef.Current = -1
+		lastEndItemRef.Current = -1
+		setBottomState(true)
+		if vpRef.Current != nil && vpRef.Current.ScrollToEnd != nil {
+			vpRef.Current.ScrollToEnd()
+		}
+	}
+
+	selectInspTab := func(tab string) {
+		setInspTab(tab)
+		if p.onInspTabChange != nil {
+			p.onInspTabChange(tab)
+		}
 	}
 
 	// Sync inspector tab whenever initialInspTab prop or navigation sequence changes.
@@ -330,31 +624,80 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	}, slashCmds)
 
 	updateDraft := func(next string) {
+		pendingSetCaretRef.Current = -1
 		prevLen := len(draftRef.Current)
 		if draftsRef.Current == nil {
 			draftsRef.Current = map[string]string{}
 		}
 		draftsRef.Current[active.ID] = next
 		draftRef.Current = next
+		nextCaret := caretByteRef.Current
 		if pendingCaretRef.Current >= 0 {
-			nextCaret := max(0, min(pendingCaretRef.Current, len(next)))
+			nextCaret = clampRuneStart(next, pendingCaretRef.Current)
 			pendingCaretRef.Current = -1
 			caretByteRef.Current = nextCaret
 			setCaretByte(nextCaret)
 		} else if caretByteRef.Current >= prevLen || caretByteRef.Current > len(next) {
-			caretByteRef.Current = len(next)
-			setCaretByte(len(next))
+			nextCaret = len(next)
+			caretByteRef.Current = nextCaret
+			setCaretByte(nextCaret)
+		} else if delta := len(next) - prevLen; delta > 0 {
+			nextCaret = clampRuneStart(next, caretByteRef.Current+delta)
+			caretByteRef.Current = nextCaret
+			setCaretByte(nextCaret)
+		} else {
+			clamped := clampRuneStart(next, nextCaret)
+			if clamped != nextCaret {
+				nextCaret = clamped
+				caretByteRef.Current = nextCaret
+				setCaretByte(nextCaret)
+			}
+		}
+		nextCaret = clampRuneStart(next, nextCaret)
+		if acDismissedRef.Current != "" && next[:nextCaret] != acDismissedRef.Current {
+			acDismissedRef.Current = ""
 		}
 		setDraft(next)
 	}
 
+	composerEpoch, bumpComposerEpoch := m.UseUpdater(c, uint64(0))
+	scheduleComposerCaret := func(next string, pos int) {
+		pos = clampRuneStart(next, pos)
+		if next == committedDraftRef.Current {
+			pendingSetCaretRef.Current = -1
+			if composerRef.Current != nil && composerRef.Current.SetCaret != nil {
+				composerRef.Current.SetCaret(pos)
+			}
+			return
+		}
+		pendingSetCaretRef.Current = pos
+	}
+
+	// Apply deferred programmatic caret moves after TextArea has committed the new draft buffer.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		committedDraftRef.Current = draft
+		if pos := pendingSetCaretRef.Current; pos >= 0 {
+			pendingSetCaretRef.Current = -1
+			if composerRef.Current != nil && composerRef.Current.SetCaret != nil {
+				composerRef.Current.SetCaret(clampRuneStart(draft, pos))
+			}
+		}
+		return nil
+	}, draft, composerEpoch)
+
+	// Restore composer caret to end of any lifted unsent draft on remount after a view switch.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if initDraft != "" {
+			scheduleComposerCaret(initDraft, len(initDraft))
+		}
+		return nil
+	}, m.OnMount)
+
 	setDraftWithCaret := func(next string, nextCaret int) {
-		nextCaret = max(0, min(nextCaret, len(next)))
+		nextCaret = clampRuneStart(next, nextCaret)
 		pendingCaretRef.Current = nextCaret
 		updateDraft(next)
-		if composerRef.Current != nil && composerRef.Current.SetCaret != nil {
-			composerRef.Current.SetCaret(nextCaret)
-		}
+		scheduleComposerCaret(next, nextCaret)
 	}
 
 	// Preserve unsent drafts across automatic session creation and compaction continuations,
@@ -364,37 +707,75 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		manualSwitched := active.ManualSwitchSeq != lastManualSwitchSeqRef.Current
 		prevSessID := lastSessRef.Current
 		sessChanged := active.ID != prevSessID
+		profileChanged := link.ProfileSwitchSeq != lastProfileSwitchSeqRef.Current
+		lastProfileSwitchSeqRef.Current = link.ProfileSwitchSeq
 		lastNewRevRef.Current = active.NewSessionRev
 		lastManualSwitchSeqRef.Current = active.ManualSwitchSeq
 		lastSessRef.Current = active.ID
-		if !newBumped && !sessChanged {
+		if !newBumped && !sessChanged && !profileChanged {
 			return nil
 		}
+		vpRangeRef.Current = chatVPRange{}
 		firstVisRef.Current = 0
 		scrollOffsetRef.Current = 0
 		centeredItemRef.Current = -1
 		lastEndItemRef.Current = -1
 		pendingCaretRef.Current = -1
+		pendingSetCaretRef.Current = -1
 		setBottomState(true)
-		setAcKind("")
-		setAcItems(nil)
-		setAcIdx(-1)
+		setExpandedTools(map[string]bool{})
+		setExpandedReas(map[string]bool{})
+		bumpExpandedRev(func(n uint64) uint64 { return n + 1 })
+		clearAc()
 		setAcDismissed("")
 		setRenameID("")
 		setRenameDraft("")
-		setModelDialogOpen(false)
-		setDenyReason("")
-		setQuestionInput("")
-		setQMultiSel(map[string]bool{})
+		setRenameInitialTitle("")
+		setRenameCancelFocused(false)
+		closeModelPicker()
+		modelGuardSeqRef.Current.Add(1)
+		setMgScrollFocused(false)
+		updateModelGuard(func(*chatModelGuardConfirm) *chatModelGuardConfirm { return nil })
+		updateDenyDraft(func(denyReasonDraft) denyReasonDraft { return denyReasonDraft{} })
+		updateQDraft(func(questionInputDraft) questionInputDraft { return questionInputDraft{} })
 		setConfirmRestoreHash("")
 		setConfirmRestoreShort("")
 		setConfirmRestoreReason("")
+		restoreSeqRef.Current.Add(1)
 		setRestoringHash("")
+		subagentSeqRef.Current.Add(1)
+		pauseReqSeqRef.Current.Add(1)
+		subagentsPausedConfirmedRef.Current.Store(false)
+		setSubagentsPaused(false)
 		setSteerSubID("")
 		setSteerSubText("")
-		setTailOpen(false)
+		setSteerInputFocused(false)
+		updateFocusedWidgetKey(func(string) string { return "" })
+		pendingWidgetFocusRef.Current = ""
+		tailSeqRef.Current.Add(1)
+		tailSubIDRef.Current = ""
+		setTail(tailModalState{})
+		setTailFocusBtn("")
 		if draftsRef.Current == nil {
 			draftsRef.Current = map[string]string{}
+		}
+		if profileChanged {
+			modelSeqRef.Current.Add(1)
+			knownProvidersRef.Current.Store(nil)
+			setModelList(nil)
+			setModelErr("")
+			setModelLoading(false)
+			clear(draftsRef.Current)
+			setSessQuery("")
+			searchSeqRef.Current.Add(1)
+			setSearchHits(nil)
+			draftRef.Current = ""
+			caretByteRef.Current = 0
+			setCaretByte(0)
+			setDraft("")
+			pendingSetCaretRef.Current = 0
+			bumpComposerEpoch(func(n uint64) uint64 { return n + 1 })
+			return nil
 		}
 		prevDraft := draftRef.Current
 		draftsRef.Current[prevSessID] = prevDraft
@@ -404,12 +785,9 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			caretByteRef.Current = 0
 			setCaretByte(0)
 			setDraft("")
-			if composerRef.Current != nil && composerRef.Current.SetCaret != nil {
-				composerRef.Current.SetCaret(0)
-			}
-			if appHandle.SetFocus != nil {
-				appHandle.SetFocus("chat-composer")
-			}
+			pendingSetCaretRef.Current = 0
+			bumpComposerEpoch(func(n uint64) uint64 { return n + 1 })
+			focusComposer()
 			return nil
 		}
 		if active.ID == "" {
@@ -418,9 +796,8 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			caretByteRef.Current = len(next)
 			setCaretByte(len(next))
 			setDraft(next)
-			if composerRef.Current != nil && composerRef.Current.SetCaret != nil {
-				composerRef.Current.SetCaret(len(next))
-			}
+			pendingSetCaretRef.Current = clampRuneStart(next, len(next))
+			bumpComposerEpoch(func(n uint64) uint64 { return n + 1 })
 			return nil
 		}
 		saved := draftsRef.Current[active.ID]
@@ -434,11 +811,14 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		caretByteRef.Current = len(next)
 		setCaretByte(len(next))
 		setDraft(next)
-		if composerRef.Current != nil && composerRef.Current.SetCaret != nil {
-			composerRef.Current.SetCaret(len(next))
+		if manualSwitched || next != prevDraft {
+			pendingSetCaretRef.Current = clampRuneStart(next, len(next))
+			bumpComposerEpoch(func(n uint64) uint64 { return n + 1 })
+		} else {
+			scheduleComposerCaret(next, len(next))
 		}
 		return nil
-	}, active.ID, active.NewSessionRev, active.ManualSwitchSeq)
+	}, active.ID, active.NewSessionRev, active.ManualSwitchSeq, link.ProfileSwitchSeq)
 
 	// Restore prompt text returned by rewind or undo into the composer.
 	m.UseEffect(c, func() m.Cleanup {
@@ -446,24 +826,55 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			lastTakenSeqRef.Current = active.TakenSeq
 			if prompt := strings.TrimSpace(active.TakenPrompt); prompt != "" {
 				setDraftWithCaret(prompt, len(prompt))
-				if appHandle.SetFocus != nil {
-					appHandle.SetFocus("chat-composer")
-				}
+				focusComposer()
 			}
 		}
 		return nil
 	}, active.TakenSeq, active.TakenPrompt)
 
-	// Report viewport dimensions to the active session whenever the session or window size changes.
+	// Report viewport dimensions to the active session whenever the session, connection, or window size changes.
 	m.UseEffect(c, func() m.Cleanup {
 		if active.ID != "" && win.W > 0 && win.H > 0 {
 			p.app.ResizeSession(win.W, win.H)
 		}
 		return nil
-	}, active.ID, win.W, win.H)
+	}, active.ID, win.W, win.H, link.Revision, link.ProfileSwitchSeq, link.SwitchRollbackSeq)
 
 	// Reset question input and multi-select choices whenever the active question changes.
+	topApprovalID := ""
+	topApprovalFocusID := ""
+	if len(active.Approvals) > 0 && active.Approvals[0] != nil {
+		ap := active.Approvals[0]
+		topApprovalID = ap.GetId()
+		for ci, ch := range ap.GetChoices() {
+			if ch == nil {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(ch.GetValue())) {
+			case "once":
+				topApprovalFocusID = fmt.Sprintf("ap-ch-%d-once", ci)
+			case "session":
+				topApprovalFocusID = fmt.Sprintf("ap-ch-%d-sess", ci)
+			case "always":
+				topApprovalFocusID = fmt.Sprintf("ap-ch-%d-always", ci)
+			case "deny":
+				topApprovalFocusID = fmt.Sprintf("ap-ch-%d-deny", ci)
+			}
+			if topApprovalFocusID != "" {
+				break
+			}
+		}
+		if topApprovalFocusID == "" {
+			if ap.GetSmartDenied() {
+				topApprovalFocusID = "ap-deny"
+			} else {
+				topApprovalFocusID = "ap-once"
+			}
+		}
+	}
 	curQuestionKey := ""
+	curQuestionClosedFocusID := ""
+	curQuestionNeedsFooter := false
 	if active.Questions != nil {
 		answered := active.Questions.GetAnswers()
 		for _, q := range active.Questions.GetQuestions() {
@@ -471,43 +882,63 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				continue
 			}
 			if _, ok := answered[q.GetId()]; !ok {
-				curQuestionKey = active.Questions.GetId() + ":" + q.GetId()
+				curQuestionKey = active.ID + ":" + active.Questions.GetId() + ":" + q.GetId()
+				if q.GetClosed() {
+					if len(q.GetChoices()) > 0 {
+						curQuestionClosedFocusID = "qch-0"
+						curQuestionNeedsFooter = q.GetMultiSelect()
+					} else {
+						curQuestionClosedFocusID = "q-dismiss"
+					}
+				} else {
+					curQuestionNeedsFooter = true
+				}
 				break
 			}
 		}
 	}
-	prevQuestionKeyRef := m.UseRef(c, curQuestionKey)
-	m.UseEffect(c, func() m.Cleanup {
-		prev := prevQuestionKeyRef.Current
-		prevQuestionKeyRef.Current = curQuestionKey
-		setQuestionInput("")
-		setQMultiSel(map[string]bool{})
-		if prev != "" && curQuestionKey == "" && !anyUIModalOpen() && appHandle.SetFocus != nil {
-			appHandle.SetFocus("chat-composer")
-		}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		updateQDraft(func(questionInputDraft) questionInputDraft {
+			return questionInputDraft{key: curQuestionKey}
+		})
 		return nil
 	}, curQuestionKey)
+	prevQuestionKeyRef := m.UseRef(c, curQuestionKey)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		prev := prevQuestionKeyRef.Current
+		prevQuestionKeyRef.Current = curQuestionKey
+		if prev != "" && curQuestionKey == "" && topApprovalID == "" && !anyChatModalOpen && !anyUIModalOpen() && appHandle.SetFocus != nil {
+			if askDockFocusedRef.Current.Swap(false) && !sideFocusedRef.Current.Load() && !inspFocusedRef.Current.Load() {
+				appHandle.SetFocus("chat-composer")
+			}
+		}
+		return nil
+	}, curQuestionKey, topApprovalID)
 
 	// Reset denial reason whenever the front pending approval changes.
-	topApprovalID := ""
-	if len(active.Approvals) > 0 && active.Approvals[0] != nil {
-		topApprovalID = active.Approvals[0].GetId()
-	}
-	m.UseEffect(c, func() m.Cleanup {
-		setDenyReason("")
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		updateDenyDraft(func(denyReasonDraft) denyReasonDraft {
+			return denyReasonDraft{id: topApprovalID}
+		})
 		return nil
 	}, topApprovalID)
 
 	// Load live slash command and @-reference completions on composer draft or caret changes.
 	m.UseEffect(c, func() m.Cleanup {
-		effCaret := max(0, min(caretByte, len(draft)))
+		effCaret := clampRuneStart(draft, caretByte)
 		prefix := draft[:effCaret]
+		if acDismissedRef.Current != "" && prefix != acDismissedRef.Current {
+			acDismissedRef.Current = ""
+		}
 		kind, query, tokStart := detectCompletionQuery(prefix)
-		if kind == "" || prefix == acDismissed || p.app.Client() == nil {
+		if kind == "" || prefix == acDismissedRef.Current || p.app.Client() == nil {
+			clearAc()
+			return nil
+		}
+		reqSwitchSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || reqSwitchSeq != link.ProfileSwitchSeq {
 			acSeqRef.Current.Add(1)
-			setAcKind("")
-			setAcItems(nil)
-			setAcIdx(-1)
 			return nil
 		}
 		seq := acSeqRef.Current.Add(1)
@@ -524,13 +955,13 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				case <-timer.C:
 				}
 			}
-			if ctx.Err() != nil || acSeqRef.Current.Load() != seq {
+			if ctx.Err() != nil || acSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 			switch kind {
 			case "slash":
 				resp, err := p.app.CompleteSlash(ctx, query)
-				if ctx.Err() != nil || acSeqRef.Current.Load() != seq {
+				if ctx.Err() != nil || acSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 					return
 				}
 				var mapped []acItem
@@ -542,7 +973,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 							continue
 						}
 						ins := o.GetText()
-						lbl := state.CleanText(cmp.Or(o.GetShown(), ins))
+						lbl := oneLine(state.CleanText(cmp.Or(o.GetShown(), ins)), 0)
 						if lbl == "" {
 							continue
 						}
@@ -555,8 +986,8 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 							Key:      fmt.Sprintf("sl-%d-%s", i, cmp.Or(ins, lbl)),
 							Insert:   ins,
 							Label:    lbl,
-							Detail:   state.CleanText(o.GetAbout()),
-							Badge:    state.CleanText(o.GetGroup()),
+							Detail:   oneLine(state.CleanText(o.GetAbout()), 0),
+							Badge:    oneLine(state.CleanText(o.GetGroup()), 0),
 							NeedsArg: meta.needsArg,
 							TakesArg: meta.takesArg,
 						})
@@ -572,28 +1003,37 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 							continue
 						}
 						lbl := "/" + name
-						if u := state.CleanText(cmd.GetUsage()); u != "" {
+						if u := oneLine(state.CleanText(cmd.GetUsage()), 0); u != "" {
 							lbl += " " + u
 						}
 						mapped = append(mapped, acItem{
 							Key:      fmt.Sprintf("sl-fb-%d-%s", i, name),
 							Insert:   "/" + name,
 							Label:    lbl,
-							Detail:   state.CleanText(cmd.GetHelp()),
-							Badge:    state.CleanText(cmd.GetGroup()),
+							Detail:   oneLine(state.CleanText(cmd.GetHelp()), 0),
+							Badge:    oneLine(state.CleanText(cmd.GetGroup()), 0),
 							NeedsArg: cmd.GetArgumentRequired(),
 							TakesArg: strings.TrimSpace(cmd.GetArgumentMode()) != "",
 						})
 					}
 				}
-				setAcKind("slash")
-				setAcFrom(from)
-				setAcItems(mapped)
-				setAcIdx(firstSelectableAcIdx(mapped))
+				nextAc := acResult{
+					kind:      "slash",
+					from:      from,
+					items:     mapped,
+					forPrefix: prefix,
+					idx:       firstSelectableAcIdx(mapped),
+				}
+				updateAc(func(cur acResult) acResult {
+					if !mountedChatRef.Current.Load() || ctx.Err() != nil || acSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return cur
+					}
+					return nextAc
+				})
 
 			case "ref":
 				resp, err := p.app.CompleteReference(ctx, query)
-				if ctx.Err() != nil || acSeqRef.Current.Load() != seq {
+				if ctx.Err() != nil || acSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 					return
 				}
 				var mapped []acItem
@@ -603,33 +1043,57 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 							continue
 						}
 						ins := o.GetText()
-						lbl := state.CleanText(cmp.Or(o.GetDisplay(), ins))
+						lbl := oneLine(state.CleanText(cmp.Or(o.GetDisplay(), ins)), 0)
 						if lbl == "" {
 							continue
+						}
+						det := oneLine(state.CleanText(o.GetMeta()), 0)
+						if det == "" && strings.HasSuffix(lbl, "/") {
+							det = "directory"
 						}
 						mapped = append(mapped, acItem{
 							Key:    fmt.Sprintf("rf-%d-%s", i, cmp.Or(ins, lbl)),
 							Insert: ins,
 							Label:  lbl,
-							Detail: state.CleanText(o.GetMeta()),
+							Detail: det,
 						})
 					}
 				}
-				setAcKind("ref")
-				setAcFrom(tokStart)
-				setAcItems(mapped)
-				setAcIdx(firstSelectableAcIdx(mapped))
+				nextAc := acResult{
+					kind:      "ref",
+					from:      tokStart,
+					items:     mapped,
+					forPrefix: prefix,
+					idx:       firstSelectableAcIdx(mapped),
+				}
+				updateAc(func(cur acResult) acResult {
+					if !mountedChatRef.Current.Load() || ctx.Err() != nil || acSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return cur
+					}
+					return nextAc
+				})
 			}
 		}()
 		return cancel
-	}, draft, caretByte, acDismissed, active.ID, link.Revision, slashMetaMap)
+	}, draft, caretByte, acDismissSeq, active.ID, link.Revision, link.ProfileSwitchSeq, link.SwitchRollbackSeq, slashMetaMap)
 
 	// Search sessions on the server when the sidebar search query is non-empty.
+	lastSearchLinkRevRef := m.UseRef(c, link.Revision)
 	m.UseEffect(c, func() m.Cleanup {
+		revChanged := link.Revision != lastSearchLinkRevRef.Current
+		lastSearchLinkRevRef.Current = link.Revision
 		q := strings.TrimSpace(sessQuery)
 		if q == "" || p.app.Client() == nil {
 			searchSeqRef.Current.Add(1)
 			setSearchHits(nil)
+			return nil
+		}
+		if revChanged {
+			setSearchHits(nil)
+		}
+		reqSwitchSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || reqSwitchSeq != link.ProfileSwitchSeq {
+			searchSeqRef.Current.Add(1)
 			return nil
 		}
 		seq := searchSeqRef.Current.Add(1)
@@ -643,26 +1107,37 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				return
 			case <-timer.C:
 			}
-			if ctx.Err() != nil || searchSeqRef.Current.Load() != seq {
+			if ctx.Err() != nil || searchSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 			hits, err := p.app.SearchSessions(ctx, q)
-			if ctx.Err() != nil || searchSeqRef.Current.Load() != seq {
+			if ctx.Err() != nil || searchSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 			if err != nil {
-				setSearchHits(nil)
+				updateSearchHits(func(cur []*sessionsv1.Hit) []*sessionsv1.Hit {
+					if !mountedChatRef.Current.Load() || ctx.Err() != nil || searchSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return cur
+					}
+					return nil
+				})
 				return
 			}
-			setSearchHits(hits)
+			updateSearchHits(func(cur []*sessionsv1.Hit) []*sessionsv1.Hit {
+				if !mountedChatRef.Current.Load() || ctx.Err() != nil || searchSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return cur
+				}
+				return hits
+			})
 		}()
 		return cancel
-	}, sessQuery, link.Revision)
+	}, sessQuery, link.Revision, link.ProfileSwitchSeq, link.SwitchRollbackSeq)
 
-	// Load checkpoints when active session, revision, or reload sequence changes.
+	// Load checkpoints on session, entry-count, turn-boundary, tab-open, reload, or reconnect changes.
 	m.UseEffect(c, func() m.Cleanup {
-		if active.ID != lastCpSessRef.Current {
+		if active.ID != lastCpSessRef.Current || link.ProfileSwitchSeq != lastCpProfileSwitchSeqRef.Current {
 			lastCpSessRef.Current = active.ID
+			lastCpProfileSwitchSeqRef.Current = link.ProfileSwitchSeq
 			setCheckpoints(nil)
 		}
 		cli := p.app.Client()
@@ -671,62 +1146,104 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			setCheckpoints(nil)
 			return nil
 		}
+		reqSwitchSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || reqSwitchSeq != link.ProfileSwitchSeq {
+			cpSeqRef.Current.Add(1)
+			return nil
+		}
 		sid := active.ID
 		seq := cpSeqRef.Current.Add(1)
 		ctx, cancel := context.WithTimeout(p.app.Context(), 10*time.Second)
 		go func() {
 			defer cancel()
+			if ctx.Err() != nil || cpSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				return
+			}
 			resp, err := checkpointsv1connect.NewCheckpointServiceClient(cli.Conn()).List(ctx, &checkpointsv1.ListRequest{
 				SessionId: sid,
 			})
-			if ctx.Err() != nil || cpSeqRef.Current.Load() != seq {
+			if ctx.Err() != nil || cpSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 			if err == nil && resp != nil {
-				setCheckpoints(resp.GetCheckpoints())
+				cps := resp.GetCheckpoints()
+				updateCheckpoints(func(cur []*checkpointsv1.Checkpoint) []*checkpointsv1.Checkpoint {
+					if !mountedChatRef.Current.Load() || ctx.Err() != nil || cpSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return cur
+					}
+					return cps
+				})
 			}
 		}()
 		return cancel
-	}, active.ID, active.Revision, cpReloadSeq)
+	}, active.ID, len(active.Entries), active.Busy, inspTab == "snaps", cpReloadSeq, link.Revision, link.ProfileSwitchSeq, link.SwitchRollbackSeq)
 
-	// Fetch PromptService.Size summary when active session, directory, or connection changes.
+	// Fetch PromptService.Size summary when active session, directory, profile, or connection changes.
 	promptDir := ""
 	if active.State != nil {
 		promptDir = active.State.GetDirectory()
 	}
 	m.UseEffect(c, func() m.Cleanup {
-		cli := p.app.Client()
-		if cli == nil {
-			setPromptSize(nil)
-			return nil
-		}
 		dir := promptDir
 		if dir == "" {
 			dir, _ = os.Getwd()
+		}
+		if dir != lastPromptDirRef.Current || link.Profile != lastPromptProfileRef.Current || link.Revision != lastPromptRevRef.Current || link.ProfileSwitchSeq != lastPromptProfileSwitchSeqRef.Current {
+			lastPromptDirRef.Current = dir
+			lastPromptProfileRef.Current = link.Profile
+			lastPromptRevRef.Current = link.Revision
+			lastPromptProfileSwitchSeqRef.Current = link.ProfileSwitchSeq
+			setPromptSize(nil)
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			promptSeqRef.Current.Add(1)
+			setPromptSize(nil)
+			return nil
+		}
+		reqSwitchSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || reqSwitchSeq != link.ProfileSwitchSeq {
+			promptSeqRef.Current.Add(1)
+			return nil
 		}
 		seq := promptSeqRef.Current.Add(1)
 		ctx, cancel := context.WithTimeout(p.app.Context(), 10*time.Second)
 		go func() {
 			defer cancel()
+			if ctx.Err() != nil || promptSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				return
+			}
 			resp, err := promptv1connect.NewPromptServiceClient(cli.Conn()).Size(ctx, &promptv1.SizeRequest{
 				Directory: dir,
 				Platform:  icebath.KindTUI,
 			})
-			if ctx.Err() != nil || promptSeqRef.Current.Load() != seq {
+			if ctx.Err() != nil || promptSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 			if err == nil && resp != nil {
-				setPromptSize(resp)
+				updatePromptSize(func(cur *promptv1.SizeResponse) *promptv1.SizeResponse {
+					if !mountedChatRef.Current.Load() || ctx.Err() != nil || promptSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return cur
+					}
+					return resp
+				})
 			}
 		}()
 		return cancel
-	}, active.ID, promptDir, link.Revision)
+	}, active.ID, promptDir, link.Profile, link.Revision, link.ProfileSwitchSeq, link.SwitchRollbackSeq)
 
-	// Fetch subagent pause state when active session changes or tasks tab is active.
+	// Fetch subagent pause state on session, subagent count, turn-boundary, pause toggle, tasks tab, or reconnect changes.
 	m.UseEffect(c, func() m.Cleanup {
 		cli := p.app.Client()
 		if cli == nil || active.ID == "" {
+			subagentSeqRef.Current.Add(1)
+			subagentsPausedConfirmedRef.Current.Store(false)
 			setSubagentsPaused(false)
+			return nil
+		}
+		reqSwitchSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || reqSwitchSeq != link.ProfileSwitchSeq {
+			subagentSeqRef.Current.Add(1)
 			return nil
 		}
 		sid := active.ID
@@ -734,36 +1251,89 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		ctx, cancel := context.WithTimeout(p.app.Context(), 8*time.Second)
 		go func() {
 			defer cancel()
+			if ctx.Err() != nil || subagentSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				return
+			}
 			resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).Subagents(ctx, &agentv1.SubagentsRequest{
 				SessionId: sid,
 			})
-			if ctx.Err() != nil || subagentSeqRef.Current.Load() != seq {
+			if ctx.Err() != nil || subagentSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 			if err == nil && resp != nil {
-				setSubagentsPaused(resp.GetPaused())
+				paused := resp.GetPaused()
+				updateSubagentsPaused(func(cur bool) bool {
+					if !mountedChatRef.Current.Load() || ctx.Err() != nil || subagentSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return cur
+					}
+					subagentsPausedConfirmedRef.Current.Store(paused)
+					return paused
+				})
 			}
 		}()
 		return cancel
-	}, active.ID, active.Revision, inspTab == "tasks")
+	}, active.ID, len(active.Subagents), active.Busy, active.SubagentRev, inspTab == "tasks", link.Revision, link.ProfileSwitchSeq, link.SwitchRollbackSeq)
 
 	openModelPicker := func() {
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || tokSeq != reqSwitchSeq {
+			if modelDialogOpenRef.Current && p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+				modelSeqRef.Current.Add(1)
+				setModelLoading(false)
+				setModelErr("Model refresh interrupted by a profile switch. Try again.")
+			}
+			return
+		}
 		curModel, curProvider, _, _ := effectiveChatConfig(active)
+		modelDialogOpenRef.Current = true
 		setModelDialogOpen(true)
 		setModelFilter("")
-		modelFilterRef.Current = ""
+		emptyFilter := ""
+		modelFilterRef.Current.Store(&emptyFilter)
+		modelUserMovedRef.Current.Store(false)
 		setModelFilterFocused(true)
+		setModelClearFocused(false)
+		setModelEffortFocused(false)
+		setModelManageFocused(false)
+		setModelErrScrollFocused(false)
+		setModelEmptyScrollFocused(false)
 		setModelSelIdx(findActiveModelIdx(modelList, curModel, curProvider))
 		setModelErr("")
 		cli := p.app.Client()
 		if cli == nil {
+			modelSeqRef.Current.Add(1)
 			setModelLoading(false)
 			setModelErr("Not connected to server.")
+			return
+		}
+		if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+			modelSeqRef.Current.Add(1)
+			setModelLoading(false)
+			if p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+				setModelErr("Model refresh interrupted by a profile switch. Try again.")
+			}
 			return
 		}
 		setModelLoading(true)
 		seq := modelSeqRef.Current.Add(1)
 		go func() {
+			committed := false
+			defer func() {
+				if !committed && modelSeqRef.Current.Load() == seq && p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+					updateModelLoad(func(cur modelPickerLoadState) modelPickerLoadState {
+						if !mountedChatRef.Current.Load() || modelSeqRef.Current.Load() != seq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+							return cur
+						}
+						cur.loading = false
+						cur.err = "Model refresh interrupted by a profile switch. Try again."
+						return cur
+					})
+				}
+			}()
+			if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			provSvc := providerv1connect.NewProviderServiceClient(cli.Conn())
@@ -778,39 +1348,82 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			initialWG.Add(2)
 			go func() {
 				defer initialWG.Done()
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				resp, listErr = provSvc.List(ctx, &providerv1.ListRequest{})
 			}()
 			go func() {
 				defer initialWG.Done()
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				if ar, aerr := agentSvc.Aliases(ctx, &agentv1.AliasesRequest{}); aerr == nil {
 					aliasResp = ar
 				}
 			}()
 			initialWG.Wait()
 
-			if modelSeqRef.Current.Load() != seq {
+			if modelSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 			if listErr != nil {
-				setModelLoading(false)
-				setModelErr(state.ErrorMessage(listErr))
+				committed = true
+				errMsg := state.CleanCLIGuidance(state.ErrorMessage(listErr))
+				updateModelLoad(func(cur modelPickerLoadState) modelPickerLoadState {
+					if !mountedChatRef.Current.Load() || modelSeqRef.Current.Load() != seq {
+						return cur
+					}
+					if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						if p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+							cur.loading = false
+							cur.err = "Model refresh interrupted by a profile switch. Try again."
+						}
+						return cur
+					}
+					cur.loading = false
+					cur.err = errMsg
+					return cur
+				})
 				return
 			}
 			if resp == nil {
-				setModelLoading(false)
-				setModelErr("Empty provider response.")
+				committed = true
+				updateModelLoad(func(cur modelPickerLoadState) modelPickerLoadState {
+					if !mountedChatRef.Current.Load() || modelSeqRef.Current.Load() != seq {
+						return cur
+					}
+					if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						if p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+							cur.loading = false
+							cur.err = "Model refresh interrupted by a profile switch. Try again."
+						}
+						return cur
+					}
+					cur.loading = false
+					cur.err = "Empty provider response."
+					return cur
+				})
 				return
 			}
 
 			var readyProvs []*providerv1.Provider
+			provSet := make(map[string]struct{}, len(resp.GetProviders()))
 			for _, pr := range resp.GetProviders() {
-				if pr == nil || !pr.GetReady() || pr.GetDisabled() || pr.GetHidden() {
+				if pr == nil {
+					continue
+				}
+				if pKey := strings.ToLower(strings.TrimSpace(pr.GetName())); pKey != "" {
+					provSet[pKey] = struct{}{}
+				}
+				if !pr.GetReady() || pr.GetDisabled() || pr.GetHidden() {
 					continue
 				}
 				readyProvs = append(readyProvs, pr)
 			}
 
 			perProv := make([][]string, len(readyProvs))
+			var fetchAborted atomic.Bool
 			var fetchWG sync.WaitGroup
 			for i, pr := range readyProvs {
 				if len(pr.GetModels()) > 0 {
@@ -822,10 +1435,18 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				fetchWG.Add(1)
 				go func() {
 					defer fetchWG.Done()
+					if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						fetchAborted.Store(true)
+						return
+					}
 					mResp, mErr := provSvc.Models(ctx, &providerv1.ModelsRequest{
 						Provider: prov.GetName(),
 						Cached:   true,
 					})
+					if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						fetchAborted.Store(true)
+						return
+					}
 					if mErr == nil && mResp != nil && len(mResp.GetModels()) > 0 {
 						perProv[idx] = mResp.GetModels()
 						return
@@ -837,7 +1458,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			}
 			fetchWG.Wait()
 
-			if modelSeqRef.Current.Load() != seq {
+			if fetchAborted.Load() || modelSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
 
@@ -863,36 +1484,124 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 					continue
 				}
 				name := strings.TrimSpace(al.GetName())
-				target := state.CleanText(al.GetModel())
-				if prov := state.CleanText(al.GetProvider()); prov != "" && target != "" {
-					target = prov + "/" + target
+				alProv := state.CleanText(al.GetProvider())
+				alModel := state.CleanText(al.GetModel())
+				direct := strings.TrimSpace(al.GetBaseUrl()) != "" || strings.TrimSpace(al.GetKeyEnv()) != "" || al.GetHasApiKey()
+				target := alModel
+				if alProv != "" && target != "" {
+					target = alProv + "/" + target
 				}
 				subtitle := "Alias"
 				if target != "" {
 					subtitle = "Alias · " + target
 				}
 				out = append(out, modelEntry{
-					Key:           "alias:" + name,
-					Provider:      "",
-					ProviderTitle: subtitle,
-					Model:         name,
-					Search:        name + " alias " + target,
+					Key:            "alias:" + name,
+					Provider:       "",
+					ProviderTitle:  subtitle,
+					Model:          name,
+					TargetProvider: alProv,
+					TargetModel:    alModel,
+					IsAlias:        true,
+					DirectEndpoint: direct,
+					Search:         name + " alias " + target,
 				})
 			}
-			setModelList(out)
-			if modelFilterRef.Current == "" {
-				setModelSelIdx(findActiveModelIdx(out, curModel, curProvider))
+			if modelSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				return
 			}
-			setModelLoading(false)
+			committed = true
+			updateModelLoad(func(cur modelPickerLoadState) modelPickerLoadState {
+				if !mountedChatRef.Current.Load() || modelSeqRef.Current.Load() != seq {
+					return cur
+				}
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					if p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+						cur.loading = false
+						cur.err = "Model refresh interrupted by a profile switch. Try again."
+					}
+					return cur
+				}
+				knownProvidersRef.Current.Store(&provSet)
+				cur.list = out
+				cur.loading = false
+				cur.err = ""
+				return cur
+			})
+			updateModelSelIdx(func(cur int) int {
+				if !mountedChatRef.Current.Load() || modelSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return cur
+				}
+				curFilter := ""
+				if fp := modelFilterRef.Current.Load(); fp != nil {
+					curFilter = *fp
+				}
+				if !modelUserMovedRef.Current.Load() && curFilter == "" {
+					return findActiveModelIdx(out, curModel, curProvider)
+				}
+				return cur
+			})
 		}()
 	}
 
+	// Clear cached model picker entries whenever the server connection or active profile changes,
+	// reloading live models if the picker is open and connected or closing it when disconnected.
+	lastModelProfileSwitchSeqRef := m.UseRef(c, link.ProfileSwitchSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if link.Revision == lastModelLinkRevRef.Current && link.Profile == lastModelProfileRef.Current && link.ProfileSwitchSeq == lastModelProfileSwitchSeqRef.Current {
+			return nil
+		}
+		lastModelLinkRevRef.Current = link.Revision
+		lastModelProfileRef.Current = link.Profile
+		lastModelProfileSwitchSeqRef.Current = link.ProfileSwitchSeq
+		modelSeqRef.Current.Add(1)
+		modelGuardSeqRef.Current.Add(1)
+		knownProvidersRef.Current.Store(nil)
+		setMgScrollFocused(false)
+		updateModelGuard(func(*chatModelGuardConfirm) *chatModelGuardConfirm { return nil })
+		setModelList(nil)
+		setModelErr("")
+		setModelLoading(false)
+		if modelDialogOpenRef.Current {
+			if link.Phase == state.PhaseConnected && p.app.CheckProfileSeq(link.ProfileSwitchSeq) {
+				openModelPicker()
+			} else {
+				closeModelPicker()
+			}
+		}
+		return nil
+	}, link.Revision, link.Profile, link.ProfileSwitchSeq, link.Phase, modelDialogOpen)
+
+	// Dismiss any pending default-model guard prompt if an active session opens or another modal opens.
+	// Check live post-commit uiModalCount() inside the passive effect so closeModelPicker()'s
+	// same-frame leaveUIModal() has already run and never cancels an in-flight Guard RPC.
+	otherChatModal := modelDialogOpen || renameID != "" || confirmRestoreHash != "" || tail.open || p.narrowModal != ""
+	m.UseEffect(c, func() m.Cleanup {
+		externalShellModal := (modelGuard != nil && uiModalCount() > 1) || (modelGuard == nil && !modelDialogOpen && uiModalCount() > 0)
+		if active.ID != "" || otherChatModal || externalShellModal {
+			modelGuardSeqRef.Current.Add(1)
+			updateModelGuard(func(*chatModelGuardConfirm) *chatModelGuardConfirm { return nil })
+		}
+		return nil
+	}, active.ID, otherChatModal, modelGuard != nil, modelDialogOpen, uiModalOpen, stackedUIModal)
+
 	runRemedy := func(r *agentv1.Remedy) {
-		if r == nil {
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if r == nil || !ok || tokSeq != reqSwitchSeq {
 			return
+		}
+		reqProfile := link.Profile
+		if reqProfile == "" {
+			if curLink := p.app.Link.Get(); curLink.ProfileSwitchSeq == reqSwitchSeq {
+				reqProfile = curLink.Profile
+			}
 		}
 		sid := active.ID
 		cli := p.app.Client()
+		if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+			return
+		}
 		switch r.GetKind() {
 		case agentv1.RemedyKind_REMEDY_KIND_PICK_MODEL:
 			openModelPicker()
@@ -912,12 +1621,16 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			}
 		case agentv1.RemedyKind_REMEDY_KIND_NEW_SESSION:
 			p.app.NewSession()
+			focusComposer()
 		case agentv1.RemedyKind_REMEDY_KIND_WAIT_RESET,
 			agentv1.RemedyKind_REMEDY_KIND_RETRY_AT,
 			agentv1.RemedyKind_REMEDY_KIND_RETRY_NOW:
+			focusComposer()
 			if cli == nil || sid == "" {
 				if line := strings.TrimSpace(r.GetLine()); line != "" {
-					p.app.Send(line)
+					p.app.SendForSeq(reqSwitchSeq, line)
+				} else if cli == nil && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Retry", "Not connected to server.")
 				}
 				return
 			}
@@ -925,13 +1638,20 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				(r.GetKind() == agentv1.RemedyKind_REMEDY_KIND_RETRY_AT && r.GetAt() != nil && r.GetAt().IsValid() && !time.Now().Before(r.GetAt().AsTime()))
 			prov := r.GetProvider()
 			go func() {
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 				defer cancel()
 				resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).WaitAccount(ctx, &agentv1.WaitAccountRequest{
 					SessionId: sid,
 					Provider:  prov,
 					Now:       now,
+					Profile:   reqProfile,
 				})
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				if err != nil {
 					p.app.Notify("error", "Retry", state.ErrorMessage(err))
 					return
@@ -941,15 +1661,21 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				}
 			}()
 		case agentv1.RemedyKind_REMEDY_KIND_SWITCH_ACCOUNT:
+			focusComposer()
 			if cli == nil || sid == "" {
 				if line := strings.TrimSpace(r.GetLine()); line != "" {
-					p.app.Send(line)
+					p.app.SendForSeq(reqSwitchSeq, line)
+				} else if cli == nil && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Account", "Not connected to server.")
 				}
 				return
 			}
 			prov := r.GetProvider()
 			acct := r.GetAccount()
 			go func() {
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 				defer cancel()
 				resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).SetAccount(ctx, &agentv1.SetAccountRequest{
@@ -957,7 +1683,11 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 					Provider:  prov,
 					Account:   acct,
 					Retry:     true,
+					Profile:   reqProfile,
 				})
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				if err != nil {
 					p.app.Notify("error", "Account", state.ErrorMessage(err))
 					return
@@ -971,14 +1701,20 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				}
 			}()
 		case agentv1.RemedyKind_REMEDY_KIND_ROTATE_SESSION:
+			focusComposer()
 			if cli == nil || sid == "" {
 				if line := strings.TrimSpace(r.GetLine()); line != "" {
-					p.app.Send(line)
+					p.app.SendForSeq(reqSwitchSeq, line)
+				} else if cli == nil && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Account", "Not connected to server.")
 				}
 				return
 			}
 			prov := r.GetProvider()
 			go func() {
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 				defer cancel()
 				resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).SetAccount(ctx, &agentv1.SetAccountRequest{
@@ -986,7 +1722,11 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 					Provider:    prov,
 					OnExhausted: "rotate",
 					Retry:       true,
+					Profile:     reqProfile,
 				})
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				if err != nil {
 					p.app.Notify("error", "Account", state.ErrorMessage(err))
 					return
@@ -1000,21 +1740,33 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				}
 			}()
 		case agentv1.RemedyKind_REMEDY_KIND_ROTATE_ALWAYS:
+			focusComposer()
 			if cli == nil {
 				if line := strings.TrimSpace(r.GetLine()); line != "" {
-					p.app.Send(line)
+					p.app.SendForSeq(reqSwitchSeq, line)
+				} else if cli == nil && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Account", "Not connected to server.")
 				}
 				return
 			}
 			prov := r.GetProvider()
 			go func() {
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
 				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 				defer cancel()
 				if _, err := providerv1connect.NewProviderServiceClient(cli.Conn()).SetOnExhausted(ctx, &providerv1.SetOnExhaustedRequest{
+					Profile:  reqProfile,
 					Provider: prov,
 					Policy:   "rotate",
 				}); err != nil {
-					p.app.Notify("error", "Account", state.ErrorMessage(err))
+					if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						p.app.Notify("error", "Account", state.ErrorMessage(err))
+					}
+					return
+				}
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 					return
 				}
 				if sid != "" {
@@ -1022,29 +1774,39 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 						SessionId: sid,
 						Provider:  prov,
 						Now:       true,
+						Profile:   reqProfile,
 					}); err != nil {
-						p.app.Notify("error", "Retry", state.ErrorMessage(err))
+						if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							p.app.Notify("error", "Retry", state.ErrorMessage(err))
+						}
 						return
 					}
 				}
-				p.app.Notify("success", "Account", "Enabled account rotation for "+cmp.Or(prov, "provider")+".")
+				if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("success", "Account", "Enabled account rotation for "+cmp.Or(prov, "provider")+".")
+				}
 			}()
 		default:
 			if line := strings.TrimSpace(r.GetLine()); line != "" {
-				p.app.Send(line)
+				p.app.SendForSeq(reqSwitchSeq, line)
+				focusComposer()
 			}
 		}
 	}
 
 	openRenameSession := func(sid, rawTitle string) {
-		if sid == "" {
+		if sid == "" || !p.app.CheckProfileSeq(link.ProfileSwitchSeq) {
 			return
 		}
 		setRenameID(sid)
+		setRenameCancelFocused(false)
 		if isUntitledSession(rawTitle) {
+			setRenameInitialTitle("")
 			setRenameDraft("")
 		} else {
-			setRenameDraft(rawTitle)
+			initial := oneLine(state.CleanText(rawTitle), 0)
+			setRenameInitialTitle(initial)
+			setRenameDraft(initial)
 		}
 	}
 
@@ -1052,10 +1814,11 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		if active.ID == "" {
 			return
 		}
-		openRenameSession(active.ID, activeRawTitle(active, sessions))
+		rawTitle := activeRawTitle(active, sessions)
+		openRenameSession(active.ID, rawTitle)
 	}
 
-	m.UseEffect(c, func() m.Cleanup {
+	m.UseLayoutEffect(c, func() m.Cleanup {
 		if p.openModelSeq != 0 && p.openModelSeq != lastOpenModelSeqRef.Current {
 			lastOpenModelSeqRef.Current = p.openModelSeq
 			openModelPicker()
@@ -1063,7 +1826,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		return nil
 	}, p.openModelSeq)
 
-	m.UseEffect(c, func() m.Cleanup {
+	m.UseLayoutEffect(c, func() m.Cleanup {
 		if p.openRenameSeq != 0 && p.openRenameSeq != lastOpenRenameSeqRef.Current {
 			lastOpenRenameSeqRef.Current = p.openRenameSeq
 			openRenameModal()
@@ -1072,8 +1835,14 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	}, p.openRenameSeq)
 
 	submitDraft := func(text string) {
+		reqSwitchSeq := link.ProfileSwitchSeq
 		trimmed := strings.TrimSpace(text)
-		if trimmed == "" {
+		if trimmed == "" || !p.app.CheckProfileSeq(reqSwitchSeq) {
+			return
+		}
+		if p.app.Client() == nil {
+			p.app.SendForSeq(reqSwitchSeq, trimmed)
+			focusComposer()
 			return
 		}
 		if draftsRef.Current != nil {
@@ -1083,44 +1852,45 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		pendingCaretRef.Current = -1
 		caretByteRef.Current = 0
 		setCaretByte(0)
-		setAcKind("")
-		setAcItems(nil)
-		setAcIdx(-1)
+		clearAc()
 		setAcDismissed("")
 		setDraft("")
-		if composerRef.Current != nil && composerRef.Current.SetCaret != nil {
-			composerRef.Current.SetCaret(0)
-		}
-		p.app.Send(trimmed)
+		pendingSetCaretRef.Current = 0
+		bumpComposerEpoch(func(n uint64) uint64 { return n + 1 })
+		scrollTranscriptEnd()
+		p.app.SendForSeq(reqSwitchSeq, trimmed)
+		focusComposer()
 	}
 
 	currentCaretPos := func() int {
+		curDraft := draftRef.Current
 		pos := caretByteRef.Current
-		if composerRef.Current != nil && composerRef.Current.Caret != nil {
+		if curDraft == committedDraftRef.Current && composerRef.Current != nil && composerRef.Current.Caret != nil {
 			pos = composerRef.Current.Caret().ByteOffset
 		}
-		return max(0, min(pos, len(draft)))
+		return clampRuneStart(curDraft, pos)
 	}
 
 	acceptCompletion := func(item acItem, refocus bool) {
 		if item.Insert == "" {
 			return
 		}
+		curDraft := draftRef.Current
 		caretPos := currentCaretPos()
-		prefix := draft[:caretPos]
+		prefix := curDraft[:caretPos]
 		endByte := caretPos
-		for endByte < len(draft) {
-			r, size := utf8.DecodeRuneInString(draft[endByte:])
+		for endByte < len(curDraft) {
+			r, size := utf8.DecodeRuneInString(curDraft[endByte:])
 			if unicode.IsSpace(r) {
 				break
 			}
 			endByte += size
 		}
-		suffix := draft[endByte:]
-		startByte := resolveCompletionStartByte(prefix, acKind, acFrom)
+		suffix := curDraft[endByte:]
+		startByte := resolveCompletionStartByte(prefix, ac.kind, ac.from)
 		replacedPrefix := prefix[:startByte] + item.Insert
 		hasColonOrSlash := strings.HasSuffix(replacedPrefix, ":") || strings.HasSuffix(replacedPrefix, "/")
-		wantArgPopup := acKind == "slash" && (item.NeedsArg || item.TakesArg)
+		wantArgPopup := ac.kind == "slash" && (item.NeedsArg || item.TakesArg)
 		keepOpen := hasColonOrSlash || wantArgPopup
 		ins := item.Insert
 		nextPrefix := replacedPrefix
@@ -1130,16 +1900,12 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		}
 		if keepOpen {
 			setAcDismissed("")
-			setAcItems(nil)
-			setAcIdx(-1)
 		} else {
 			setAcDismissed(nextPrefix)
-			setAcKind("")
-			setAcItems(nil)
-			setAcIdx(-1)
 		}
+		clearAc()
 		nextCaret := startByte + len(ins)
-		if composerRef.Current != nil && composerRef.Current.ReplaceRange != nil {
+		if curDraft == committedDraftRef.Current && composerRef.Current != nil && composerRef.Current.ReplaceRange != nil {
 			pendingCaretRef.Current = nextCaret
 			composerRef.Current.ReplaceRange(startByte, endByte, ins)
 			if pendingCaretRef.Current >= 0 {
@@ -1150,17 +1916,15 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		} else {
 			setDraftWithCaret(prefix[:startByte]+ins+suffix, nextCaret)
 		}
-		if refocus && appHandle.SetFocus != nil {
-			appHandle.SetFocus("chat-composer")
+		if refocus {
+			focusComposer()
 		}
 	}
 
-	// Flatten session entries into clean virtualized rows (filtering hidden/removed/model-only messages).
-	items := m.UseMemo(c, func() []chatItem {
+	// Flatten historical session entries and sides once per structural update so live draft token
+	// streaming never rescans or re-splits the entire conversation history.
+	baseItems := m.UseMemo(c, func() []chatItem {
 		var out []chatItem
-		if len(active.Entries) == 0 && len(active.Sides) == 0 && active.DraftText == "" && active.DraftReasoning == "" {
-			out = append(out, chatItem{Key: "welcome", Kind: itemWelcome})
-		}
 		for i, entry := range active.Entries {
 			if entry.Answered {
 				continue
@@ -1296,8 +2060,45 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				Side: side,
 			})
 		}
+		if len(out) > 0 {
+			out[len(out)-1].IsLast = true
+		}
+		return out
+	}, active.ID, active.EntriesRev, len(active.Entries), len(active.Sides), len(active.Risks), len(active.Progress))
 
-		if active.DraftText != "" || active.DraftReasoning != "" {
+	hasEntriesOrSides := len(active.Entries) > 0 || len(active.Sides) > 0
+	items := m.UseMemo(c, func() []chatItem {
+		hasDraft := active.DraftText != "" || active.DraftReasoning != ""
+		hasTail := hasDraft || active.Failure != nil || active.SignIn != nil || active.Exhausted != nil
+		showWelcome := !hasEntriesOrSides && !hasDraft
+		if !showWelcome && !hasTail {
+			return baseItems
+		}
+		extra := 0
+		if showWelcome {
+			extra++
+		}
+		if hasDraft {
+			extra++
+		}
+		if active.Failure != nil {
+			extra++
+		}
+		if active.SignIn != nil {
+			extra++
+		}
+		if active.Exhausted != nil {
+			extra++
+		}
+		out := make([]chatItem, 0, len(baseItems)+extra)
+		if showWelcome {
+			out = append(out, chatItem{Key: "welcome", Kind: itemWelcome})
+		}
+		if len(baseItems) > 0 {
+			out = append(out, baseItems...)
+			out[len(out)-1].IsLast = false
+		}
+		if hasDraft {
 			out = append(out, chatItem{
 				Key:       "live-draft",
 				Kind:      itemDraft,
@@ -1318,7 +2119,8 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			out[len(out)-1].IsLast = true
 		}
 		return out
-	}, active.ID, active.Revision, len(active.Entries), len(active.Sides), len(active.Risks), active.DraftText, active.DraftReasoning, active.Failure != nil, active.SignIn != nil, active.Exhausted != nil)
+	}, baseItems, hasEntriesOrSides, active.DraftText, active.DraftReasoning, active.Failure, active.SignIn, active.Exhausted)
+	hasTranscript := len(items) > 0 && !(len(items) == 1 && items[0].Kind == itemWelcome)
 
 	// Build session index and search results for sidebar and header actions.
 	sessByID := make(map[string]state.SessionSummary, len(sessions))
@@ -1384,34 +2186,180 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		shownSessions = matched
 	}
 
-	// Reset narrow Sessions drawer selection to the active session whenever the drawer opens.
+	// Resolve narrow Sessions drawer selection synchronously on open (targeting active.ID) and
+	// by session ID thereafter so re-sorting on Pin/Unpin keeps the cursor locked onto the same
+	// session without a 1-frame highlight jump on row 0.
+	prevNarrowModalRef := m.UseRef(c, "")
+	openingNarrowSide := p.narrowModal == "sidebar" && prevNarrowModalRef.Current != "sidebar"
+	narrowSideResolvedIdx := -1
+	narrowSideResolvedID := ""
+	if len(shownSessions) > 0 {
+		targetID := narrowSideSelID
+		if openingNarrowSide {
+			targetID = active.ID
+		}
+		if targetID != "" {
+			for i, s := range shownSessions {
+				if s.ID == targetID {
+					narrowSideResolvedIdx = i
+					break
+				}
+			}
+		}
+		if narrowSideResolvedIdx < 0 {
+			if openingNarrowSide {
+				narrowSideResolvedIdx = 0
+			} else {
+				narrowSideResolvedIdx = max(0, min(narrowSideIdx, len(shownSessions)-1))
+			}
+		}
+		narrowSideResolvedID = shownSessions[narrowSideResolvedIdx].ID
+	}
+
+	// Clear stale session search queries whenever the docked sidebar closes.
+	prevShowSideRef := m.UseRef(c, p.showSide)
 	m.UseEffect(c, func() m.Cleanup {
+		wasSide := prevShowSideRef.Current
+		prevShowSideRef.Current = p.showSide
+		if wasSide && !p.showSide {
+			setSessQuery("")
+		}
+		return nil
+	}, p.showSide)
+
+	// Reset narrow Sessions drawer selection and search focus on open, and clear stale
+	// search queries whenever the narrow Sessions drawer opens or closes.
+	m.UseEffect(c, func() m.Cleanup {
+		prev := prevNarrowModalRef.Current
+		prevNarrowModalRef.Current = p.narrowModal
+		if prev == "sidebar" && p.narrowModal != "sidebar" {
+			setSessQuery("")
+			setNarrowSideIdx(0)
+			setNarrowSideSelID("")
+			setNarrowSideAction("")
+		}
 		if p.narrowModal != "sidebar" {
 			return nil
 		}
-		idx := 0
-		for i, s := range shownSessions {
-			if s.ID == active.ID {
-				idx = i
-				break
-			}
+		if prev != "sidebar" {
+			setSessQuery("")
 		}
-		setNarrowSideIdx(idx)
+		setNarrowSideIdx(max(0, narrowSideResolvedIdx))
+		setNarrowSideSelID(narrowSideResolvedID)
+		setNarrowSideSearchFocused(true)
+		setNarrowSideAction("")
 		return nil
 	}, p.narrowModal)
 
+	// Keep narrow-sidebar index and ID synced with the currently resolved visible row so
+	// unchecking Archived, deletion, re-sorts, or query changes never leave a stale ID.
+	m.UseEffect(c, func() m.Cleanup {
+		if p.narrowModal != "sidebar" || openingNarrowSide {
+			return nil
+		}
+		if len(shownSessions) == 0 {
+			if narrowSideIdx != 0 {
+				setNarrowSideIdx(0)
+			}
+			if narrowSideSelID != "" {
+				setNarrowSideSelID("")
+			}
+			return nil
+		}
+		if narrowSideIdx != narrowSideResolvedIdx {
+			setNarrowSideIdx(narrowSideResolvedIdx)
+		}
+		if narrowSideSelID != narrowSideResolvedID {
+			setNarrowSideSelID(narrowSideResolvedID)
+		}
+		return nil
+	}, p.narrowModal, openingNarrowSide, len(shownSessions), narrowSideIdx, narrowSideSelID, narrowSideResolvedIdx, narrowSideResolvedID)
+
+	selectNarrowSideIdx := func(idx int) {
+		if len(shownSessions) == 0 {
+			setNarrowSideIdx(0)
+			setNarrowSideSelID("")
+			return
+		}
+		clamped := max(0, min(idx, len(shownSessions)-1))
+		setNarrowSideIdx(clamped)
+		setNarrowSideSelID(shownSessions[clamped].ID)
+	}
+
+	clearNarrowSessQuery := func() {
+		setSessQuery("")
+		setNarrowSideIdx(0)
+		if len(sessions) > 0 {
+			setNarrowSideSelID(sessions[0].ID)
+		} else {
+			setNarrowSideSelID("")
+		}
+		setNarrowSideSearchFocused(true)
+		setNarrowSideAction("")
+		if appHandle.SetFocus != nil {
+			appHandle.SetFocus("sessions-modal-search")
+		}
+	}
+
 	sideScrolling := len(shownSessions)*2 > max(2, winH-7-2*max(1, L.PaneY)-L.PaneY)
-	sideLeftPad := max(0, L.PaneX-1)
+	sideLeftPad := max(0, L.PaneX-2)
 	sideRightPad := max(1, L.ScrollGap)
+	if !sideScrolling {
+		sideRightPad = sideLeftPad
+	}
+
+	sideModalW := min(70, max(44, winW-6))
+	sideModalInnerW := modalInnerW(sideModalW, winW)
+	sideActionsInFooter := sideModalInnerW >= 52
+	sideModalBodyH := modalMaxBodyH(winH, false, true)
+	showSideActionRow := sideActionsInFooter || sideModalBodyH >= 3
+	sideBodyHasActionRow := !sideActionsInFooter && showSideActionRow && len(shownSessions) > 0
+	sideNonListWithGap := 2
+	if sideBodyHasActionRow {
+		sideNonListWithGap = 4
+	}
+	sideModalGap := 1
+	sideNonListRows := sideNonListWithGap
+	if sideModalBodyH < sideNonListWithGap+2 {
+		sideModalGap = 0
+		sideNonListRows = 1
+		if sideBodyHasActionRow {
+			sideNonListRows = 2
+		}
+	}
+	sideModalAvailListH := max(1, min(12, sideModalBodyH-sideNonListRows))
+	sideModalItemH := 2
+	sideModalListRows := (sideModalAvailListH / 2) * 2
+	if sideModalAvailListH < 2 {
+		sideModalItemH = 1
+		sideModalListRows = 1
+	}
+	sideModalPageStep := max(1, sideModalListRows/sideModalItemH)
 
 	activateSession := func(sid string, closeModal bool) {
+		if !p.app.CheckProfileSeq(link.ProfileSwitchSeq) {
+			return
+		}
 		p.app.OpenSession(sid)
+		setSessQuery("")
 		if closeModal && p.onCloseNarrowModal != nil {
 			p.onCloseNarrowModal()
 		}
-		if appHandle.SetFocus != nil {
-			appHandle.SetFocus("chat-composer")
+		if !closeModal {
+			if sid != active.ID {
+				focusComposer()
+			} else {
+				focusPrimaryInput()
+			}
 		}
+	}
+
+	wrapSideModalAction := func(kind string, child m.Node) m.Node {
+		return m.Box(m.Props{
+			Style:          m.NewStyle().Fixed().BGColor(th.BG),
+			OnFocusCapture: func(*m.FocusEvent) { setNarrowSideAction(kind) },
+			OnBlurCapture:  func(*m.FocusEvent) { clearNarrowSideAction(kind) },
+		}, child)
 	}
 
 	buildSessionsBody := func(inModal bool) (m.Node, m.Node) {
@@ -1428,83 +2376,105 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				break
 			}
 		}
-		modalSel := narrowSideIdx
-		if len(shownSessions) == 0 {
-			modalSel = -1
-		} else if modalSel < 0 || modalSel >= len(shownSessions) {
-			if selIdx >= 0 {
-				modalSel = selIdx
-			} else {
-				modalSel = 0
-			}
-		}
+		modalSel := narrowSideResolvedIdx
 		listSelPtr := &selIdx
 		if inModal {
 			listSelPtr = &modalSel
 		}
-		modalListRows := max(4, min(12, winH-12))
-		modalPageStep := max(1, modalListRows/2)
+		modalListRows := sideModalListRows
 
-		searchRow := m.Box(m.Props{
-			Style: func() m.Style {
-				if inModal {
-					return m.NewStyle().WPct(100).Fixed()
-				}
-				return m.NewStyle().WPct(100).Fixed().PadTRBL(max(1, L.PaneY), sideRightPad, 0, sideLeftPad)
-			}(),
-		}, m.Input(m.InputProps{
-			ID:          searchID,
-			Value:       &sessQuery,
-			Placeholder: "Search sessions…",
-			AutoFocus:   inModal,
-			Rounded:     m.RadiusNone,
-			OnChange: func(v string) {
-				setSessQuery(v)
-				setNarrowSideIdx(0)
-			},
-			OnSubmit: func(string) {
-				if len(shownSessions) == 0 {
-					return
-				}
-				idx := 0
-				if inModal && modalSel >= 0 && modalSel < len(shownSessions) {
-					idx = modalSel
-				}
-				activateSession(shownSessions[idx].ID, inModal)
-			},
-			OnKeyDown: func(ev *m.KeyEvent) {
-				if inModal {
-					switch {
-					case ev.Key == m.KeyUp && ev.Mod == m.ModNone && len(shownSessions) > 0:
-						ev.StopPropagation()
-						ev.PreventDefault()
-						setNarrowSideIdx(max(0, modalSel-1))
-						return
-					case ev.Key == m.KeyDown && ev.Mod == m.ModNone && len(shownSessions) > 0:
-						ev.StopPropagation()
-						ev.PreventDefault()
-						setNarrowSideIdx(min(len(shownSessions)-1, modalSel+1))
-						return
-					case ev.Key == m.KeyPageUp && ev.Mod == m.ModNone && len(shownSessions) > 0:
-						ev.StopPropagation()
-						ev.PreventDefault()
-						setNarrowSideIdx(max(0, modalSel-modalPageStep))
-						return
-					case ev.Key == m.KeyPageDown && ev.Mod == m.ModNone && len(shownSessions) > 0:
-						ev.StopPropagation()
-						ev.PreventDefault()
-						setNarrowSideIdx(min(len(shownSessions)-1, modalSel+modalPageStep))
+		handleSearchKey := func(ev *m.KeyEvent) {
+			if !inModal && ev.Key == m.KeyEscape && ev.Mod == m.ModNone && sessQuery != "" {
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setSessQuery("")
+			}
+		}
+
+		var searchRow m.Node
+		if inModal {
+			searchInput := m.Input(m.InputProps{
+				ID:          searchID,
+				Value:       &sessQuery,
+				Placeholder: "Search sessions…",
+				AutoFocus:   true,
+				Rounded:     m.RadiusNone,
+				OnChange: func(v string) {
+					setSessQuery(v)
+					setNarrowSideIdx(0)
+					setNarrowSideSelID("")
+					if v == "" {
+						clearNarrowSideAction("clear")
+					}
+				},
+				OnSubmit: func(string) {
+					if len(shownSessions) == 0 {
 						return
 					}
-				}
-				if ev.Key == m.KeyEscape && ev.Mod == m.ModNone && sessQuery != "" {
-					ev.StopPropagation()
-					ev.PreventDefault()
+					idx := 0
+					if modalSel >= 0 && modalSel < len(shownSessions) {
+						idx = modalSel
+					}
+					activateSession(shownSessions[idx].ID, true)
+				},
+				Style: formInputStyle(th).PadTRBL(0, 1, 0, 2).WPct(100),
+			})
+			searchBox := m.Box(m.Props{
+				Style: m.NewStyle().Grow(1).MinW(0).H(1),
+				OnFocusCapture: func(*m.FocusEvent) {
+					setNarrowSideSearchFocused(true)
+					setNarrowSideAction("")
+				},
+				OnBlurCapture: func(*m.FocusEvent) { setNarrowSideSearchFocused(false) },
+			}, searchInput)
+			searchParts := []m.Node{searchBox}
+			if sessQuery != "" {
+				searchParts = append(searchParts, wrapSideModalAction("clear", flushTextBtn("modal-side-clear", "Clear", th.FGSecondary, clearNarrowSessQuery)))
+			}
+			searchRow = m.HStack(searchParts...).Gap(L.GapInline).Style(
+				m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG),
+			)
+		} else {
+			searchInputLPad := max(1, L.PaneX-sideLeftPad)
+			searchRightPad := L.PaneX
+			if sessQuery == "" {
+				searchRightPad = sideRightPad
+			}
+			searchInputRPad := max(1, L.PaneX-searchRightPad)
+			searchInput := m.Input(m.InputProps{
+				ID:          searchID,
+				Value:       &sessQuery,
+				Placeholder: "Search sessions…",
+				Rounded:     m.RadiusNone,
+				OnChange: func(v string) {
+					setSessQuery(v)
+					setNarrowSideIdx(0)
+					setNarrowSideSelID("")
+				},
+				OnSubmit: func(string) {
+					if len(shownSessions) == 0 {
+						return
+					}
+					activateSession(shownSessions[0].ID, false)
+				},
+				OnKeyDown: handleSearchKey,
+				Style:     formInputStyle(th).PadTRBL(0, searchInputRPad, 0, searchInputLPad).WPct(100),
+			})
+			searchParts := []m.Node{
+				m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).H(1)}, searchInput),
+			}
+			if sessQuery != "" {
+				searchParts = append(searchParts, flushTextBtn("side-search-clear", "Clear", th.FGSecondary, func() {
 					setSessQuery("")
-				}
-			},
-			Style: formInputStyle(th).WPct(100),
-		}))
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus(searchID)
+					}
+				}))
+			}
+			searchRow = m.HStack(searchParts...).Gap(L.GapInline).Style(
+				m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).PadTRBL(max(1, L.PaneY), searchRightPad, 0, sideLeftPad),
+			)
+		}
 
 		var sideBody m.Node
 		if len(shownSessions) == 0 {
@@ -1514,7 +2484,8 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			}
 			emptySt := m.NewStyle().WPct(100).Grow(1).Col().PadXY(L.PaneX, max(1, L.PaneY))
 			if inModal {
-				emptySt = m.NewStyle().WPct(100).H(4).Col().PadXY(0, 1)
+				emptyH := min(2, max(1, modalListRows))
+				emptySt = m.NewStyle().WPct(100).H(emptyH).Fixed().Col().Justify(m.JustifyCenter).PadTRBL(0, 0, 0, 2)
 			}
 			sideBody = m.Box(m.Props{Style: emptySt},
 				m.Text(emptyText, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
@@ -1527,27 +2498,38 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			if rightInner < 1 {
 				rightInner = 1
 			}
+			// Align session titles dead-flush with L.PaneX headers across narrow and wide layouts.
 			rowLPad := sideLeftPad
 			rowRPad := sideRightPad
+			itemH := 2
 			listSt := m.NewStyle().WPct(100).Grow(1)
 			wrapSt := m.NewStyle().WPct(100).Grow(1).Col().PadTRBL(max(1, L.PaneY), 0, L.PaneY, 0)
 			if inModal {
-				modalListH := min(modalListRows, max(2, len(shownSessions)*2))
+				itemH = sideModalItemH
+				modalListH := min(modalListRows, max(itemH, len(shownSessions)*itemH))
 				listSt = m.NewStyle().WPct(100).H(modalListH).Fixed()
 				wrapSt = m.NewStyle().WPct(100).Col()
 				rowLPad = 0
-				if len(shownSessions)*2 > modalListH {
+				if len(shownSessions)*itemH > modalListH {
 					rowRPad = L.ScrollGap
 				} else {
 					rowRPad = 0
 				}
 			}
-			sideBody = m.Box(m.Props{Style: wrapSt},
+			sideBodyProps := m.Props{Style: wrapSt}
+			if inModal {
+				sideBodyProps.OnFocusCapture = func(*m.FocusEvent) { setNarrowSideAction("") }
+			}
+			listKey := fmt.Sprintf("sessions-list-%d-%d-%v-%s", link.ProfileSwitchSeq, active.NewSessionRev, incArch, trimmedSessQuery)
+			if inModal {
+				listKey = fmt.Sprintf("sessions-modal-list-%d-%v-%s", link.ProfileSwitchSeq, incArch, trimmedSessQuery)
+			}
+			sideBody = m.Box(sideBodyProps,
 				m.VirtualList(m.VirtualListProps[state.SessionSummary]{
 					ID:         listID,
 					Items:      shownSessions,
 					Selected:   listSelPtr,
-					ItemHeight: 2,
+					ItemHeight: itemH,
 					ItemKey:    func(s state.SessionSummary) string { return s.ID },
 					Style:      listSt,
 					OnActivate: func(_ int, s state.SessionSummary) {
@@ -1556,23 +2538,28 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 					OnSelect: func(idx int, s state.SessionSummary) {
 						if inModal {
 							setNarrowSideIdx(idx)
+							setNarrowSideSelID(s.ID)
+							return
+						}
+						if !p.app.CheckProfileSeq(link.ProfileSwitchSeq) {
 							return
 						}
 						p.app.OpenSession(s.ID)
 					},
-					RenderItem: func(s state.SessionSummary, _ int, selected, focused bool) m.Node {
+					RenderItem: func(s state.SessionSummary, _ int, selected, listFocused bool) m.Node {
+						rowFocused := listFocused
 						if inModal {
-							focused = true
+							rowFocused = narrowSideSearchFocused || openingNarrowSide || listFocused
 						}
 						dot := ""
 						var dotCol m.Color
 						switch {
 						case s.Waiting:
-							dot, dotCol = "●", th.Warning
+							dot, dotCol = "●", selectedAccentFG(th, th.Warning, selected)
 						case s.Busy:
-							dot, dotCol = "●", th.Primary
+							dot, dotCol = "●", selectedAccentFG(th, th.Primary, selected)
 						case s.Failed:
-							dot, dotCol = "✕", th.Error
+							dot, dotCol = "✕", selectedAccentFG(th, th.Error, selected)
 						}
 						title := formatSessionTitle(s, active, untitledIdxFor(s.ID))
 						msgLbl := formatSessionMeta(s, active)
@@ -1591,24 +2578,28 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 							titleSt = titleSt.FGColor(th.FGSecondary)
 						}
 						metaSt := m.NewStyle().FGColor(th.FGSecondary).Truncate()
-						innerSt := m.NewStyle().WPct(100).H(2).Fixed().Row()
+						innerSt := m.NewStyle().WPct(100).H(itemH).Fixed().Row()
+						railGlyph := "▎ \n▎ "
+						if itemH == 1 {
+							railGlyph = "▎ "
+						}
 						var rail m.Node
-						if selected && focused {
+						if selected && rowFocused {
 							titleSt = titleSt.FGColor(th.FGHighlightStrong).Bold()
 							metaSt = metaSt.FGColor(th.FG)
 							innerSt = innerSt.BGColor(th.FGHighlightBG)
 							if s.Busy && !s.Waiting {
 								dotCol = th.FGHighlightStrong
 							}
-							railFG := m.Mix(th.Primary, th.FGHighlightStrong, 0.45)
-							rail = m.Text("▎\n▎", m.NewStyle().W(1).H(2).Fixed().FGColor(railFG).BGColor(th.FGHighlightBG))
+							rail = m.Text(railGlyph, m.NewStyle().W(2).H(itemH).Fixed().FGColor(th.Primary).BGColor(th.FGHighlightBG))
 						} else if selected {
 							bg := unfocusedSelBG(th)
-							titleSt = titleSt.FGColor(th.FG)
+							titleSt = titleSt.FGColor(th.FGHighlight)
+							metaSt = metaSt.FGColor(th.FGSecondaryHover)
 							innerSt = innerSt.BGColor(bg)
-							rail = m.Text("▎\n▎", m.NewStyle().W(1).H(2).Fixed().FGColor(m.Mix(th.Border, th.FGSecondary, 0.40)).BGColor(bg))
+							rail = m.Text(railGlyph, m.NewStyle().W(2).H(itemH).Fixed().FGColor(th.FGSecondary).BGColor(bg))
 						} else {
-							rail = m.Box(m.Props{Style: m.NewStyle().W(1).H(2).Fixed()})
+							rail = m.Box(m.Props{Style: m.NewStyle().W(2).H(itemH).Fixed()})
 						}
 						indent := 0
 						if trimmedSessQuery == "" && s.Depth > 0 {
@@ -1619,24 +2610,32 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 							titleNodes = append(titleNodes, m.Text(dot, m.NewStyle().FGColor(dotCol).Bold().NoWrapText().Fixed()))
 						}
 						if s.Pinned {
-							pinCol := th.Warning
-							if selected && focused {
+							pinCol := selectedAccentFG(th, th.Warning, selected)
+							if selected && rowFocused {
 								pinCol = th.FGHighlightStrong
 							}
 							titleNodes = append(titleNodes, m.Text("*", m.NewStyle().FGColor(pinCol).Bold().NoWrapText().Fixed()))
 						}
 						titleNodes = append(titleNodes, m.Text(title, titleSt))
+						var rowContent m.Node
+						if itemH == 1 {
+							rowContent = m.HStack(titleNodes...).Gap(1).Style(
+								m.NewStyle().Grow(1).MinW(0).H(1).PadTRBL(0, rightInner, 0, indent).Clip(),
+							)
+						} else {
+							rowContent = m.VStack(
+								m.HStack(titleNodes...).Gap(1).Style(m.NewStyle().WPct(100).MinW(0).Clip()),
+								m.Text(msgLbl, metaSt),
+							).Style(m.NewStyle().Grow(1).MinW(0).H(2).PadTRBL(0, rightInner, 0, indent).Clip())
+						}
 						return m.Box(m.Props{
-							Style: m.NewStyle().WPct(100).H(2).Fixed().PadTRBL(0, rowRPad, 0, rowLPad),
+							Style: m.NewStyle().WPct(100).H(itemH).Fixed().PadTRBL(0, rowRPad, 0, rowLPad),
 						}, m.Box(m.Props{Style: innerSt},
 							rail,
-							m.VStack(
-								m.HStack(titleNodes...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Clip()),
-								m.Text(msgLbl, metaSt),
-							).Style(m.NewStyle().Grow(1).MinW(0).H(2).PadTRBL(0, rightInner, 0, indent).Clip()),
+							rowContent,
 						))
 					},
-				}),
+				}).Key(listKey),
 			)
 		}
 		return searchRow, sideBody
@@ -1646,24 +2645,27 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	var sidebar m.Node
 	if p.showSide {
 		searchRow, sideBody := buildSessionsBody(false)
+		archLbl := "Arch"
+		if L.SidebarW >= 30 {
+			archLbl = "Archived"
+		}
 		newLbl := "+ New"
+		sideHdrRightGap := 2
 		sideHdrPadL := L.PaneX
 		sideHdrPadR := L.PaneX
 		if L.SidebarW < 28 {
 			newLbl = "+New"
-			sideHdrPadR = sideRightPad
+			sideHdrRightGap = 1
 		}
 		sideHdrRight := m.HStack(
-			flushTabBtn("side-arch", "Arch", incArch, false, func() {
+			flushTabBtn("side-arch", archLbl, incArch, false, func() {
 				p.app.SetIncludeArchived(!incArch)
 			}),
 			flushTextBtn("side-new", newLbl, th.Primary, func() {
 				p.app.NewSession()
-				if appHandle.SetFocus != nil {
-					appHandle.SetFocus("chat-composer")
-				}
+				focusComposer()
 			}),
-		).Gap(2).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+		).Gap(sideHdrRightGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 		sideHeader := m.VStack(
 			m.Box(m.Props{
 				Style: m.NewStyle().WPct(100).H(1).Fixed().Row().
@@ -1679,96 +2681,321 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			Key: "chat-side",
 			Style: m.NewStyle().W(L.SidebarW).Fixed().HPct(100).Col().
 				WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				markChatPaneFocus()
+				sideFocusedRef.Current.Store(true)
+				inspFocusedRef.Current.Store(false)
+				centerFocusedRef.Current.Store(false)
+				askDockFocusedRef.Current.Store(false)
+				if ev != nil && ev.Target != nil {
+					sideFocusedIDRef.Current = ev.Target.ID()
+				}
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+					sideFocusedRef.Current.Store(false)
+					sideFocusedIDRef.Current = ""
+				}
+			},
+			OnKeyDown: func(ev *m.KeyEvent) {
+				if ev.Key == m.KeyEscape && ev.Mod == m.ModNone && sessQuery != "" {
+					ev.StopPropagation()
+					ev.PreventDefault()
+					setSessQuery("")
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus("sessions-search")
+					}
+				}
+			},
 		},
 			sideHeader,
 			searchRow,
 			sideBody,
 		)
 	}
+	// Rescue focus to sessions-search if sessions-list unmounts while focused in docked chat-side.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		if p.showSide && sideFocusedRef.Current.Load() && sideFocusedIDRef.Current == "sessions-list" && len(shownSessions) == 0 && !anyChatModalOpen && !anyUIModalOpen() && appHandle.SetFocus != nil {
+			sideFocusedIDRef.Current = "sessions-search"
+			appHandle.SetFocus("sessions-search")
+		}
+		return nil
+	}, p.showSide, len(shownSessions) == 0, anyChatModalOpen, uiModalOpen)
+
+	subtleActionFG := m.Mix(th.FG, th.FGSecondary, 0.38)
 
 	// Narrow Sessions Sidebar drawer modal for viewports below 96 columns.
 	var narrowSideModal m.Node
 	if p.narrowModal == "sidebar" {
 		searchRow, sideBody := buildSessionsBody(true)
-		modalW := min(56, max(36, winW-4))
+		modalW := sideModalW
 		modalTopBar := m.HStack(
 			m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}, searchRow),
-			flushTabBtn("modal-side-arch", "Arch", incArch, false, func() {
-				p.app.SetIncludeArchived(!incArch)
-			}),
-			uiBtn("modal-side-new", "+ New", m.ButtonFlat, m.RolePrimary, false, func() {
-				p.app.NewSession()
-				if p.onCloseNarrowModal != nil {
-					p.onCloseNarrowModal()
-				}
-				if appHandle.SetFocus != nil {
-					appHandle.SetFocus("chat-composer")
-				}
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG))
-		sideBodyParts := []m.Node{modalTopBar, sideBody}
-		if len(shownSessions) > 0 {
-			selIdx := narrowSideIdx
-			if selIdx < 0 || selIdx >= len(shownSessions) {
-				selIdx = 0
-				for i, s := range shownSessions {
-					if s.ID == active.ID {
-						selIdx = i
-						break
+			m.HStack(
+				wrapSideModalAction("archived", flushTabBtn("modal-side-arch", "Archived", incArch, false, func() {
+					p.app.SetIncludeArchived(!incArch)
+				})),
+				wrapSideModalAction("new", flushTextBtn("modal-side-new", "+ New", th.Primary, func() {
+					setSessQuery("")
+					p.app.NewSession()
+					if p.onCloseNarrowModal != nil {
+						p.onCloseNarrowModal()
 					}
+				})),
+			).Gap(L.GapTextBtn).Style(m.NewStyle().Align(m.AlignCenter).BGColor(th.BG).Fixed()),
+		).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG))
+		sideBodyParts := []m.Node{modalTopBar, sideBody}
+		escHint := "esc close"
+		if sessQuery != "" {
+			escHint = "esc clear"
+		}
+		hasNarrowSideSel := len(shownSessions) > 0 && narrowSideResolvedIdx >= 0 && narrowSideResolvedIdx < len(shownSessions)
+		hasNarrowSideActions := hasNarrowSideSel && showSideActionRow
+		sideActionVerb := ""
+		switch narrowSideFocusKind {
+		case "clear":
+			if sessQuery != "" {
+				sideActionVerb = "clear"
+			}
+		case "archived":
+			sideActionVerb = "toggle"
+		case "new":
+			sideActionVerb = "new"
+		case "pin":
+			if hasNarrowSideActions {
+				if shownSessions[narrowSideResolvedIdx].Pinned {
+					sideActionVerb = "unpin"
+				} else {
+					sideActionVerb = "pin"
 				}
 			}
+		case "rename":
+			if hasNarrowSideActions {
+				sideActionVerb = "rename"
+			}
+		case "fork":
+			if hasNarrowSideActions {
+				sideActionVerb = "fork"
+			}
+		case "delete":
+			if hasNarrowSideActions {
+				sideActionVerb = "delete"
+			}
+		}
+		sideActionHint := func(budget int) string {
+			return pickFitHint(
+				budget,
+				"⏎ "+sideActionVerb+" · tab focus · "+escHint,
+				"⏎ "+sideActionVerb+" · tab · "+escHint,
+				"⏎ "+sideActionVerb+" · "+escHint,
+				"⏎ "+sideActionVerb+" · esc",
+				escHint,
+				"esc",
+			)
+		}
+		var modalFooterNode m.Node
+		if hasNarrowSideSel {
+			selIdx := narrowSideResolvedIdx
 			selSess := shownSessions[selIdx]
 			selTitle := formatSessionTitle(selSess, active, untitledIdxFor(selSess.ID))
 			selPinLbl := "Pin"
-			selPinFG := th.FGSecondary
+			selPinFG := subtleActionFG
 			if selSess.Pinned {
 				selPinLbl = "Unpin"
 				selPinFG = th.Warning
 			}
-			selActionRow := m.HStack(
-				m.Text(selTitle, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).Grow(1).MinW(0).NoWrapText().Truncate()),
-				m.HStack(
-					flushTextBtn("modal-side-pin", selPinLbl, selPinFG, func() {
-						nextPin := !selSess.Pinned
-						p.app.MarkSession(selSess.ID, &nextPin, nil)
-					}),
-					flushTextBtn("modal-side-rename", "Rename", th.FGSecondary, func() {
-						if p.onCloseNarrowModal != nil {
-							p.onCloseNarrowModal()
-						}
-						openRenameSession(selSess.ID, selSess.Title)
-					}),
-					flushTextBtn("modal-side-delete", "Delete", th.Error, func() {
-						if p.onCloseNarrowModal != nil {
-							p.onCloseNarrowModal()
-						}
-						if p.onRequestDelete != nil {
-							p.onRequestDelete(selSess.ID, selTitle)
-						}
-					}),
-				).Gap(max(2, L.GapInline)).Style(m.NewStyle().Align(m.AlignCenter).BGColor(th.BG).Fixed()),
-			).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).BGColor(th.BG))
-			sideBodyParts = append(sideBodyParts, selActionRow)
+			sideSwitchSeq := link.ProfileSwitchSeq
+			selActionBtns := []m.Node{
+				wrapSideModalAction("pin", flushTextBtn("modal-side-pin", selPinLbl, selPinFG, func() {
+					if !p.app.CheckProfileSeq(sideSwitchSeq) {
+						return
+					}
+					setNarrowSideSelID(selSess.ID)
+					setNarrowSideIdx(selIdx)
+					nextPin := !selSess.Pinned
+					p.app.MarkSession(selSess.ID, &nextPin, nil)
+				})),
+				wrapSideModalAction("rename", flushTextBtn("modal-side-rename", "Rename", subtleActionFG, func() {
+					if !p.app.CheckProfileSeq(sideSwitchSeq) {
+						return
+					}
+					if p.onCloseNarrowModal != nil {
+						p.onCloseNarrowModal()
+					}
+					rawTitle := selSess.Title
+					if selSess.ID == active.ID {
+						rawTitle = activeRawTitle(active, sessions)
+					}
+					openRenameSession(selSess.ID, rawTitle)
+				})),
+				wrapSideModalAction("fork", flushTextBtn("modal-side-fork", "Fork", subtleActionFG, func() {
+					if !p.app.CheckProfileSeq(sideSwitchSeq) {
+						return
+					}
+					if p.onCloseNarrowModal != nil {
+						p.onCloseNarrowModal()
+					}
+					p.app.BranchSession(selSess.ID)
+				})),
+				wrapSideModalAction("delete", flushTextBtn("modal-side-delete", "Delete", th.Error, func() {
+					if !p.app.CheckProfileSeq(sideSwitchSeq) {
+						return
+					}
+					if p.onCloseNarrowModal != nil {
+						p.onCloseNarrowModal()
+					}
+					if p.onRequestDelete != nil {
+						p.onRequestDelete(selSess.ID, selTitle)
+					}
+				})),
+			}
+			if sideActionsInFooter {
+				minClearance := max(L.GapCol, L.GapTextBtn+2)
+				actionsW := m.StringWidth(selPinLbl) + m.StringWidth("Rename") + m.StringWidth("Fork") + m.StringWidth("Delete") + 3*L.GapTextBtn
+				hintBudget := sideModalInnerW - minClearance - actionsW
+				var sideModalHint string
+				if sideActionVerb != "" {
+					sideModalHint = sideActionHint(hintBudget)
+				} else if len(shownSessions) > 1 {
+					sideModalHint = pickFitHint(
+						hintBudget,
+						"↑↓ · ⏎ open · tab actions · "+escHint,
+						"↑↓ · ⏎ open · tab focus · "+escHint,
+						"↑↓ · ⏎ open · tab · "+escHint,
+						"↑↓ · ⏎ open · "+escHint,
+						"⏎ open · "+escHint,
+						escHint,
+						"esc",
+					)
+				} else {
+					sideModalHint = pickFitHint(
+						hintBudget,
+						"⏎ open · tab actions · "+escHint,
+						"⏎ open · tab focus · "+escHint,
+						"⏎ open · tab · "+escHint,
+						"⏎ open · "+escHint,
+						escHint,
+						"esc",
+					)
+				}
+				modalFooterNode = m.HStack(
+					m.Text(sideModalHint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate().Grow(1).MinW(0)),
+					m.HStack(selActionBtns...).Gap(L.GapTextBtn).Style(m.NewStyle().Fixed().Align(m.AlignCenter).BGColor(th.BG)),
+				).Gap(minClearance).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).BGColor(th.BG))
+			} else {
+				if showSideActionRow {
+					selActionRow := m.HStack(selActionBtns...).Gap(L.GapTextBtn).Style(
+						m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG).PadTRBL(0, 0, 0, 2),
+					)
+					sideBodyParts = append(sideBodyParts, selActionRow)
+				}
+				var sideModalHint string
+				if sideActionVerb != "" {
+					sideModalHint = sideActionHint(sideModalInnerW)
+				} else if !showSideActionRow {
+					if len(shownSessions) > 1 {
+						sideModalHint = pickFitHint(
+							sideModalInnerW,
+							"↑↓ · ⏎ open · tab focus · "+escHint,
+							"↑↓ · ⏎ open · "+escHint,
+							"⏎ open · "+escHint,
+							escHint,
+							"esc",
+						)
+					} else {
+						sideModalHint = pickFitHint(
+							sideModalInnerW,
+							"⏎ open · tab focus · "+escHint,
+							"⏎ open · "+escHint,
+							escHint,
+							"esc",
+						)
+					}
+				} else if len(shownSessions) > 1 {
+					sideModalHint = pickFitHint(
+						sideModalInnerW,
+						"↑↓ · ⏎ open · tab actions · "+escHint,
+						"↑↓ · ⏎ open · tab focus · "+escHint,
+						"↑↓ · ⏎ open · "+escHint,
+						"⏎ open · "+escHint,
+						escHint,
+						"esc",
+					)
+				} else {
+					sideModalHint = pickFitHint(
+						sideModalInnerW,
+						"⏎ open · tab actions · "+escHint,
+						"⏎ open · tab focus · "+escHint,
+						"⏎ open · "+escHint,
+						escHint,
+						"esc",
+					)
+				}
+				modalFooterNode = m.HStack(
+					m.Text(sideModalHint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate()),
+				).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG))
+			}
+		} else {
+			emptyHint := pickFitHint(sideModalInnerW, "tab actions · "+escHint, "tab focus · "+escHint, "tab · "+escHint, escHint, "esc")
+			if sideActionVerb != "" {
+				emptyHint = sideActionHint(sideModalInnerW)
+			}
+			modalFooterNode = m.HStack(
+				m.Text(emptyHint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate()),
+			).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG))
 		}
-		sideModalHint := "↑↓ navigate · ⏎ open · esc close"
-		if len(shownSessions) == 0 {
-			sideModalHint = "esc close"
+		sideModalBody := m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).Col().GapAll(sideModalGap).BGColor(th.BG),
+			OnKeyDown: func(ev *m.KeyEvent) {
+				if ev.PropagationStopped() || ev.DefaultPrevented() || ev.Mod != m.ModNone || len(shownSessions) == 0 || sideActionVerb != "" {
+					return
+				}
+				if ev.Target != nil && ev.Target.ID() == "sessions-modal-list" {
+					return
+				}
+				modalSel := narrowSideResolvedIdx
+				switch ev.Key {
+				case m.KeyUp:
+					ev.StopPropagation()
+					ev.PreventDefault()
+					selectNarrowSideIdx(modalSel - 1)
+				case m.KeyDown:
+					ev.StopPropagation()
+					ev.PreventDefault()
+					selectNarrowSideIdx(modalSel + 1)
+				case m.KeyPageUp:
+					ev.StopPropagation()
+					ev.PreventDefault()
+					selectNarrowSideIdx(modalSel - sideModalPageStep)
+				case m.KeyPageDown:
+					ev.StopPropagation()
+					ev.PreventDefault()
+					selectNarrowSideIdx(modalSel + sideModalPageStep)
+				}
+			},
+		}, sideBodyParts...)
+		onSideEscape := func() {
+			if sessQuery != "" {
+				clearNarrowSessQuery()
+				return
+			}
+			if p.onCloseNarrowModal != nil {
+				p.onCloseNarrowModal()
+			}
 		}
-		modalFooter := m.HStack(
-			m.Text(sideModalHint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate()),
-		).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG))
-		narrowSideModal = uiModal(
+		narrowSideModal = keyedNode("chat-narrow-side-modal", uiModalWithEscape(
 			true,
 			"Sessions",
 			"",
 			modalW,
 			winW,
 			winH,
-			modalFooter,
+			modalFooterNode,
 			p.onCloseNarrowModal,
-			sideBodyParts...,
-		)
+			onSideEscape,
+			sideModalBody,
+		))
 	}
 
 	// Resolve effective model, provider, effort, and server-offered efforts from State + ChatInfo.
@@ -1788,8 +3015,15 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	headerTitle := formatHeaderTitle(active, fallbackTitle, untitledIdxFor(active.ID))
 	isPinned := hasActiveSummary && activeSummary.Pinned
 
-	// Budget chat header actions using exact rendered widths while always preserving >= 16 cols for title+spinner.
-	const minTitleReserve = 16
+	// Budget chat header actions using exact rendered widths while preserving room for title and busy spinner.
+	minTitleReserve := 16
+	if active.Busy {
+		if centerW >= 100 {
+			minTitleReserve = 26
+		} else {
+			minTitleReserve = 20
+		}
+	}
 	const modelChevron = " ▾"
 	textActionGap := max(2, L.GapInline)
 	hdrGap := textActionGap
@@ -1809,70 +3043,148 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		usedRightW += w
 	}
 
+	centerTrackedID := ""
+	if isCenterDynamicID(centerFocusedIDRef.Current) {
+		centerTrackedID = centerFocusedIDRef.Current
+	}
+	centerTracker := &chatFocusTracker{target: centerTrackedID}
+
+	hdrSwitchSeq := link.ProfileSwitchSeq
 	var stopNode m.Node
 	if active.Busy {
-		stopNode = uiBtn("chat-stop-btn", "Stop", m.ButtonSolid, m.RoleDanger, false, func() { p.app.Stop() })
-		consumeRight(m.StringWidth("Stop")+4, false)
+		stopAction := func() {
+			if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+				return
+			}
+			p.app.Stop()
+			focusPrimaryInput()
+		}
+		if m.StringWidth("Stop")+4 <= availRightW {
+			stopNode = uiBtn("chat-stop-btn", "Stop", m.ButtonSolid, m.RoleDanger, false, stopAction)
+			consumeRight(m.StringWidth("Stop")+4, false)
+		} else if m.StringWidth("Stop") <= availRightW {
+			stopNode = flushTextBtn("chat-stop-btn", "Stop", th.Error, stopAction)
+			consumeRight(m.StringWidth("Stop"), false)
+		} else if availRightW >= 1 {
+			stopNode = flushTextBtn("chat-stop-btn", "■", th.Error, stopAction)
+			consumeRight(1, false)
+		}
+		if stopNode != nil {
+			centerTracker.seen("chat-stop-btn")
+		}
 	}
 
-	var jumpNode m.Node
-	if !atBottom && len(items) > 1 {
-		jumpAction := func() {
-			setBottomState(true)
-			if vpRef.Current != nil {
-				vpRef.Current.ScrollToEnd()
-			}
-			if appHandle.SetFocus != nil {
-				appHandle.SetFocus("chat-composer")
-			}
+	// Reserve minimum model switcher width before placing active voice or optional jump controls
+	// so usedRightW <= availRightW holds on every viewport width.
+	remAfterStop := availRightW - usedRightW
+	if usedRightW > 0 {
+		remAfterStop -= hdrGap
+	}
+	minModelW := 10
+	if remAfterStop < 10 {
+		if remAfterStop >= m.StringWidth("▾")+4 {
+			minModelW = m.StringWidth("▾") + 4
+		} else if remAfterStop >= m.StringWidth("▾") {
+			minModelW = m.StringWidth("▾")
+		} else {
+			minModelW = 0
 		}
-		if canAddRight(m.StringWidth("↓ Latest")+4, usedRightW > 0) {
-			jumpNode = uiBtn("chat-jump-bottom", "↓ Latest", m.ButtonFlat, m.RolePrimary, false, jumpAction)
-			consumeRight(m.StringWidth("↓ Latest")+4, usedRightW > 0)
-		} else if canAddRight(m.StringWidth("↓")+4, usedRightW > 0) {
-			jumpNode = uiBtn("chat-jump-bottom", "↓", m.ButtonFlat, m.RolePrimary, false, jumpAction)
-			consumeRight(m.StringWidth("↓")+4, usedRightW > 0)
+	}
+	canAddRightWithModel := func(w int) bool {
+		if minModelW <= 0 {
+			return canAddRight(w, usedRightW > 0)
 		}
+		need := w + hdrGap + minModelW
+		if usedRightW > 0 {
+			need += hdrGap
+		}
+		return usedRightW+need <= availRightW
 	}
 
 	var voiceNodes []m.Node
-	voiceNodeW := 0
-	voiceIsStoppingStage := voice.Stage == "Speaking" || voice.Stage == "Thinking" || voice.Stage == "Transcribing" || voice.Stage == "Starting"
+	voiceIsStoppingStage := voice.Stage == "Transcribing" || voice.Stage == "Starting"
 	if voice.Active {
 		vLbl := formatHeaderVoiceLabel(voice.Stage, centerW < 100)
-		vClick := func() { p.app.ToggleVoice() }
-		if voiceIsStoppingStage {
-			vClick = func() { p.app.StopVoice() }
+		vClick := func() {
+			if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+				return
+			}
+			p.app.ToggleVoiceFor(hdrSwitchSeq, true)
+			focusPrimaryInput()
 		}
-		vBtn := flushTextBtn("chat-voice-btn", vLbl, th.Warning, vClick)
+		if voiceIsStoppingStage {
+			vClick = func() {
+				if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+					return
+				}
+				p.app.StopVoice()
+				focusPrimaryInput()
+			}
+		}
 		vW := m.StringWidth(vLbl)
-		if !voiceIsStoppingStage && canAddRight(vW+2, usedRightW > 0) {
+		if !voiceIsStoppingStage && canAddRightWithModel(vW+2) {
 			voiceNodes = []m.Node{
 				m.HStack(
-					vBtn,
-					flushTextBtn("chat-voice-stop", "×", th.Error, func() { p.app.StopVoice() }),
+					keyedNode("hdr-voice-btn", flushTextBtn("chat-voice-btn", vLbl, th.Warning, vClick)),
+					keyedNode("hdr-voice-stop", flushTextBtn("chat-voice-stop", "×", th.Error, func() {
+						if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+							return
+						}
+						p.app.StopVoice()
+						focusPrimaryInput()
+					})),
 				).Gap(1).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 			}
-			voiceNodeW = vW + 2
-		} else {
-			voiceNodes = []m.Node{vBtn}
-			voiceNodeW = vW
+			centerTracker.seen("chat-voice-btn")
+			centerTracker.seen("chat-voice-stop")
+			consumeRight(vW+2, usedRightW > 0)
+		} else if canAddRightWithModel(vW) {
+			voiceNodes = []m.Node{flushTextBtn("chat-voice-btn", vLbl, th.Warning, vClick)}
+			centerTracker.seen("chat-voice-btn")
+			consumeRight(vW, usedRightW > 0)
+		} else if shortLbl := formatHeaderVoiceLabel(voice.Stage, true); shortLbl != vLbl && canAddRightWithModel(m.StringWidth(shortLbl)) {
+			voiceNodes = []m.Node{flushTextBtn("chat-voice-btn", shortLbl, th.Warning, vClick)}
+			centerTracker.seen("chat-voice-btn")
+			consumeRight(m.StringWidth(shortLbl), usedRightW > 0)
+		} else if canAddRightWithModel(m.StringWidth("●")) {
+			voiceNodes = []m.Node{flushTextBtn("chat-voice-btn", "●", th.Warning, vClick)}
+			centerTracker.seen("chat-voice-btn")
+			consumeRight(m.StringWidth("●"), usedRightW > 0)
 		}
-		consumeRight(voiceNodeW, usedRightW > 0)
+	}
+
+	var jumpNode m.Node
+	if !atBottom && hasTranscript {
+		jumpAction := func() {
+			scrollTranscriptEnd()
+			focusPrimaryInput()
+		}
+		if canAddRightWithModel(m.StringWidth("↓ Latest") + 4) {
+			jumpNode = uiBtn("chat-jump-bottom", "↓ Latest", m.ButtonFlat, m.RolePrimary, false, jumpAction)
+			consumeRight(m.StringWidth("↓ Latest")+4, usedRightW > 0)
+		} else if canAddRightWithModel(m.StringWidth("↓") + 4) {
+			jumpNode = uiBtn("chat-jump-bottom", "↓", m.ButtonFlat, m.RolePrimary, false, jumpAction)
+			consumeRight(m.StringWidth("↓")+4, usedRightW > 0)
+		}
+		if jumpNode != nil {
+			centerTracker.seen("chat-jump-bottom")
+		}
 	}
 
 	// Reserve model switcher width dynamically so long model names truncate cleanly without clipping peers.
 	minModelBtnW := 14
 	wantSessActions := active.ID != "" && !active.Busy
 	pinLbl := "Pin"
-	pinFG := th.FGSecondary
+	pinFG := subtleActionFG
 	if isPinned {
 		pinLbl = "Unpin"
 		pinFG = th.Warning
 	}
 	wantCompactNew := !p.showSide && active.ID != ""
 	newBtnW := m.StringWidth("+ New")
-	sessClusterW := 1 + hdrGap + m.StringWidth(pinLbl) + textActionGap + m.StringWidth("Rename") + textActionGap + m.StringWidth("Fork") + textActionGap + m.StringWidth("Delete")
+	sessBtnsW := m.StringWidth(pinLbl) + textActionGap + m.StringWidth("Rename") + textActionGap + m.StringWidth("Fork") + textActionGap + m.StringWidth("Delete")
+	sessClusterW := 1 + hdrGap + sessBtnsW
+	combinedSessW := 1 + hdrGap + newBtnW + textActionGap + sessBtnsW
 
 	// Estimate optional controls to size model button harmoniously before greedy placement.
 	estExtra := 0
@@ -1882,10 +3194,11 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	if !voice.Active {
 		estExtra += hdrGap + m.StringWidth("Voice")
 	}
-	if wantCompactNew {
-		estExtra += hdrGap + newBtnW
-	}
-	if wantSessActions {
+	if wantCompactNew && wantSessActions {
+		estExtra += hdrGap + combinedSessW
+	} else if wantCompactNew {
+		estExtra += hdrGap + 1 + hdrGap + newBtnW
+	} else if wantSessActions {
 		estExtra += hdrGap + sessClusterW
 	}
 	modelGap := 0
@@ -1893,21 +3206,34 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		modelGap = hdrGap
 	}
 	modelBudget := availRightW - usedRightW - modelGap
-	if !hasModel && (centerW <= 84 || modelBudget-estExtra < m.StringWidth("Choose model ▾")+4) {
-		modelText = "Model"
-		minModelBtnW = m.StringWidth("Model ▾") + 4
+	var modelNode m.Node
+	if modelBudget >= 10 {
+		if !hasModel && (centerW <= 84 || modelBudget-estExtra < m.StringWidth("Choose model ▾")+4) {
+			modelText = "Model"
+			minModelBtnW = m.StringWidth("Model ▾") + 4
+		}
+		modelCap := 28
+		if wantSessActions {
+			modelCap = 24
+		}
+		modelBtnTargetW := min(modelCap+4, max(minModelBtnW, modelBudget-estExtra))
+		modelBtnTargetW = max(10, min(modelBtnTargetW, modelBudget))
+		modelMaxTextW := max(1, modelBtnTargetW-4-m.StringWidth(modelChevron))
+		modelLabel := m.Truncate(modelText, modelMaxTextW, "…") + modelChevron
+		modelBtnW := m.StringWidth(modelLabel) + 4
+		modelNode = uiBtn("chat-model-btn", modelLabel, m.ButtonFlat, m.RoleDefault, false, openModelPicker)
+		consumeRight(modelBtnW, usedRightW > 0)
+	} else if modelBudget >= m.StringWidth("▾")+4 {
+		modelNode = uiBtn("chat-model-btn", "▾", m.ButtonFlat, m.RoleDefault, false, openModelPicker)
+		consumeRight(m.StringWidth("▾")+4, usedRightW > 0)
+	} else if modelBudget >= m.StringWidth("▾") {
+		modelNode = flushTextBtn("chat-model-btn", "▾", subtleActionFG, openModelPicker)
+		consumeRight(m.StringWidth("▾"), usedRightW > 0)
 	}
-	modelCap := 28
-	if wantSessActions {
-		modelCap = 24
+
+	if modelNode != nil {
+		centerTracker.seen("chat-model-btn")
 	}
-	modelBtnTargetW := min(modelCap+4, max(minModelBtnW, modelBudget-estExtra))
-	modelBtnTargetW = max(8, min(modelBtnTargetW, max(8, modelBudget)))
-	modelMaxTextW := max(4, modelBtnTargetW-4-m.StringWidth(modelChevron))
-	modelLabel := m.Truncate(modelText, modelMaxTextW, "…") + modelChevron
-	modelBtnW := m.StringWidth(modelLabel) + 4
-	modelNode := uiBtn("chat-model-btn", modelLabel, m.ButtonFlat, m.RoleDefault, false, openModelPicker)
-	consumeRight(modelBtnW, usedRightW > 0)
 
 	var effortNode m.Node
 	if len(efforts) > 0 {
@@ -1922,90 +3248,176 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		if chosenEffLbl != "" {
 			effList := efforts
 			curEff := effEffort
-			effortNode = flushTextBtn("chat-effort-btn", chosenEffLbl, th.FGSecondary, func() {
+			reqSID := active.ID
+			effortNode = flushTextBtn("chat-effort-btn", chosenEffLbl, subtleActionFG, func() {
+				if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+					return
+				}
 				next := effList[0]
 				for i, e := range effList {
 					if strings.EqualFold(e, curEff) {
-						next = effList[(i+1)%len(effList)]
+						if i+1 < len(effList) {
+							next = effList[i+1]
+						} else {
+							next = ""
+						}
 						break
 					}
 				}
-				p.app.SetEffort(next)
+				p.app.SetEffortFor(hdrSwitchSeq, reqSID, next)
 			})
+			centerTracker.seen("chat-effort-btn")
 			consumeRight(m.StringWidth(chosenEffLbl), usedRightW > 0)
 		}
 	}
 
 	if !voice.Active && canAddRight(m.StringWidth("Voice"), usedRightW > 0) {
 		voiceNodes = []m.Node{
-			flushTextBtn("chat-voice-btn", "Voice", th.FGSecondary, func() { p.app.ToggleVoice() }),
+			flushTextBtn("chat-voice-btn", "Voice", subtleActionFG, func() {
+				if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+					return
+				}
+				p.app.ToggleVoiceFor(hdrSwitchSeq, false)
+				focusPrimaryInput()
+			}),
 		}
+		centerTracker.seen("chat-voice-btn")
 		consumeRight(m.StringWidth("Voice"), usedRightW > 0)
 	}
 
-	var newNode m.Node
-	if wantCompactNew && canAddRight(newBtnW, usedRightW > 0) {
-		newNode = flushTextBtn("chat-new-btn", "+ New", th.Primary, func() {
-			p.app.NewSession()
-			if appHandle.SetFocus != nil {
-				appHandle.SetFocus("chat-composer")
-			}
-		})
-		consumeRight(newBtnW, usedRightW > 0)
-	}
-
-	var sessActionsNodes []m.Node
-	if wantSessActions && canAddRight(sessClusterW, usedRightW > 0) {
-		consumeRight(sessClusterW, usedRightW > 0)
-		sessActionBtns := []m.Node{
-			flushTextBtn("chat-pin-btn", pinLbl, pinFG, func() {
+	newBtnNode := keyedNode("hdr-new-btn", flushTextBtn("chat-new-btn", "+ New", th.Primary, func() {
+		p.app.NewSession()
+		focusComposer()
+	}))
+	buildSessActionBtns := func(includeNew bool) []m.Node {
+		btns := make([]m.Node, 0, 5)
+		if includeNew {
+			btns = append(btns, newBtnNode)
+		}
+		btns = append(btns,
+			keyedNode("hdr-pin-btn", flushTextBtn("chat-pin-btn", pinLbl, pinFG, func() {
+				if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+					return
+				}
 				next := !isPinned
 				p.app.MarkSession(active.ID, &next, nil)
-			}),
-			flushTextBtn("chat-rename-btn", "Rename", th.FGSecondary, openRenameModal),
-			flushTextBtn("chat-fork-btn", "Fork", th.FGSecondary, func() {
+				focusPrimaryInput()
+			})),
+			keyedNode("hdr-rename-btn", flushTextBtn("chat-rename-btn", "Rename", subtleActionFG, openRenameModal)),
+			keyedNode("hdr-fork-btn", flushTextBtn("chat-fork-btn", "Fork", subtleActionFG, func() {
+				if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+					return
+				}
 				p.app.BranchSession(active.ID)
-			}),
-			flushTextBtn("chat-del-btn", "Delete", th.Error, func() {
+				focusComposer()
+			})),
+			keyedNode("hdr-del-btn", flushTextBtn("chat-del-btn", "Delete", th.Error, func() {
+				if !p.app.CheckProfileSeq(hdrSwitchSeq) {
+					return
+				}
 				if p.onRequestDelete != nil {
 					p.onRequestDelete(active.ID, headerTitle)
 				}
-			}),
-		}
+			})),
+		)
+		return btns
+	}
+
+	var newNodes []m.Node
+	var sessActionsNodes []m.Node
+	if wantCompactNew && wantSessActions && canAddRight(combinedSessW, usedRightW > 0) {
+		consumeRight(combinedSessW, usedRightW > 0)
+		centerTracker.seen("chat-new-btn")
+		centerTracker.seen("chat-pin-btn")
+		centerTracker.seen("chat-rename-btn")
+		centerTracker.seen("chat-fork-btn")
+		centerTracker.seen("chat-del-btn")
 		sessActionsNodes = []m.Node{
-			m.Text("·", m.NewStyle().FGColor(th.BorderHighlight).NoWrapText().Fixed()),
-			m.HStack(sessActionBtns...).Gap(textActionGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
+			keyedNode("hdr-sess-sep", m.Text("·", m.NewStyle().FGColor(th.BorderHighlight).NoWrapText().Fixed())),
+			m.HStack(buildSessActionBtns(true)...).Gap(textActionGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed()).Key("hdr-sess-acts"),
+		}
+	} else {
+		if wantCompactNew {
+			needNewW := newBtnW
+			addNewSep := len(voiceNodes) > 0 || effortNode != nil
+			if addNewSep {
+				needNewW += 1 + hdrGap
+			}
+			if canAddRight(needNewW, usedRightW > 0) {
+				if addNewSep {
+					newNodes = append(newNodes, keyedNode("hdr-new-sep", m.Text("·", m.NewStyle().FGColor(th.BorderHighlight).NoWrapText().Fixed())))
+				}
+				newNodes = append(newNodes, newBtnNode)
+				centerTracker.seen("chat-new-btn")
+				consumeRight(needNewW, usedRightW > 0)
+			}
+		}
+		if wantSessActions && canAddRight(sessClusterW, usedRightW > 0) {
+			consumeRight(sessClusterW, usedRightW > 0)
+			centerTracker.seen("chat-pin-btn")
+			centerTracker.seen("chat-rename-btn")
+			centerTracker.seen("chat-fork-btn")
+			centerTracker.seen("chat-del-btn")
+			sessActionsNodes = []m.Node{
+				keyedNode("hdr-sess-sep", m.Text("·", m.NewStyle().FGColor(th.BorderHighlight).NoWrapText().Fixed())),
+				m.HStack(buildSessActionBtns(false)...).Gap(textActionGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed()).Key("hdr-sess-acts"),
+			}
 		}
 	}
 
 	var hdrActions []m.Node
 	if jumpNode != nil {
-		hdrActions = append(hdrActions, jumpNode)
+		hdrActions = append(hdrActions, keyedNode("hdr-jump", jumpNode))
 	}
-	hdrActions = append(hdrActions, modelNode)
+	if modelNode != nil {
+		hdrActions = append(hdrActions, keyedNode("hdr-model", modelNode))
+	}
 	if effortNode != nil {
-		hdrActions = append(hdrActions, effortNode)
+		hdrActions = append(hdrActions, keyedNode("hdr-effort", effortNode))
 	}
-	if len(voiceNodes) > 0 {
-		hdrActions = append(hdrActions, voiceNodes...)
+	for i, vn := range voiceNodes {
+		hdrActions = append(hdrActions, keyedNode(fmt.Sprintf("hdr-voice-%d", i), vn))
 	}
-	if newNode != nil {
-		hdrActions = append(hdrActions, newNode)
+	if len(newNodes) > 0 {
+		hdrActions = append(hdrActions, newNodes...)
 	}
 	if len(sessActionsNodes) > 0 {
 		hdrActions = append(hdrActions, sessActionsNodes...)
 	}
 	if stopNode != nil {
-		hdrActions = append(hdrActions, stopNode)
+		hdrActions = append(hdrActions, keyedNode("hdr-stop", stopNode))
 	}
 
 	var titleParts []m.Node
 	if isPinned {
-		titleParts = append(titleParts, m.Text("*", m.NewStyle().FGColor(th.Warning).Bold().NoWrapText().Fixed()))
+		titleParts = append(titleParts, keyedNode("hdr-pin-star", m.Text("*", m.NewStyle().FGColor(th.Warning).Bold().NoWrapText().Fixed())))
 	}
-	titleParts = append(titleParts, m.Text(headerTitle, m.NewStyle().FGColor(th.FGHighlightStrong).Bold().MinW(0).Truncate()))
+	titleParts = append(titleParts, keyedNode("hdr-title", m.Text(headerTitle, m.NewStyle().FGColor(th.FGHighlightStrong).Bold().MinW(0).Truncate())))
 	if active.Busy {
-		titleParts = append(titleParts, m.Spinner(m.SpinnerProps{Label: cmp.Or(active.Activity, "thinking"), Role: m.RolePrimary}))
+		leftBudget := centerW - 2*L.PaneX
+		if usedRightW > 0 {
+			leftBudget -= usedRightW + L.GapCol
+		}
+		pinW := 0
+		if isPinned {
+			pinW = 1 + L.GapInline
+		}
+		titleNeed := min(m.StringWidth(headerTitle), 14)
+		if centerW < 100 {
+			titleNeed = min(m.StringWidth(headerTitle), 10)
+		}
+		maxActW := 16
+		if centerW < 100 {
+			maxActW = 10
+		}
+		spinBudget := leftBudget - pinW - titleNeed - L.GapInline - 2
+		maxActW = min(maxActW, spinBudget)
+		if maxActW >= 3 {
+			actLbl := m.Truncate(cmp.Or(oneLine(state.CleanText(active.Activity), 0), "thinking"), maxActW, "…")
+			titleParts = append(titleParts, keyedNode("hdr-spinner", m.Spinner(m.SpinnerProps{Label: actLbl, Role: m.RolePrimary, Style: m.NewStyle().Fixed()})))
+		} else if leftBudget-pinW-L.GapInline >= 6 {
+			titleParts = append(titleParts, keyedNode("hdr-spinner", m.Spinner(m.SpinnerProps{Role: m.RolePrimary, Style: m.NewStyle().Fixed()})))
+		}
 	}
 
 	chatHeader := keyedNode("chat-hdr", paneHeader(L, th,
@@ -2013,37 +3425,324 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		m.HStack(hdrActions...).Gap(hdrGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 	))
 
+	// Composer sizing is budgeted first so the composer is never clipped off short viewports (80x24).
+	sendLabel := "Send"
+	if active.Busy {
+		sendLabel = "Steer"
+	}
+	sendDisabled := strings.TrimSpace(draft) == ""
+	sendBtnW := max(7, m.StringWidth(sendLabel)+4)
+	composerBoxW := max(16, centerW-2*L.PaneX-sendBtnW-L.GapInline)
+	// Account for outer rounded border (2) and horizontal inset padding (2).
+	taAvailW := max(8, composerBoxW-4)
+	composerBottomPad := 0
+	if winH >= 30 {
+		composerBottomPad = 1
+	}
+	maxComposerRows := 6
+	if winH <= 30 {
+		maxComposerRows = 4
+	}
+	composerBudget := max(3, (winH-6)/3)
+	maxComposerRows = max(1, min(maxComposerRows, composerBudget-2-composerBottomPad))
+	totalDraftLines := wrappedLines(draft, taAvailW)
+	taRows := max(1, min(maxComposerRows, totalDraftLines))
+	framedRows := taRows
+	sendPadBottom := 1
+
+	topPad := max(1, L.PaneY)
+	bottomPad := max(1, L.PaneY)
+	composerBoxH := framedRows + 2
+
+	// Budget secondary composer strips against the vertical space above the composer (leaving at
+	// least 1 row for the transcript). When an interactive Approval or Questions dock is active on
+	// compact heights (winH <= 26), suppress secondary strips so the Ask dock and composer never clip.
+	hasApproval := len(active.Approvals) > 0
+	hasQuestions := !hasApproval && hasUnansweredQuestions(active.Questions)
+	hasAsk := hasApproval || hasQuestions
+	totalAboveComposer := max(0, winH-6-composerBoxH-composerBottomPad-1)
+	stripBudget := totalAboveComposer
+	if hasAsk {
+		if winH <= 26 {
+			stripBudget = 0
+		} else {
+			askReserve := min(totalAboveComposer, 2+L.GapBlock+5)
+			stripBudget = max(0, totalAboveComposer-askReserve)
+		}
+	}
+	remStripBudget := stripBudget
+
+	// Live voice partial transcription preview strip above the composer.
+	var voicePartialStrip m.Node
+	voicePartialH := 0
+	if partial := strings.TrimSpace(state.CleanText(voice.Partial)); partial != "" && remStripBudget > 0 {
+		voicePartialStrip, voicePartialH = renderVoicePartialStrip(voice.Stage, partial, centerW, remStripBudget, L, th, p.app, focusPrimaryInput, centerTracker)
+		remStripBudget = max(0, remStripBudget-voicePartialH)
+	}
+
 	// Compact queued messages strip above the composer.
 	var queueStrip m.Node
 	queueH := 0
-	if active.Queue != nil && len(active.Queue.GetMessages()) > 0 {
-		queueStrip, queueH = renderQueueStrip(active.Queue, centerW, winH, L, th, p.app)
+	if active.Queue != nil && len(active.Queue.GetMessages()) > 0 && remStripBudget > 0 {
+		queueStrip, queueH = renderQueueStrip(active.Queue, centerW, winH, remStripBudget, L, th, p.app, link.ProfileSwitchSeq, focusPrimaryInput, centerTracker)
+		remStripBudget = max(0, remStripBudget-queueH)
 	}
 
 	// Staged attachments strip above the composer with per-item detach buttons.
 	var attachedStrip m.Node
 	attachedH := 0
-	if len(active.Attached) > 0 {
-		attachedStrip, attachedH = renderAttachedStrip(active.Attached, centerW, L, th, p.app)
+	if len(active.Attached) > 0 && remStripBudget > 0 {
+		attachedStrip, attachedH = renderAttachedStrip(active.Attached, centerW, remStripBudget, L, th, p.app, link.ProfileSwitchSeq, focusPrimaryInput, centerTracker)
 	}
 
-	// Live voice partial transcription preview strip above the composer.
-	var voicePartialStrip m.Node
-	voicePartialH := 0
-	if partial := strings.TrimSpace(state.CleanText(voice.Partial)); partial != "" {
-		voicePartialStrip, voicePartialH = renderVoicePartialStrip(voice.Stage, partial, centerW, L, th, p.app)
+	// Docked interactive Ask panel (tool approvals or clarifying questions), bounded against
+	// actual remaining rows after transcript padding, composer, and strips without hard-flooring
+	// past remaining height. Collapse transcript vertical padding when tight so pending approvals
+	// retain Allow/Deny button rows without clipping the composer off 80x24.
+	remBeforeAsk := max(0, winH-6-topPad-bottomPad-composerBoxH-composerBottomPad-queueH-attachedH-voicePartialH)
+	if remBeforeAsk < 6 || (hasAsk && remBeforeAsk < 7) {
+		topPad = 0
+		bottomPad = 0
+		remBeforeAsk = max(0, winH-6-composerBoxH-composerBottomPad-queueH-attachedH-voicePartialH)
 	}
-
-	// Live '/' slash command and '@' reference autocomplete popup strictly above the composer.
-	effCaret := max(0, min(caretByte, len(draft)))
-	acPrefix := draft[:effCaret]
-	acOpen := len(acItems) > 0 && acKind != "" && acPrefix != acDismissed
-	clampedAcIdx := -1
-	if len(acItems) > 0 {
-		if acIdx >= 0 && acIdx < len(acItems) && acItems[acIdx].Insert != "" {
-			clampedAcIdx = acIdx
+	askMaxH := 0
+	if hasAsk && remBeforeAsk > 0 {
+		minAskNeed := 2 + L.GapBlock + 2
+		askMaxH = min(remBeforeAsk, max(minAskNeed, remBeforeAsk-2))
+		if remBeforeAsk > 1 && askMaxH >= remBeforeAsk {
+			askMaxH = remBeforeAsk - 1
+		}
+		minAskH := 4
+		if hasQuestions && curQuestionNeedsFooter {
+			minAskH = 5
+		}
+		if askMaxH < minAskH {
+			askMaxH = 0
+		}
+	}
+	var askDock m.Node
+	askH := 0
+	askTracker := &chatFocusTracker{target: askFocusedIDRef.Current}
+	onAskDockFocus := func(focused bool, id string) {
+		if focused {
+			markChatPaneFocus()
+			askFocusedIDRef.Current = id
 		} else {
-			clampedAcIdx = firstSelectableAcIdx(acItems)
+			askFocusedIDRef.Current = ""
+		}
+		askDockFocusedRef.Current.Store(focused)
+	}
+	if askMaxH > 0 {
+		if hasApproval {
+			curDenyID := active.Approvals[0].GetId()
+			curDenyReason := ""
+			if denyDraft.id == curDenyID {
+				curDenyReason = denyDraft.text
+			}
+			setCurDenyReason := func(v string) {
+				updateDenyDraft(func(denyReasonDraft) denyReasonDraft {
+					return denyReasonDraft{id: curDenyID, text: v}
+				})
+			}
+			clearDenyIfCurrent := func(apID string) {
+				updateDenyDraft(func(prev denyReasonDraft) denyReasonDraft {
+					if prev.id != apID {
+						return prev
+					}
+					return denyReasonDraft{id: apID}
+				})
+			}
+			askDock, askH = renderApprovalDock(active.Approvals[0], len(active.Approvals), centerW, askMaxH, L, th, curDenyReason, setCurDenyReason, clearDenyIfCurrent, onAskDockFocus, askTracker, p.app, link.ProfileSwitchSeq)
+		} else if hasQuestions {
+			curQInput := ""
+			var curQMulti map[string]bool
+			if curQuestionKey != "" && qDraft.key == curQuestionKey {
+				curQInput = qDraft.text
+				curQMulti = qDraft.multi
+			}
+			setCurQInput := func(v string) {
+				updateQDraft(func(prev questionInputDraft) questionInputDraft {
+					if prev.key != curQuestionKey {
+						return questionInputDraft{key: curQuestionKey, text: v}
+					}
+					prev.text = v
+					return prev
+				})
+			}
+			setCurQMulti := func(next map[string]bool) {
+				updateQDraft(func(prev questionInputDraft) questionInputDraft {
+					if prev.key != curQuestionKey {
+						return questionInputDraft{key: curQuestionKey, multi: next}
+					}
+					prev.multi = next
+					return prev
+				})
+			}
+			clearQuestionIfCurrent := func(qKey string) {
+				updateQDraft(func(prev questionInputDraft) questionInputDraft {
+					if prev.key != qKey {
+						return prev
+					}
+					return questionInputDraft{key: qKey}
+				})
+			}
+			askDock, askH = renderQuestionsDock(active.Questions, curQuestionKey, centerW, askMaxH, L, th, curQInput, setCurQInput, clearQuestionIfCurrent, curQMulti, setCurQMulti, onAskDockFocus, askTracker, p.app, link.ProfileSwitchSeq)
+		}
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		if askMaxH <= 0 && askDockFocusedRef.Current.Swap(false) {
+			askFocusedIDRef.Current = ""
+			if !anyChatModalOpen && !anyUIModalOpen() && !sideFocusedRef.Current.Load() && !inspFocusedRef.Current.Load() && appHandle.SetFocus != nil {
+				appHandle.SetFocus("chat-composer")
+			}
+		}
+		return nil
+	}, askMaxH <= 0)
+	openQKey := ""
+	if hasOpenQuestion && askMaxH > 0 {
+		openQKey = curQuestionKey
+	}
+	openQMountedRef.Current.Store(openQKey != "")
+	chatOpenQMounted.Store(openQKey != "")
+	// Hand focus cleanly across approval arrivals preempting a focused clarifying question,
+	// multi-approval transitions (ap1 -> ap2), and when the final pending approval finishes
+	// (to any underlying question dock or composer) before focus.repair() can wrap to nav-chat.
+	prevApprovalIDRef := m.UseRef(c, topApprovalID)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		prev := prevApprovalIDRef.Current
+		prevApprovalIDRef.Current = topApprovalID
+		if prev == topApprovalID || (prev == "" && !askDockFocusedRef.Current.Load()) || anyChatModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		if sideFocusedRef.Current.Load() || inspFocusedRef.Current.Load() {
+			return nil
+		}
+		if topApprovalID != "" {
+			if askDockFocusedRef.Current.Load() && askMaxH > 0 && topApprovalFocusID != "" {
+				askFocusedIDRef.Current = topApprovalFocusID
+				appHandle.SetFocus(topApprovalFocusID)
+			}
+		} else if askDockFocusedRef.Current.Swap(false) {
+			if curQuestionKey != "" && curQuestionClosedFocusID != "" && askMaxH > 0 {
+				askDockFocusedRef.Current.Store(true)
+				askFocusedIDRef.Current = curQuestionClosedFocusID
+				appHandle.SetFocus(curQuestionClosedFocusID)
+			} else {
+				askFocusedIDRef.Current = ""
+				focusPrimaryInput()
+			}
+		}
+		return nil
+	}, topApprovalID, topApprovalFocusID, askMaxH > 0, curQuestionKey, curQuestionClosedFocusID)
+	// Rescue focus before focus.repair() if any dynamic askDock subcontrol (preview/question
+	// scrollview, deny reason input, or disabling submit button) unmounts while focused.
+	askNeedsRescue := askTracker.target != "" && !askTracker.found
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		if !askNeedsRescue || !askDockFocusedRef.Current.Load() || askFocusedIDRef.Current == "" || anyChatModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		if sideFocusedRef.Current.Load() || inspFocusedRef.Current.Load() {
+			return nil
+		}
+		askFocusedIDRef.Current = ""
+		if askMaxH > 0 && hasApproval && topApprovalFocusID != "" {
+			askFocusedIDRef.Current = topApprovalFocusID
+			appHandle.SetFocus(topApprovalFocusID)
+		} else if askMaxH > 0 && hasQuestions {
+			if openQKey != "" {
+				askFocusedIDRef.Current = "q-input"
+				appHandle.SetFocus("q-input")
+			} else if curQuestionClosedFocusID != "" {
+				askFocusedIDRef.Current = curQuestionClosedFocusID
+				appHandle.SetFocus(curQuestionClosedFocusID)
+			} else {
+				askDockFocusedRef.Current.Store(false)
+				appHandle.SetFocus("chat-composer")
+			}
+		} else {
+			askDockFocusedRef.Current.Store(false)
+			appHandle.SetFocus("chat-composer")
+		}
+		return nil
+	}, askNeedsRescue, askTracker.target, topApprovalID, topApprovalFocusID, askMaxH > 0, openQKey, curQuestionClosedFocusID)
+	// Focus q-input once when an open question mounts or arrives while the chat center owns focus,
+	// and hand focus off cleanly when a focused question dock advances to a closed choices question.
+	didInitQFocusRef := m.UseRef(c, false)
+	prevOpenQKeyRef := m.UseRef(c, openQKey)
+	prevQKeyForFocusRef := m.UseRef(c, curQuestionKey)
+	prevAskMaxHRef := m.UseRef(c, askMaxH)
+	prevHasApprForQRef := m.UseRef(c, topApprovalID != "")
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		didInit := didInitQFocusRef.Current
+		didInitQFocusRef.Current = true
+		prevOpen := prevOpenQKeyRef.Current
+		prevOpenQKeyRef.Current = openQKey
+		prevQKey := prevQKeyForFocusRef.Current
+		prevQKeyForFocusRef.Current = curQuestionKey
+		prevMaxH := prevAskMaxHRef.Current
+		prevAskMaxHRef.Current = askMaxH
+		prevHasAppr := prevHasApprForQRef.Current
+		prevHasApprForQRef.Current = topApprovalID != ""
+		if anyChatModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		if sideFocusedRef.Current.Load() || inspFocusedRef.Current.Load() {
+			return nil
+		}
+		wasResizeReveal := didInit && prevMaxH <= 0 && askMaxH > 0 && prevQKey == curQuestionKey && prevHasAppr == (topApprovalID != "")
+		centerOwnsFocus := !didInit || centerFocusedRef.Current.Load() || askDockFocusedRef.Current.Load()
+		if openQKey != "" {
+			if (!didInit || (prevOpen != openQKey && !wasResizeReveal)) && centerOwnsFocus {
+				appHandle.SetFocus("q-input")
+			}
+		} else if !didInit {
+			appHandle.SetFocus("chat-composer")
+		} else if (prevOpen != "" || (prevQKey != "" && prevQKey != curQuestionKey)) && curQuestionKey != "" && topApprovalID == "" && askMaxH > 0 && curQuestionClosedFocusID != "" && askDockFocusedRef.Current.Load() {
+			appHandle.SetFocus(curQuestionClosedFocusID)
+		}
+		return nil
+	}, openQKey, curQuestionKey, topApprovalID == "", curQuestionClosedFocusID)
+
+	// Live '/' slash command and '@' reference autocomplete popup strictly above the composer,
+	// budgeted after composer, strips, and any active Ask dock so composer is never clipped.
+	effCaret := clampRuneStart(draft, caretByte)
+	acPrefix := draft[:effCaret]
+	curAcKind, _, _ := detectCompletionQuery(acPrefix)
+	acFresh := ac.forPrefix == acPrefix
+	acOpen := composerActive && len(ac.items) > 0 && ac.kind != "" && curAcKind != "" && curAcKind == ac.kind && acPrefix != acDismissedRef.Current
+	clampedAcIdx := -1
+	if len(ac.items) > 0 {
+		if ac.idx >= 0 && ac.idx < len(ac.items) && ac.items[ac.idx].Insert != "" {
+			clampedAcIdx = ac.idx
+		} else {
+			clampedAcIdx = firstSelectableAcIdx(ac.items)
+		}
+	}
+	exactSubmit := false
+	if acOpen && effCaret == len(draft) {
+		if !acFresh {
+			if curAcKind == "slash" {
+				exactSubmit = canFastSubmitSlash(draft, ac, clampedAcIdx, slashMetaMap)
+			}
+		} else if clampedAcIdx >= 0 && clampedAcIdx < len(ac.items) {
+			sel := ac.items[clampedAcIdx]
+			if sel.Insert != "" {
+				switch ac.kind {
+				case "slash":
+					if !sel.NeedsArg {
+						replaced := computeCompletedText(acPrefix, ac.kind, ac.from, sel.Insert)
+						exactSubmit = strings.EqualFold(strings.TrimSpace(acPrefix), strings.TrimSpace(replaced))
+					}
+				case "ref":
+					replaced := computeCompletedText(acPrefix, ac.kind, ac.from, sel.Insert)
+					keepOpen := strings.HasSuffix(replaced, ":") || strings.HasSuffix(replaced, "/")
+					exactSubmit = !keepOpen && strings.EqualFold(strings.TrimSpace(acPrefix), strings.TrimSpace(replaced))
+				}
+			}
 		}
 	}
 	var acPopup m.Node
@@ -2056,188 +3755,285 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		} else if winH <= 28 {
 			maxAcRows = 4
 		}
-		acVisRows = min(maxAcRows, len(acItems))
-		acRightPad := 0
-		if len(acItems) > acVisRows {
-			acRightPad = L.ScrollGap
-		}
-		acInnerW := max(20, centerW-2*L.PaneX-2*L.CardX-2)
-		acQuery := completionHighlightQuery(acPrefix, acKind, acFrom)
-		maxLblW := 0
-		for _, it := range acItems {
-			if w := m.StringWidth(it.Label); w > maxLblW {
-				maxLblW = w
-			}
-		}
-		labelW := max(12, min(24, maxLblW))
-		if acInnerW > 0 {
-			labelW = min(labelW, max(12, acInnerW*40/100))
-		}
-		hdrTitle := "Commands"
-		if acKind == "ref" {
-			hdrTitle = "References"
-		}
-		selectableCount := 0
-		for _, it := range acItems {
-			if it.Insert != "" {
-				selectableCount++
-			}
-		}
-		var hdrHint string
-		if selectableCount == 0 {
-			hdrHint = "hint · esc close"
+		acBudgetRows := max(0, winH-6-topPad-bottomPad-1-composerBoxH-composerBottomPad-queueH-attachedH-voicePartialH-askH-5)
+		maxAcRows = min(maxAcRows, acBudgetRows)
+		if maxAcRows < 1 {
+			acOpen = false
+			acTopRef.Current = 0
 		} else {
-			matchLbl := fmt.Sprintf("%d matches", selectableCount)
-			if selectableCount == 1 {
-				matchLbl = "1 match"
+			acVisRows = min(maxAcRows, len(ac.items))
+			acHasScroll := len(ac.items) > acVisRows && acVisRows >= 2
+			acRightPad := 0
+			if acHasScroll {
+				acRightPad = L.ScrollGap
 			}
-			hdrHint = matchLbl
-			if acInnerW >= 54 {
-				hdrHint = matchLbl + " · ↑↓ · tab/⏎ insert · esc"
-			} else if acInnerW >= 42 {
-				hdrHint = matchLbl + " · ⏎ insert · esc"
+			acInnerW := max(20, centerW-2*L.PaneX-2*L.CardX-2)
+			acQuery := completionHighlightQuery(ac.forPrefix, ac.kind, ac.from)
+			maxLblW := 0
+			for _, it := range ac.items {
+				if w := m.StringWidth(it.Label); w > maxLblW {
+					maxLblW = w
+				}
 			}
-		}
-		acList := m.VirtualList(m.VirtualListProps[acItem]{
-			ID:         "chat-ac-list",
-			Items:      acItems,
-			Selected:   &clampedAcIdx,
-			ItemHeight: 1,
-			ItemKey:    func(it acItem) string { return it.Key },
-			Style:      m.NewStyle().WPct(100).H(acVisRows),
-			OnSelect: func(idx int, it acItem) {
+			labelCap := 24
+			if ac.kind == "ref" {
+				labelCap = min(28, max(18, acInnerW*30/100))
+			}
+			labelW := max(12, min(labelCap, maxLblW))
+			if acInnerW > 0 {
+				labelW = min(labelW, max(12, acInnerW*40/100))
+			}
+			hdrTitle := "Commands"
+			if ac.kind == "ref" {
+				hdrTitle = "References"
+			}
+			selectableCount := 0
+			for _, it := range ac.items {
 				if it.Insert != "" {
-					setAcIdx(idx)
+					selectableCount++
 				}
-			},
-			OnActivate: func(_ int, it acItem) {
-				if it.Insert != "" {
-					acceptCompletion(it, true)
+			}
+			acHintBudget := acInnerW - m.StringWidth(hdrTitle) - L.GapCol
+			var hdrHint string
+			if selectableCount == 0 {
+				hdrHint = pickFitHint(acHintBudget, "hint · esc close", "hint · esc", "esc")
+			} else {
+				matchLbl := fmt.Sprintf("%d matches", selectableCount)
+				if selectableCount == 1 {
+					matchLbl = "1 match"
 				}
-			},
-			RenderItem: func(it acItem, _ int, selected, _ bool) m.Node {
-				isHint := it.Insert == ""
+				if exactSubmit {
+					enterVerb := "run"
+					if ac.kind == "ref" {
+						enterVerb = "send"
+					}
+					if selectableCount > 1 {
+						hdrHint = pickFitHint(
+							acHintBudget,
+							matchLbl+" · ↑↓ · tab insert · ⏎ "+enterVerb+" · esc",
+							matchLbl+" · tab insert · ⏎ "+enterVerb+" · esc",
+							"tab insert · ⏎ "+enterVerb+" · esc",
+							matchLbl+" · ⏎ "+enterVerb+" · esc",
+							"⏎ "+enterVerb+" · esc",
+							matchLbl,
+						)
+					} else {
+						hdrHint = pickFitHint(
+							acHintBudget,
+							matchLbl+" · tab insert · ⏎ "+enterVerb+" · esc",
+							"tab insert · ⏎ "+enterVerb+" · esc",
+							matchLbl+" · ⏎ "+enterVerb+" · esc",
+							"⏎ "+enterVerb+" · esc",
+							matchLbl,
+						)
+					}
+				} else if selectableCount > 1 {
+					hdrHint = pickFitHint(
+						acHintBudget,
+						matchLbl+" · ↑↓ · tab / ⏎ insert · esc",
+						matchLbl+" · ↑↓ · ⏎ insert · esc",
+						"↑↓ · tab / ⏎ insert · esc",
+						matchLbl+" · ⏎ insert · esc",
+						"⏎ insert · esc",
+						matchLbl,
+					)
+				} else {
+					hdrHint = pickFitHint(
+						acHintBudget,
+						matchLbl+" · tab / ⏎ insert · esc",
+						"tab / ⏎ insert · esc",
+						matchLbl+" · ⏎ insert · esc",
+						"⏎ insert · esc",
+						matchLbl,
+					)
+				}
+			}
+			maxAcTop := max(0, len(ac.items)-acVisRows)
+			acStart := max(0, min(acTopRef.Current, maxAcTop))
+			if clampedAcIdx < 0 {
+				acStart = 0
+			} else if clampedAcIdx < acStart {
+				acStart = clampedAcIdx
+			} else if clampedAcIdx >= acStart+acVisRows {
+				acStart = clampedAcIdx - acVisRows + 1
+			}
+			acStart = max(0, min(acStart, maxAcTop))
+			acTopRef.Current = acStart
+			acEnd := min(len(ac.items), acStart+acVisRows)
+
+			acRows := make([]m.Node, 0, acEnd-acStart)
+			for idx := acStart; idx < acEnd; idx++ {
+				rowItem := ac.items[idx]
+				isHint := rowItem.Insert == ""
 				if isHint {
 					hintCols := []m.Node{
-						m.Text(it.Label, m.NewStyle().W(labelW).Fixed().FGColor(th.FGSecondary).Italic().NoWrapText().Truncate()),
-						m.Text(it.Detail, m.NewStyle().Grow(1).MinW(0).FGColor(th.FGSecondary).Italic().NoWrapText().Truncate()),
+						m.Text(rowItem.Label, m.NewStyle().W(labelW).Fixed().FGColor(th.FGSecondary).Italic().NoWrapText().Truncate()),
+						m.Text(rowItem.Detail, m.NewStyle().Grow(1).MinW(0).FGColor(th.FGSecondary).Italic().NoWrapText().Truncate()),
 					}
-					return m.Box(m.Props{
-						Style: m.NewStyle().WPct(100).H(1).Fixed().PadTRBL(0, acRightPad+1, 0, 1),
-					}, m.HStack(hintCols...).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+					acRows = append(acRows, m.Box(m.Props{
+						Key:   rowItem.Key,
+						Style: m.NewStyle().WPct(100).H(1).Fixed().PadTRBL(0, acRightPad+1, 0, 2),
+						OnClick: func(ev *m.MouseEvent) {
+							ev.StopPropagation()
+							focusComposer()
+						},
+					}, m.HStack(hintCols...).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))))
+					continue
 				}
-				detSt := m.NewStyle().Grow(1).MinW(0).FGColor(th.FGSecondary).NoWrapText().Truncate()
+				selected := idx == clampedAcIdx
 				bdgSt := m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()
 				if selected {
-					detSt = detSt.FGColor(th.FGHighlight)
 					bdgSt = bdgSt.FGColor(th.FGHighlight)
 				}
+				labelAllowFuzzy := false
+				detailAllowFuzzy := false
+				if acQuery != "" {
+					labelQ := acMatchQuery(rowItem.Label, acQuery, ac.kind)
+					labelRunes := []rune(rowItem.Label)
+					labelExact := len(matchLabelRunes(labelRunes, labelQ, false)) > 0
+					detailExact := false
+					var detailQ string
+					var detailRunes []rune
+					if ac.kind == "ref" && rowItem.Detail != "" {
+						detailQ = acMatchQuery(rowItem.Detail, acQuery, ac.kind)
+						detailRunes = []rune(rowItem.Detail)
+						detailExact = len(matchLabelRunes(detailRunes, detailQ, false)) > 0
+					}
+					if !labelExact && !detailExact {
+						if len(matchLabelRunes(labelRunes, labelQ, true)) > 0 {
+							labelAllowFuzzy = true
+						} else if len(detailRunes) > 0 && len(matchLabelRunes(detailRunes, detailQ, true)) > 0 {
+							detailAllowFuzzy = true
+						}
+					}
+				}
 				cols := []m.Node{
-					renderAcLabel(it.Label, acQuery, acKind, labelW, true, selected, th),
-					m.Text(it.Detail, detSt),
+					renderAcLabel(rowItem.Label, acQuery, ac.kind, labelW, true, labelAllowFuzzy, selected, th),
+					renderAcDetail(rowItem.Detail, acQuery, ac.kind, detailAllowFuzzy, selected, th),
 				}
-				if it.Badge != "" && !strings.EqualFold(it.Badge, hdrTitle) && acInnerW >= 54 {
-					cols = append(cols, m.Text(it.Badge, bdgSt))
+				if rowItem.Badge != "" && !strings.EqualFold(rowItem.Badge, hdrTitle) && acInnerW >= 54 {
+					cols = append(cols, m.Text(rowItem.Badge, bdgSt))
 				}
-				return listRowFocusPad(L, th, selected, true, 0, acRightPad,
+				rowSt := m.NewStyle().WPct(100).H(1).Fixed()
+				rowSt.MouseShape = m.MouseShapePointer
+				acRows = append(acRows, m.Box(m.Props{
+					Key:   rowItem.Key,
+					Style: rowSt,
+					OnClick: func(ev *m.MouseEvent) {
+						ev.StopPropagation()
+						curDraft := draftRef.Current
+						if acFresh && ac.forPrefix == curDraft[:currentCaretPos()] {
+							acceptCompletion(rowItem, true)
+						} else {
+							focusComposer()
+						}
+					},
+				}, listRowFocusPad(L, th, selected, true, 0, acRightPad,
 					m.HStack(cols...).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				)
-			},
-		})
-		acPopup = m.Box(m.Props{
-			Key:   "chat-ac",
-			Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
-			OnKeyDown: func(ev *m.KeyEvent) {
-				switch {
-				case ev.Key == m.KeyEscape && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					setAcDismissed(acPrefix)
-					setAcKind("")
-					setAcItems(nil)
-					setAcIdx(-1)
-					if appHandle.SetFocus != nil {
-						appHandle.SetFocus("chat-composer")
-					}
-				case ev.Key == m.KeyTab && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if clampedAcIdx >= 0 && clampedAcIdx < len(acItems) && acItems[clampedAcIdx].Insert != "" {
-						acceptCompletion(acItems[clampedAcIdx], true)
-					}
+				)))
+			}
+
+			// Render autocomplete rows in a plain non-focusable stack so the popup never enters
+			// the keyboard Tab ring while chat-composer remains the sole keyboard owner.
+			acRowCol := m.VStack(acRows...).Gap(0).Style(m.NewStyle().Grow(1).MinW(0).H(acVisRows).Clip())
+			var acListParts []m.Node
+			acListParts = append(acListParts, acRowCol)
+			if acHasScroll {
+				total := len(ac.items)
+				limit := total - acVisRows
+				thumbH := min(acVisRows-1, max(1, (acVisRows*acVisRows+total/2)/total))
+				travel := acVisRows - thumbH
+				thumbStart := max(0, min(travel, (acStart*travel+limit/2)/limit))
+				if travel >= 2 && acStart > 0 && acStart < limit {
+					thumbStart = max(1, min(travel-1, thumbStart))
 				}
+				colMarks := func(rows int) string {
+					if rows <= 1 {
+						return "▎"
+					}
+					return strings.Repeat("▎\n", rows-1) + "▎"
+				}
+				runSt := m.NewStyle().W(1).NoWrapText().IgnorePointer().Fixed()
+				acListParts = append(acListParts, m.Box(m.Props{
+					Style: m.NewStyle().W(1).H(acVisRows).Fixed().Clip().IgnorePointer(),
+				},
+					m.Text(colMarks(acVisRows), runSt.H(acVisRows).FGColor(th.BorderDisabled)),
+					m.Text(colMarks(thumbH), runSt.H(thumbH).Absolute().TopOffset(thumbStart).LeftOffset(0).FGColor(th.Primary)),
+				))
+			}
+			acList := m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).H(acVisRows).Fixed().Row(),
+				OnWheel: func(ev *m.MouseEvent) {
+					switch ev.Action {
+					case m.MouseWheelUp:
+						ev.StopPropagation()
+						ev.PreventDefault()
+						if next := nextSelectableAcIdx(ac.items, clampedAcIdx, -1); next >= 0 {
+							setAcIdx(next)
+						}
+					case m.MouseWheelDown:
+						ev.StopPropagation()
+						ev.PreventDefault()
+						if next := nextSelectableAcIdx(ac.items, clampedAcIdx, 1); next >= 0 {
+							setAcIdx(next)
+						}
+					}
+				},
+			}, acListParts...)
+			acPopup = m.Box(m.Props{
+				Key:   "chat-ac",
+				Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 1, L.PaneX),
+			}, m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Col().GapAll(0).
+					WithBorder(m.BorderRounded).WithBorderColor(th.Border),
 			},
-		}, cardBox(L, th, true,
-			m.HStack(
-				m.Text(hdrTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed()),
-				m.Text(hdrHint, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()),
-			).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
-			m.Divider(),
-			acList,
-		))
-		acH = acVisRows + 4
+				m.HStack(
+					m.Text(hdrTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed()),
+					m.Text(hdrHint, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()),
+				).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).PadXY(L.CardX, 0)),
+				m.Divider(),
+				m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).PadXY(L.CardX, 0),
+				}, acList),
+			))
+			acH = acVisRows + 5
+		}
+	} else {
+		acTopRef.Current = 0
 	}
 
-	// Composer sizing computed before transcript so welcome cards and scrolling know exact vpH.
-	sendLabel := "Send"
-	if active.Busy {
-		sendLabel = "Steer"
-	}
-	sendDisabled := strings.TrimSpace(draft) == ""
+	acNeedsArgBlock := lookupSlashCommandMeta(draft, slashMetaMap).needsArg
 	sendVariant := m.ButtonSolid
 	sendRole := m.RolePrimary
-	if sendDisabled {
+	if sendDisabled || acNeedsArgBlock || (acOpen && (clampedAcIdx >= 0 || !acFresh) && !exactSubmit) {
 		sendVariant = m.ButtonFlat
 		sendRole = m.RoleDefault
 	}
-	sendBtnW := max(7, m.StringWidth(sendLabel)+4)
-	composerBoxW := max(16, centerW-2*L.PaneX-sendBtnW-L.GapInline)
-	// Account for outer rounded border (2) and horizontal inset padding (2).
-	taAvailW := max(8, composerBoxW-4)
-	maxComposerRows := 6
-	if winH <= 30 {
-		maxComposerRows = 4
-	}
-	totalDraftLines := wrappedLines(draft, taAvailW)
-	taRows := max(1, min(maxComposerRows, totalDraftLines))
-	framedRows := taRows
-	sendPadBottom := 1
-	composerBottomPad := 0
-	if winH >= 30 {
-		composerBottomPad = 1
-	}
 
-	topPad := max(1, L.PaneY)
-	bottomPad := max(1, L.PaneY)
-	composerBoxH := framedRows + 2
-	// Docked interactive Ask panel (tool approvals or clarifying questions), bounded after composer and strips.
-	askMaxH := max(7, winH-6-composerBoxH-composerBottomPad-queueH-attachedH-voicePartialH-acH-3)
-	var askDock m.Node
-	askH := 0
-	if len(active.Approvals) > 0 {
-		askDock, askH = renderApprovalDock(active.Approvals[0], len(active.Approvals), centerW, askMaxH, L, th, denyReason, setDenyReason, p.app)
-	} else if hasUnansweredQuestions(active.Questions) {
-		askDock, askH = renderQuestionsDock(active.Questions, centerW, askMaxH, L, th, questionInput, setQuestionInput, qMultiSel, setQMultiSel, p.app)
-	}
 	// Fixed chrome is topBar (2) + chatHeader (2) + footer (2) = 6 rows.
-	vpH := max(6, winH-6-composerBoxH-composerBottomPad-topPad-bottomPad-askH-queueH-attachedH-voicePartialH-acH)
-	pageRows := max(4, vpH-2)
+	vpH := max(1, winH-6-composerBoxH-composerBottomPad-topPad-bottomPad-askH-queueH-attachedH-voicePartialH-acH)
+	pageRows := max(2, vpH-2)
+
+	// Memoize VirtualViewport's EstimateHeight callback on layout and expansion deps so composer
+	// typing, hover, caret movement, and spinner ticks never re-index the transcript every frame.
+	estimateHeight := m.UseMemo(c, func() func(chatItem, int) int {
+		totalItems := len(items)
+		return func(it chatItem, width int) int {
+			w := vpInnerW
+			if it.Kind == itemWelcome && totalItems == 1 {
+				w = max(16, width-L.PaneX)
+			} else if width > 0 {
+				w = min(vpInnerW, max(16, width-vpScrollGap))
+			}
+			return estimateChatItemHeight(it, w, L, link, winW, vpH, true, expandedReas, expandedTools, totalItems)
+		}
+	}, vpInnerW, vpScrollGap, L, link.Phase, link.SetupDue, vpH, expandedRev, len(items))
 
 	itemEstH := func(idx int) int {
 		if idx < 0 || idx >= len(items) {
 			return 1
 		}
-		return estimateChatItemHeight(items[idx], vpInnerW, L, link, winW, vpH, !acOpen, expandedReas, expandedTools, len(items))
-	}
-
-	scrollTranscriptEnd := func() {
-		if vpRef.Current == nil {
-			return
-		}
-		centeredItemRef.Current = -1
-		lastEndItemRef.Current = -1
-		setBottomState(true)
-		vpRef.Current.ScrollToEnd()
+		return estimateHeight(items[idx], 0)
 	}
 
 	scrollTranscriptPageUp := func() {
@@ -2247,18 +4043,59 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		lastEndItemRef.Current = -1
 		curIdx := max(0, min(firstVisRef.Current, len(items)-1))
 		curOff := max(0, scrollOffsetRef.Current)
+		isAtBottom := atBottomRef.Current
+		if vpRef.Current.AtBottom != nil {
+			isAtBottom = vpRef.Current.AtBottom()
+		}
+		if isAtBottom {
+			rem := vpH
+			idx := len(items) - 1
+			off := 0
+			for idx >= 0 {
+				h := max(1, itemEstH(idx))
+				if h >= rem {
+					off = h - rem
+					break
+				}
+				rem -= h
+				if idx == 0 {
+					off = 0
+					break
+				}
+				idx--
+			}
+			curIdx = max(0, idx)
+			curOff = max(0, off)
+		}
 		curH := itemEstH(curIdx)
+		prevIdx, prevOff := firstVisRef.Current, scrollOffsetRef.Current
+		wasBottom := isAtBottom
+		didMoveUp := func() bool {
+			nowAtBottom := vpRef.Current.AtBottom != nil && vpRef.Current.AtBottom()
+			if wasBottom {
+				return !nowAtBottom
+			}
+			return firstVisRef.Current < prevIdx || (firstVisRef.Current == prevIdx && scrollOffsetRef.Current < prevOff)
+		}
 		if curOff > 0 {
 			centerOff := max(0, (curH-vpH)/2)
 			if centeredItemRef.Current != curIdx && curOff > centerOff+1 && curOff > pageRows && curH > vpH*2 {
 				centeredItemRef.Current = curIdx
 				vpRef.Current.ScrollToIndex(curIdx, m.ScrollAlignCenter)
-				return
+				if didMoveUp() {
+					return
+				}
+				centeredItemRef.Current = -1
 			}
 			centeredItemRef.Current = -1
 			if curOff >= max(2, pageRows/2) {
 				vpRef.Current.ScrollToIndex(curIdx, m.ScrollAlignStart)
-				return
+				if didMoveUp() || curIdx == 0 {
+					return
+				}
+				// ScrollAlignStart did not move up (e.g. overestimated tall item height at bottom);
+				// discard curOff so the backward walk covers a full page instead of stalling on 1 item.
+				curOff = 0
 			}
 		}
 		centeredItemRef.Current = -1
@@ -2271,23 +4108,41 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				break
 			}
 		}
-		vpRef.Current.ScrollToIndex(target, m.ScrollAlignStart)
+		for {
+			vpRef.Current.ScrollToIndex(target, m.ScrollAlignStart)
+			if didMoveUp() || target == 0 {
+				return
+			}
+			target--
+		}
 	}
 
 	scrollTranscriptPageDown := func() {
 		if vpRef.Current == nil || len(items) == 0 {
 			return
 		}
+		isAtBottom := atBottomRef.Current
+		if vpRef.Current.AtBottom != nil {
+			isAtBottom = vpRef.Current.AtBottom()
+		}
+		if isAtBottom {
+			scrollTranscriptEnd()
+			return
+		}
 		curIdx := max(0, min(firstVisRef.Current, len(items)-1))
 		curOff := max(0, scrollOffsetRef.Current)
 		curH := itemEstH(curIdx)
 		remCur := max(0, curH-curOff)
+		prevIdx, prevOff := firstVisRef.Current, scrollOffsetRef.Current
 		if remCur > vpH && lastEndItemRef.Current != curIdx {
 			centerOff := max(0, (curH-vpH)/2)
 			if centeredItemRef.Current != curIdx && curOff < centerOff-1 && curH > vpH*2 {
 				centeredItemRef.Current = curIdx
 				vpRef.Current.ScrollToIndex(curIdx, m.ScrollAlignCenter)
-				return
+				if firstVisRef.Current > prevIdx || (firstVisRef.Current == prevIdx && scrollOffsetRef.Current > prevOff) {
+					return
+				}
+				centeredItemRef.Current = -1
 			}
 			centeredItemRef.Current = -1
 			if curIdx == len(items)-1 {
@@ -2296,6 +4151,11 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			}
 			lastEndItemRef.Current = curIdx
 			vpRef.Current.ScrollToIndex(curIdx, m.ScrollAlignEnd)
+			if firstVisRef.Current > prevIdx || (firstVisRef.Current == prevIdx && scrollOffsetRef.Current > prevOff) {
+				return
+			}
+			lastEndItemRef.Current = -1
+			vpRef.Current.ScrollToIndex(curIdx+1, m.ScrollAlignStart)
 			return
 		}
 		centeredItemRef.Current = -1
@@ -2344,28 +4204,35 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		return true
 	}
 
-	// Keep the transcript pinned to the bottom across terminal resizes when it was at bottom
-	// or when the last item is already within the visible range.
-	m.UseEffect(c, func() m.Cleanup {
+	// Keep the transcript pinned to the bottom across terminal resizes and pane toggles when it was at bottom
+	// or when the last item is already within the visible range. Run in UseLayoutEffect using the pre-layout
+	// bottom snapshot so child viewport OnAtBottom(false) layout callbacks cannot clobber wasAtBottom.
+	m.UseLayoutEffect(c, func() m.Cleanup {
 		prev := prevDimsRef.Current
-		if prev[0] == winW && prev[1] == winH {
+		if prev[3] < 0 {
+			prevDimsRef.Current = [4]int{winW, winH, centerW, vpH}
 			return nil
 		}
-		wasAtBottom := atBottomRef.Current
-		prevDimsRef.Current = [2]int{winW, winH}
-		if vpRef.Current == nil || len(items) <= 1 {
+		if prev[0] == winW && prev[1] == winH && prev[2] == centerW && prev[3] == vpH {
+			return nil
+		}
+		wasAtBottom := preLayoutAtBottomRef.Current || atBottomRef.Current
+		prevDimsRef.Current = [4]int{winW, winH, centerW, vpH}
+		if vpRef.Current == nil || !hasTranscript {
 			setBottomState(true)
 			return nil
 		}
-		nowAtBottom := vpRef.Current.AtBottom != nil && vpRef.Current.AtBottom()
-		if wasAtBottom || nowAtBottom || lastItemVisible(firstVisRef.Current, scrollOffsetRef.Current) {
-			setBottomState(true)
-			if vpRef.Current.ScrollToEnd != nil {
-				vpRef.Current.ScrollToEnd()
-			}
+		nowAtBottom := false
+		if vpRef.Current.AtBottom != nil {
+			nowAtBottom = vpRef.Current.AtBottom()
+		} else {
+			nowAtBottom = lastItemVisible(firstVisRef.Current, scrollOffsetRef.Current)
+		}
+		if wasAtBottom || nowAtBottom {
+			scrollTranscriptEnd()
 		}
 		return nil
-	}, winW, winH, centerW)
+	}, winW, winH, centerW, vpH)
 
 	// Virtualized transcript viewport (anchored scroll, zero bleed).
 	toggleMap := func(cur map[string]bool, set func(map[string]bool), k string) {
@@ -2377,6 +4244,9 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		set(next)
 	}
 
+	if vpRangeRef.Current.valid && vpRangeRef.Current.sessID != active.ID {
+		vpRangeRef.Current = chatVPRange{}
+	}
 	transcript := m.VirtualViewport(m.VirtualViewportProps[chatItem]{
 		ID:        "chat-vp-" + cmp.Or(active.ID, "new"),
 		Items:     items,
@@ -2394,12 +4264,45 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			if first != lastEndItemRef.Current || offset == 0 {
 				lastEndItemRef.Current = -1
 			}
-			if (vpRef.Current != nil && vpRef.Current.AtBottom != nil && vpRef.Current.AtBottom()) || lastItemVisible(first, offset) {
+			atEnd := false
+			if vpRef.Current != nil && vpRef.Current.AtBottom != nil {
+				atEnd = vpRef.Current.AtBottom()
+			} else {
+				atEnd = lastItemVisible(first, offset)
+			}
+			if atEnd {
 				centeredItemRef.Current = -1
 				setBottomState(true)
+			} else if atBottomRef.Current {
+				setBottomState(false)
 			}
 		},
 		OnRangeChange: func(start, end int) {
+			s := max(0, min(start, len(items)))
+			e := max(s, min(end, len(items)))
+			vpRangeRef.Current = chatVPRange{
+				sessID: active.ID,
+				start:  s,
+				end:    e,
+				valid:  true,
+			}
+			if tid := centerFocusedIDRef.Current; isTranscriptItemButtonID(tid) &&
+				centerFocusedRef.Current.Load() &&
+				!anyChatModalOpen && !anyUIModalOpen() &&
+				!sideFocusedRef.Current.Load() && !inspFocusedRef.Current.Load() && !askDockFocusedRef.Current.Load() {
+				present := false
+				for i := s; i < e && !present; i++ {
+					markTranscriptItemButtons(items[i], link, len(items), func(id string) {
+						if id == tid {
+							present = true
+						}
+					})
+				}
+				if !present {
+					centerFocusedIDRef.Current = ""
+					focusPrimaryInput()
+				}
+			}
 			if len(items) > 0 && (firstVisRef.Current < start || firstVisRef.Current >= end) {
 				if start == 0 {
 					firstVisRef.Current = 0
@@ -2410,8 +4313,8 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				centeredItemRef.Current = -1
 				lastEndItemRef.Current = -1
 			}
-			if vpRef.Current != nil && vpRef.Current.AtBottom != nil && vpRef.Current.AtBottom() {
-				if !atBottomRef.Current {
+			if vpRef.Current != nil && vpRef.Current.AtBottom != nil {
+				if vpRef.Current.AtBottom() && !atBottomRef.Current {
 					setBottomState(true)
 				}
 				return
@@ -2428,20 +4331,12 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			}
 			setBottomState(b)
 		},
-		EstimateHeight: func(it chatItem, width int) int {
-			w := vpInnerW
-			if it.Kind == itemWelcome && len(items) == 1 {
-				w = max(16, width-L.PaneX)
-			} else if width > 0 {
-				w = min(vpInnerW, max(16, width-vpScrollGap))
-			}
-			return estimateChatItemHeight(it, w, L, link, winW, vpH, !acOpen, expandedReas, expandedTools, len(items))
-		},
+		EstimateHeight: estimateHeight,
 		RenderItem: func(it chatItem, idx int) m.Node {
 			var body m.Node
 			switch it.Kind {
 			case itemWelcome:
-				body = renderWelcome(L, th, link, effModel, winW, vpH, p.openSetup, p.openProviders)
+				body = renderWelcome(L, th, link, effModel, winW, vpH, p.openSetup, p.openProviders, nil)
 			case itemNotice:
 				if it.IsMarkdown {
 					body = m.Markdown(m.MarkdownProps{Content: it.Text})
@@ -2490,7 +4385,10 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				}
 				lbl := fmt.Sprintf("%s Thought · %s", caret, humanChars(len(it.Text)))
 				toggleRow := m.HStack(
-					flushTextBtn("reas-"+it.Key, lbl, th.FGSecondary, func() { toggleMap(expandedReas, setExpandedReas, it.Key) }),
+					flushTextBtn("reas-"+it.Key, lbl, th.FGSecondary, func() {
+						toggleMap(expandedReas, setExpandedReas, it.Key)
+						bumpExpandedRev(func(n uint64) uint64 { return n + 1 })
+					}),
 				).Style(m.NewStyle().WPct(100))
 				if !open {
 					body = toggleRow
@@ -2512,10 +4410,12 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			case itemToolCall:
 				body = renderToolCallRow(it.Key, it.Call, it.Result, it.Progress, it.Risk, L, th, expandedTools[it.Key], func() {
 					toggleMap(expandedTools, setExpandedTools, it.Key)
+					bumpExpandedRev(func(n uint64) uint64 { return n + 1 })
 				})
 			case itemStandaloneTool:
 				body = renderStandaloneToolRow(it.Key, it.Title, it.Result, it.Risk, it.Failed, L, th, expandedTools[it.Key], func() {
 					toggleMap(expandedTools, setExpandedTools, it.Key)
+					bumpExpandedRev(func(n uint64) uint64 { return n + 1 })
 				})
 			case itemSide:
 				body = renderSideResultCard(it.Side, L, th, func(sid string) {
@@ -2543,7 +4443,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				}
 				body = cardBoxColored(L, th, th.Warning, true,
 					m.Text("Sign-in required", m.NewStyle().FGColor(th.Warning).Bold().NoWrapText()),
-					m.Text(state.CleanText(cmp.Or(it.SignIn.GetWords(), it.SignIn.GetRelogin(), it.SignIn.GetWhy())), m.NewStyle().WrapMode(m.WrapWord)),
+					m.Text(state.CleanCLIGuidance(cmp.Or(it.SignIn.GetWords(), it.SignIn.GetRelogin(), it.SignIn.GetWhy())), m.NewStyle().WrapMode(m.WrapWord)),
 					remedyBtns,
 				)
 			case itemExhausted:
@@ -2555,7 +4455,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				}
 				body = cardBoxColored(L, th, th.Warning, true,
 					m.Text("Account quota reached", m.NewStyle().FGColor(th.Warning).Bold().NoWrapText()),
-					m.Text(state.CleanText(cmp.Or(it.Exhausted.GetWords(), it.Exhausted.GetReason())), m.NewStyle().WrapMode(m.WrapWord)),
+					m.Text(state.CleanCLIGuidance(cmp.Or(it.Exhausted.GetWords(), it.Exhausted.GetReason())), m.NewStyle().WrapMode(m.WrapWord)),
 					remedyBtns,
 				)
 			}
@@ -2584,7 +4484,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		if acOpen {
 			padY = 0
 		}
-		welcomeAvailH := max(6, winH-6-composerBoxH-composerBottomPad-askH-queueH-attachedH-voicePartialH-acH-2*padY)
+		welcomeAvailH := max(2, winH-6-composerBoxH-composerBottomPad-askH-queueH-attachedH-voicePartialH-acH-2*padY)
 		var balanceSpacer m.Node
 		if winH >= 30 && !acOpen {
 			balanceSpacer = m.Box(m.Props{Style: m.NewStyle().H(max(0, winH/8)).Fixed()})
@@ -2593,22 +4493,43 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 			Key: "chat-welcome",
 			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().
 				Justify(m.JustifyCenter).Align(m.AlignCenter).
-				PadTRBL(padY, L.PaneX, padY, L.PaneX),
-		}, renderWelcome(L, th, link, effModel, winW, welcomeAvailH, p.openSetup, p.openProviders), balanceSpacer)
+				PadTRBL(padY, L.PaneX, padY, L.PaneX).Clip(),
+		}, renderWelcome(L, th, link, effModel, winW, welcomeAvailH, p.openSetup, p.openProviders, centerTracker), balanceSpacer)
 	} else {
+		centerTracker.seen("chat-vp-" + cmp.Or(active.ID, "new"))
+		if isTranscriptItemButtonID(centerTracker.target) {
+			scanStart, scanEnd := 0, len(items)
+			if r := vpRangeRef.Current; r.valid && r.sessID == active.ID {
+				scanStart = max(0, min(r.start, len(items)))
+				scanEnd = max(scanStart, min(r.end, len(items)))
+			}
+			for i := scanStart; i < scanEnd; i++ {
+				markTranscriptItemButtons(items[i], link, len(items), centerTracker.seen)
+			}
+		}
 		transcriptArea = m.Box(m.Props{
 			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().PadTRBL(topPad, vpRightPad, bottomPad, L.PaneX),
 		}, transcript)
 	}
 
-	sendBtn := uiBtn("chat-send-btn", sendLabel, sendVariant, sendRole, sendDisabled, func() { submitDraft(draft) })
+	sendBtnDisabled := sendDisabled || acNeedsArgBlock
+	if !sendBtnDisabled {
+		centerTracker.seen("chat-send-btn")
+	}
+	sendBtn := uiBtn("chat-send-btn", sendLabel, sendVariant, sendRole, sendBtnDisabled, func() {
+		submitDraft(draft)
+	})
 	var sendColChild m.Node = sendBtn
-	if totalDraftLines > maxComposerRows {
+	if totalDraftLines > maxComposerRows && framedRows >= 2 {
 		overflowCue := m.Text(
 			fmt.Sprintf("↑ %d+", totalDraftLines-maxComposerRows),
 			m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed(),
 		)
-		sendColChild = m.VStack(overflowCue, sendBtn).Gap(0).Style(m.NewStyle().Align(m.AlignEnd))
+		overflowGap := 1
+		if framedRows == 2 {
+			overflowGap = 0
+		}
+		sendColChild = m.VStack(overflowCue, sendBtn).Gap(overflowGap).Style(m.NewStyle().Align(m.AlignEnd))
 	}
 
 	composer := m.Box(m.Props{
@@ -2616,11 +4537,12 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		Style: m.NewStyle().WPct(100).Fixed().BGColor(th.BG).Row().Align(m.AlignEnd).GapAll(L.GapInline).PadTRBL(0, L.PaneX, composerBottomPad, L.PaneX),
 	},
 		m.Box(m.Props{
+			Key:            fmt.Sprintf("chat-composer-%d", composerEpoch),
 			Style:          m.NewStyle().Grow(1).MinW(0),
 			OnFocusCapture: func(*m.FocusEvent) { setComposerFocused(true) },
 			OnBlurCapture:  func(*m.FocusEvent) { setComposerFocused(false) },
 		},
-			framedTextArea(th, composerFocused, framedRows, m.TextAreaProps{
+			framedTextArea(th, composerActive, framedRows, m.TextAreaProps{
 				ID:            "chat-composer",
 				Value:         &draft,
 				HandleRef:     composerRef,
@@ -2629,12 +4551,18 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				MaxRows:       maxComposerRows,
 				SoftWrap:      true,
 				SubmitOnEnter: true,
-				AutoFocus:     true,
+				AutoFocus:     false,
 				Style:         m.NewStyle(),
 				OnChange:      updateDraft,
 				OnSubmit:      submitDraft,
 				OnCaretChange: func(tc m.TextCaret) {
-					off := max(0, min(tc.ByteOffset, len(draftRef.Current)))
+					if pendingSetCaretRef.Current >= 0 {
+						return
+					}
+					off := clampRuneStart(draftRef.Current, tc.ByteOffset)
+					if acDismissedRef.Current != "" && draftRef.Current[:off] != acDismissedRef.Current {
+						acDismissedRef.Current = ""
+					}
 					if caretByteRef.Current != off {
 						caretByteRef.Current = off
 						setCaretByte(off)
@@ -2643,92 +4571,128 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				OnKeyDown: func(ev *m.KeyEvent) {
 					// Autocomplete navigation and acceptance take priority when popup is visible.
 					if acOpen {
-						switch {
-						case ev.Key == m.KeyUp && ev.Mod == m.ModNone:
-							ev.StopPropagation()
-							ev.PreventDefault()
-							if next := nextSelectableAcIdx(acItems, clampedAcIdx, -1); next >= 0 {
-								setAcIdx(next)
-							}
-							return
-						case ev.Key == m.KeyDown && ev.Mod == m.ModNone:
-							ev.StopPropagation()
-							ev.PreventDefault()
-							if next := nextSelectableAcIdx(acItems, clampedAcIdx, 1); next >= 0 {
-								setAcIdx(next)
-							}
-							return
-						case ev.Key == m.KeyPageUp && ev.Mod == m.ModNone:
-							ev.StopPropagation()
-							ev.PreventDefault()
-							if next := pageSelectableAcIdx(acItems, clampedAcIdx, -max(1, acVisRows)); next >= 0 {
-								setAcIdx(next)
-							}
-							return
-						case ev.Key == m.KeyPageDown && ev.Mod == m.ModNone:
-							ev.StopPropagation()
-							ev.PreventDefault()
-							if next := pageSelectableAcIdx(acItems, clampedAcIdx, max(1, acVisRows)); next >= 0 {
-								setAcIdx(next)
-							}
-							return
-						case ev.Key == m.KeyEscape && ev.Mod == m.ModNone:
-							ev.StopPropagation()
-							ev.PreventDefault()
-							setAcDismissed(acPrefix)
-							setAcKind("")
-							setAcItems(nil)
-							setAcIdx(-1)
-							return
-						case ev.Key == m.KeyTab && ev.Mod == m.ModNone:
-							ev.StopPropagation()
-							ev.PreventDefault()
-							if clampedAcIdx >= 0 && clampedAcIdx < len(acItems) && acItems[clampedAcIdx].Insert != "" {
-								acceptCompletion(acItems[clampedAcIdx], false)
-							}
-							return
-						case ev.Key == m.KeyEnter && ev.Mod == m.ModNone:
-							if clampedAcIdx < 0 || clampedAcIdx >= len(acItems) || acItems[clampedAcIdx].Insert == "" {
-								// Allow Enter to submit hint-only slash lines unless a required argument is still missing.
-								if acKind == "slash" && lookupSlashCommandMeta(draft, slashMetaMap).needsArg {
-									ev.StopPropagation()
-									ev.PreventDefault()
-									return
-								}
-								break
-							}
-							sel := acItems[clampedAcIdx]
-							caretPos := currentCaretPos()
-							pfx := draft[:caretPos]
-							replaced := computeCompletedText(pfx, acKind, acFrom, sel.Insert)
-							keepOpen := strings.HasSuffix(replaced, ":") || strings.HasSuffix(replaced, "/")
-							atEnd := caretPos == len(draft)
-							exactCmd := atEnd && acKind == "slash" && !sel.NeedsArg && strings.EqualFold(strings.TrimSpace(pfx), strings.TrimSpace(replaced))
-							exactRef := atEnd && acKind == "ref" && !keepOpen && strings.EqualFold(strings.TrimSpace(pfx), strings.TrimSpace(replaced))
-							if !exactCmd && !exactRef {
+						curDraft := draftRef.Current
+						caretPos := currentCaretPos()
+						livePrefix := curDraft[:caretPos]
+						liveKind, _, _ := detectCompletionQuery(livePrefix)
+						liveAcFresh := ac.forPrefix == livePrefix
+						liveDismissed := acDismissedRef.Current != "" && livePrefix == acDismissedRef.Current
+						if !liveDismissed {
+							switch {
+							case ev.Key == m.KeyUp && ev.Mod == m.ModNone && clampedAcIdx >= 0 && liveKind == ac.kind:
 								ev.StopPropagation()
 								ev.PreventDefault()
-								acceptCompletion(sel, false)
+								if next := nextSelectableAcIdx(ac.items, clampedAcIdx, -1); next >= 0 {
+									setAcIdx(next)
+								}
 								return
+							case ev.Key == m.KeyDown && ev.Mod == m.ModNone && clampedAcIdx >= 0 && liveKind == ac.kind:
+								ev.StopPropagation()
+								ev.PreventDefault()
+								if next := nextSelectableAcIdx(ac.items, clampedAcIdx, 1); next >= 0 {
+									setAcIdx(next)
+								}
+								return
+							case ev.Key == m.KeyPageUp && ev.Mod == m.ModNone && clampedAcIdx >= 0 && liveKind == ac.kind:
+								ev.StopPropagation()
+								ev.PreventDefault()
+								if next := pageSelectableAcIdx(ac.items, clampedAcIdx, -max(1, acVisRows)); next >= 0 {
+									setAcIdx(next)
+								}
+								return
+							case ev.Key == m.KeyPageDown && ev.Mod == m.ModNone && clampedAcIdx >= 0 && liveKind == ac.kind:
+								ev.StopPropagation()
+								ev.PreventDefault()
+								if next := pageSelectableAcIdx(ac.items, clampedAcIdx, max(1, acVisRows)); next >= 0 {
+									setAcIdx(next)
+								}
+								return
+							case ev.Key == m.KeyEscape && ev.Mod == m.ModNone:
+								ev.StopPropagation()
+								ev.PreventDefault()
+								setAcDismissed(livePrefix)
+								clearAc()
+								return
+							case ev.Key == m.KeyTab && ev.Mod == m.ModNone && clampedAcIdx >= 0:
+								if !liveAcFresh || ac.kind != liveKind {
+									if liveKind != "" {
+										ev.StopPropagation()
+										ev.PreventDefault()
+										return
+									}
+									break
+								}
+								ev.StopPropagation()
+								ev.PreventDefault()
+								if clampedAcIdx < len(ac.items) && ac.items[clampedAcIdx].Insert != "" {
+									acceptCompletion(ac.items[clampedAcIdx], false)
+								}
+								return
+							case ev.Key == m.KeyEnter && ev.Mod == m.ModNone:
+								if !liveAcFresh || ac.kind != liveKind {
+									canFastSubmit := liveKind == "slash" && caretPos == len(curDraft) &&
+										canFastSubmitSlash(curDraft, ac, clampedAcIdx, slashMetaMap)
+									if liveKind != "" && !canFastSubmit {
+										ev.StopPropagation()
+										ev.PreventDefault()
+										return
+									}
+									break
+								}
+								if clampedAcIdx < 0 || clampedAcIdx >= len(ac.items) || ac.items[clampedAcIdx].Insert == "" {
+									// Allow Enter to submit hint-only slash lines unless a required argument is still missing.
+									if ac.kind == "slash" && lookupSlashCommandMeta(curDraft, slashMetaMap).needsArg {
+										ev.StopPropagation()
+										ev.PreventDefault()
+										return
+									}
+									break
+								}
+								sel := ac.items[clampedAcIdx]
+								replaced := computeCompletedText(livePrefix, ac.kind, ac.from, sel.Insert)
+								keepOpen := strings.HasSuffix(replaced, ":") || strings.HasSuffix(replaced, "/")
+								atEnd := caretPos == len(curDraft)
+								exactCmd := liveAcFresh && atEnd && ac.kind == "slash" && !sel.NeedsArg && strings.EqualFold(strings.TrimSpace(livePrefix), strings.TrimSpace(replaced))
+								exactRef := liveAcFresh && atEnd && ac.kind == "ref" && !keepOpen && strings.EqualFold(strings.TrimSpace(livePrefix), strings.TrimSpace(replaced))
+								if !exactCmd && !exactRef {
+									ev.StopPropagation()
+									ev.PreventDefault()
+									acceptCompletion(sel, false)
+									return
+								}
 							}
 						}
 					}
+					// Enforce Send vs Enter parity on slash commands that require an argument,
+					// clearing any Esc dismissal so the usage hint popup reappears.
+					if ev.Key == m.KeyEnter && ev.Mod == m.ModNone && lookupSlashCommandMeta(draftRef.Current, slashMetaMap).needsArg {
+						ev.StopPropagation()
+						ev.PreventDefault()
+						if acDismissedRef.Current != "" {
+							setAcDismissed("")
+							bumpAcDismissSeq(func(n uint64) uint64 { return n + 1 })
+						}
+						return
+					}
 					// Backslash + Enter inserts a real newline in every terminal (including tmux/SSH/legacy).
 					if ev.Key == m.KeyEnter && ev.Mod == m.ModNone {
-						if h := composerRef.Current; h != nil {
-							pos := h.Caret().ByteOffset
-							if pos > 0 && pos <= len(draft) && draft[pos-1] == '\\' {
-								ev.StopPropagation()
-								ev.PreventDefault()
+						curDraft := draftRef.Current
+						pos := currentCaretPos()
+						if pos > 0 && pos <= len(curDraft) && curDraft[pos-1] == '\\' {
+							ev.StopPropagation()
+							ev.PreventDefault()
+							if curDraft == committedDraftRef.Current && composerRef.Current != nil && composerRef.Current.ReplaceRange != nil {
 								pendingCaretRef.Current = pos
-								h.ReplaceRange(pos-1, pos, "\n")
+								composerRef.Current.ReplaceRange(pos-1, pos, "\n")
 								if pendingCaretRef.Current >= 0 {
 									pendingCaretRef.Current = -1
 									caretByteRef.Current = pos
 									setCaretByte(pos)
 								}
-								return
+							} else {
+								setDraftWithCaret(curDraft[:pos-1]+"\n"+curDraft[pos:], pos)
 							}
+							return
 						}
 					}
 					// Ctrl+End / Alt+End jumps directly to the latest transcript message.
@@ -2760,6 +4724,21 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 	center := m.Box(m.Props{
 		Key:   "chat-center",
 		Style: m.NewStyle().Grow(1).MinW(0).HPct(100).Col().Clip(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			markChatPaneFocus()
+			centerFocusedRef.Current.Store(true)
+			sideFocusedRef.Current.Store(false)
+			inspFocusedRef.Current.Store(false)
+			if ev != nil && ev.Target != nil {
+				centerFocusedIDRef.Current = ev.Target.ID()
+			}
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+				centerFocusedRef.Current.Store(false)
+				centerFocusedIDRef.Current = ""
+			}
+		},
 		OnKeyDown: func(ev *m.KeyEvent) {
 			if vpRef.Current == nil || len(items) == 0 {
 				return
@@ -2789,56 +4768,130 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		acPopup,
 		composer,
 	)
+	// Rescue focus before focus.repair() if a focused dynamic chat-center control (Stop,
+	// Jump-bottom, Voice, Queue/Attached strip, Welcome CTA, or Send) unmounts/disables.
+	centerNeedsRescue := centerTracker.target != "" && !centerTracker.found
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		if !centerNeedsRescue || !centerFocusedRef.Current.Load() || centerFocusedIDRef.Current == "" || anyChatModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		if sideFocusedRef.Current.Load() || inspFocusedRef.Current.Load() || askDockFocusedRef.Current.Load() {
+			return nil
+		}
+		centerFocusedIDRef.Current = ""
+		focusPrimaryInput()
+		return nil
+	}, centerNeedsRescue, centerTracker.target, anyChatModalOpen, uiModalOpen)
 
 	openSubagentTail := func(saID, saName string) {
-		cli := p.app.Client()
+		reqSwitchSeq := link.ProfileSwitchSeq
 		sid := active.ID
-		if cli == nil || sid == "" || saID == "" {
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if sid == "" || saID == "" || !ok || tokSeq != reqSwitchSeq {
 			return
 		}
-		setTailTitle(cmp.Or(saName, saID))
-		setTailText("")
-		setTailChildSessID("")
-		setTailLoading(true)
-		setTailOpen(true)
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Subagent", "Not connected to server.")
+			return
+		}
+		if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+			return
+		}
+		title := oneLine(cmp.Or(saName, saID), 0)
+		tailSubIDRef.Current = saID
+		setTailFocusBtn("")
+		setTail(tailModalState{
+			open:    true,
+			title:   title,
+			loading: true,
+		})
 		seq := tailSeqRef.Current.Add(1)
 		go func() {
+			committed := false
+			defer func() {
+				if !committed && tailSeqRef.Current.Load() == seq && p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+					updateTail(func(cur tailModalState) tailModalState {
+						if !mountedChatRef.Current.Load() || tailSeqRef.Current.Load() != seq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+							return cur
+						}
+						return tailModalState{
+							open:  true,
+							title: title,
+							text:  "Transcript load interrupted by a profile switch.",
+						}
+					})
+				}
+			}()
+			if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).Tail(ctx, &agentv1.TailRequest{
 				SessionId:  sid,
 				SubagentId: saID,
 			})
-			if tailSeqRef.Current.Load() != seq {
+			if tailSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 				return
 			}
-			setTailLoading(false)
+			var nextTail tailModalState
 			if err != nil {
-				setTailText("Failed to load transcript: " + state.ErrorMessage(err))
-				return
+				nextTail = tailModalState{
+					open:  true,
+					title: title,
+					text:  "Failed to load transcript: " + state.CleanCLIGuidance(state.ErrorMessage(err)),
+				}
+			} else if resp == nil || !resp.GetAvailable() {
+				nextTail = tailModalState{
+					open:  true,
+					title: title,
+					text:  "No transcript available for this subagent yet.",
+				}
+			} else {
+				txt := state.CleanText(resp.GetText())
+				if txt == "" {
+					txt = "(empty transcript)"
+				} else if resp.GetTruncated() {
+					txt = "… (showing trailing output)\n\n" + txt
+				}
+				nextTail = tailModalState{
+					open:        true,
+					title:       title,
+					text:        txt,
+					childSessID: resp.GetChildSessionId(),
+				}
 			}
-			if resp == nil || !resp.GetAvailable() {
-				setTailText("No transcript available for this subagent yet.")
-				return
-			}
-			setTailChildSessID(resp.GetChildSessionId())
-			txt := state.CleanText(resp.GetText())
-			if txt == "" {
-				txt = "(empty transcript)"
-			} else if resp.GetTruncated() {
-				txt = "… (showing trailing output)\n\n" + txt
-			}
-			setTailText(txt)
+			committed = true
+			updateTail(func(cur tailModalState) tailModalState {
+				if !mountedChatRef.Current.Load() || tailSeqRef.Current.Load() != seq {
+					return cur
+				}
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					if p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+						return tailModalState{
+							open:  true,
+							title: title,
+							text:  "Transcript load interrupted by a profile switch.",
+						}
+					}
+					return cur
+				}
+				return nextTail
+			})
 		}()
 	}
 
 	inspOpts := inspectorOpts{
-		layout:        L,
-		theme:         th,
-		active:        active,
-		procs:         procs,
-		checkpoints:   checkpoints,
-		restoringHash: restoringHash,
+		layout:           L,
+		theme:            th,
+		active:           active,
+		profile:          link.Profile,
+		profileSwitchSeq: link.ProfileSwitchSeq,
+		procs:            procs,
+		checkpoints:      checkpoints,
+		restoringHash:    restoringHash,
 		onRequestRestore: func(hash, short, reason string) {
 			setConfirmRestoreHash(hash)
 			setConfirmRestoreShort(short)
@@ -2849,139 +4902,759 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		promptSize:      promptSize,
 		subagentsPaused: subagentsPaused,
 		onTogglePause: func(paused bool) {
+			reqSwitchSeq := link.ProfileSwitchSeq
+			tokSeq, startRollbackSeq, okTok := p.app.ProfileSwitchToken()
+			if !okTok || tokSeq != reqSwitchSeq {
+				return
+			}
+			if p.app.Client() == nil {
+				p.app.Notify("error", "Subagents", "Not connected to server.")
+				return
+			}
+			if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				return
+			}
+			subagentSeqRef.Current.Add(1)
+			seq := pauseReqSeqRef.Current.Add(1)
 			setSubagentsPaused(paused)
-			p.app.PauseSubagents(paused)
+			p.app.PauseSubagents(paused, func(ok bool, actual bool) {
+				if pauseReqSeqRef.Current.Load() != seq {
+					return
+				}
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					if p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+						updateSubagentsPaused(func(cur bool) bool {
+							if !mountedChatRef.Current.Load() || pauseReqSeqRef.Current.Load() != seq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+								return cur
+							}
+							return subagentsPausedConfirmedRef.Current.Load()
+						})
+					}
+					return
+				}
+				if !ok {
+					updateSubagentsPaused(func(cur bool) bool {
+						if !mountedChatRef.Current.Load() || pauseReqSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							return cur
+						}
+						return subagentsPausedConfirmedRef.Current.Load()
+					})
+					return
+				}
+				subagentSeqRef.Current.Add(1)
+				updateSubagentsPaused(func(cur bool) bool {
+					if !mountedChatRef.Current.Load() || pauseReqSeqRef.Current.Load() != seq {
+						return cur
+					}
+					if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						if p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+							return subagentsPausedConfirmedRef.Current.Load()
+						}
+						return cur
+					}
+					subagentsPausedConfirmedRef.Current.Store(actual)
+					return actual
+				})
+			})
 		},
-		steerSubID:      steerSubID,
-		setSteerSubID:   setSteerSubID,
-		steerSubText:    steerSubText,
-		setSteerSubText: setSteerSubText,
-		onOpenTail:      openSubagentTail,
-		tab:             inspTab,
-		setTab:          setInspTab,
-		app:             p.app,
+		steerSubID:       steerSubID,
+		setSteerSubID:    setSteerSubID,
+		steerSubText:     steerSubText,
+		setSteerSubText:  setSteerSubText,
+		setSteerFocused:  setSteerInputFocused,
+		setWidgetFocused: setWidgetFocused,
+		onOpenTail:       openSubagentTail,
+		onOpenInteractiveWidget: func(key string) {
+			pendingWidgetFocusRef.Current = key
+		},
+		tab:    inspTab,
+		setTab: selectInspTab,
+		app:    p.app,
 	}
 
 	// Right Inspector panel (5 compact tabs on 1 row).
 	var inspector m.Node
+	dockedInspOverflows := false
+	dockedInspTracker := &chatFocusTracker{target: inspFocusedIDRef.Current}
 	if p.showRight {
-		inspector = renderInspector(inspOpts)
+		dockedOpts := inspOpts
+		dockedOpts.docked = true
+		dockedOpts.focusTracker = dockedInspTracker
+		dockedOpts.onActionDone = focusPrimaryInput
+		dockedOpts.onPaneFocus = func(focused bool, id string) {
+			inspFocusedRef.Current.Store(focused)
+			if focused {
+				markChatPaneFocus()
+				inspFocusedIDRef.Current = id
+				sideFocusedRef.Current.Store(false)
+				centerFocusedRef.Current.Store(false)
+				askDockFocusedRef.Current.Store(false)
+			} else {
+				inspFocusedIDRef.Current = ""
+			}
+		}
+		dockedOpts.onScrollFocus = func(focused bool) {
+			inspDockedScrollFocusedRef.Current.Store(focused)
+		}
+		inspector, dockedInspOverflows = renderInspector(dockedOpts, winH)
 	}
 
 	// Narrow Inspector drawer modal for viewports below 100 columns.
+	narrowInspStatic := false
+	narrowInspOverlay := tail.open || confirmRestoreHash != ""
+	steerActive := false
+	if inspTab == "tasks" && steerSubID != "" && active.ID != "" {
+		for _, sa := range active.Subagents {
+			if sa == nil || sa.GetId() != steerSubID {
+				continue
+			}
+			switch cmp.Or(sa.GetStatus(), sa.GetKind(), "active") {
+			case "completed", "complete", "failed", "error", "timeout", "interrupted", "dismissed", "stopped":
+			default:
+				steerActive = true
+			}
+			break
+		}
+	}
+	m.UseEffect(c, func() m.Cleanup {
+		if !steerActive || (!p.showRight && p.narrowModal != "inspector") {
+			setSteerInputFocused(false)
+		}
+		return nil
+	}, steerActive, p.showRight, p.narrowModal)
+	prevSteerSubIDRef := m.UseRef(c, "")
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		prev := prevSteerSubIDRef.Current
+		prevSteerSubIDRef.Current = steerSubID
+		if steerActive && steerSubID != "" && steerSubID != prev && appHandle.SetFocus != nil {
+			inNarrowInsp := p.narrowModal == "inspector"
+			if inNarrowInsp || !anyUIModalOpen() {
+				appHandle.SetFocus("sa-steer-in-" + steerSubID)
+			}
+		}
+		return nil
+	}, steerActive, steerSubID, p.narrowModal)
+	widgetFocused := false
+	if inspTab == "widgets" && focusedWidgetKey != "" {
+		for _, ow := range openWids {
+			if ow == nil || ow.Key != focusedWidgetKey || ow.Run == nil {
+				continue
+			}
+			for _, w := range widgets {
+				if w != nil && state.WidgetKey(w) == focusedWidgetKey && w.GetSpec().GetInput() {
+					widgetFocused = true
+					break
+				}
+			}
+			break
+		}
+	}
+	m.UseEffect(c, func() m.Cleanup {
+		if !widgetFocused || (!p.showRight && p.narrowModal != "inspector") {
+			updateFocusedWidgetKey(func(string) string { return "" })
+		}
+		return nil
+	}, widgetFocused, p.showRight, p.narrowModal)
+	narrowInspBuried := narrowInspSeqRef.Current != 0 && topSeq != narrowInspSeqRef.Current
+	narrowInspIsBuried := func() bool {
+		seq := narrowInspSeqRef.Current
+		return seq != 0 && topModalSeq() != seq
+	}
 	var narrowInspModal m.Node
+	narrowInspTracker := &chatFocusTracker{
+		target:    narrowInspFocusedIDRef.Current,
+		altTarget: narrowInspPreStackIDRef.Current,
+	}
 	if p.narrowModal == "inspector" {
-		modalW := min(68, max(36, winW-4))
-		actualModalW := clampDialogW(modalW, winW)
-		modalTabAvailW := max(16, actualModalW-6)
-		modalInnerW := max(16, actualModalW-6-L.ScrollGap-1)
-		tabRow, content, emptyNode := buildInspectorContent(inspOpts, modalTabAvailW, modalInnerW)
-		narrowInspEmptyRef.Current = emptyNode != nil
-		scrollH := max(5, winH-11)
+		curInspTab := inspTab
+		narrowOpts := inspOpts
+		narrowOpts.focusTracker = narrowInspTracker
+		narrowOpts.onActionDone = func() {
+			if appHandle.SetFocus == nil || narrowInspIsBuried() {
+				return
+			}
+			if narrowInspStaticRef.Current {
+				appHandle.SetFocus("insp-" + curInspTab)
+			} else {
+				appHandle.SetFocus("insp-modal-scroll-" + curInspTab)
+			}
+		}
+		modalW := min(56, max(44, winW-8))
+		innerW := modalInnerW(modalW, winW)
+		modalTabAvailW := max(16, innerW-3)
+		contentW := max(16, innerW)
+		tabRow, content, emptyNode, estH, hasBodyActions := buildInspectorContent(narrowOpts, modalTabAvailW, contentW)
+		_, _, maxBodyH := narrowInspMetrics(winH)
+		drawerH := min(maxBodyH, 14)
+		overflows := estH > drawerH
+		if overflows {
+			scrollContentW := max(16, innerW-L.ScrollGap-1)
+			if scrollContentW != contentW {
+				narrowInspTracker.found = false
+				narrowInspTracker.altFound = false
+				tabRow, content, emptyNode, estH, hasBodyActions = buildInspectorContent(narrowOpts, modalTabAvailW, scrollContentW)
+				overflows = estH > drawerH
+			}
+		}
+		if p.onCloseNarrowModal != nil {
+			narrowInspTracker.seen("modal-close-Inspector")
+		}
+		narrowInspStatic = !overflows
 		var modalBody m.Node
-		if emptyNode != nil {
-			modalBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).H(scrollH).Fixed().Col().PadXY(0, 1)}, emptyNode)
+		if !overflows {
+			var staticInner m.Node
+			if emptyNode != nil {
+				staticInner = emptyNode
+			} else {
+				staticInner = m.VStack(content...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))
+			}
+			modalBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).H(drawerH).Fixed().Col().Clip()}, staticInner)
 		} else {
-			modalBody = m.ScrollView(m.ScrollViewProps{
-				ID:        "insp-modal-scroll-" + inspTab,
+			scrollID := "insp-modal-scroll-" + inspTab
+			scrollScope := inspScrollScopeKey(inspTab, link.ProfileSwitchSeq, active.ID)
+			narrowInspTracker.seen(scrollID)
+			var scrollInner m.Node
+			if emptyNode != nil {
+				scrollInner = m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)}, emptyNode)
+			} else {
+				scrollInner = m.VStack(content...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))
+			}
+			modalBody = m.Box(m.Props{
+				Key:   "insp-modal-scroll-wrap-" + scrollScope,
+				Style: m.NewStyle().WPct(100).H(drawerH).Fixed(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					inspModalScrollFocusedRef.Current.Store(ev != nil && ev.Target != nil && ev.Target.ID() == scrollID)
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == scrollID {
+						inspModalScrollFocusedRef.Current.Store(false)
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        scrollID,
 				Focusable: true,
-				AutoFocus: true,
-				Style:     m.NewStyle().WPct(100).H(scrollH).Fixed(),
-			}, m.VStack(content...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)))
+				AutoFocus: false,
+				Style:     m.NewStyle().WPct(100).H(drawerH).Fixed(),
+			}, scrollInner).Key("insp-modal-scroll-"+scrollScope))
+		}
+		steerFocused := steerActive && steerInputFocused
+		escActionHint := "esc close"
+		if steerActive {
+			escActionHint = "esc cancel"
+		}
+		var inspFooterHint string
+		switch {
+		case steerFocused && strings.TrimSpace(steerSubText) == "":
+			inspFooterHint = pickFitHint(innerW, "esc cancel", "esc")
+		case steerFocused:
+			inspFooterHint = pickFitHint(innerW, "⏎ send · esc cancel", "⏎ send · esc", "esc cancel", "esc")
+		case widgetFocused:
+			inspFooterHint = pickFitHint(innerW, "tab actions · esc close", "tab actions · esc", "esc close", "esc")
+		case overflows && hasBodyActions:
+			inspFooterHint = pickFitHint(
+				innerW,
+				"←→ tabs · ↑↓ scroll · tab actions · "+escActionHint,
+				"←→ tabs · ↑↓ scroll · tab actions · esc",
+				"←→ tabs · ↑↓ scroll · "+escActionHint,
+				"←→ tabs · ↑↓ · "+escActionHint,
+				"↑↓ scroll · "+escActionHint,
+				"←→ tabs · "+escActionHint,
+				escActionHint,
+				"esc",
+			)
+		case overflows:
+			inspFooterHint = pickFitHint(innerW, "←→ tabs · ↑↓ scroll · "+escActionHint, "←→ tabs · ↑↓ · "+escActionHint, "↑↓ scroll · "+escActionHint, "←→ tabs · "+escActionHint, escActionHint, "esc")
+		case hasBodyActions:
+			inspFooterHint = pickFitHint(innerW, "←→ tabs · tab actions · "+escActionHint, "←→ tabs · tab actions · esc", "←→ tabs · "+escActionHint, escActionHint, "esc")
+		default:
+			inspFooterHint = pickFitHint(innerW, "←→ tabs · "+escActionHint, escActionHint, "esc")
 		}
 		inspFooter := m.HStack(
-			m.Text("tab switch · esc close", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate()),
+			m.Text(inspFooterHint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate()),
 		).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG))
-		narrowInspModal = uiModal(
-			true,
-			"Inspector",
-			"",
-			modalW,
-			winW,
-			winH,
-			inspFooter,
-			p.onCloseNarrowModal,
-			m.VStack(tabRow, m.Divider()).Gap(0).Style(m.NewStyle().WPct(100).Fixed()),
-			modalBody,
-		)
-	} else {
-		narrowInspEmptyRef.Current = false
+		narrowInspModal = narrowInspModalComp(narrowInspModalProps{
+			open:         true,
+			tabRow:       tabRow,
+			tab:          inspTab,
+			setTab:       selectInspTab,
+			width:        modalW,
+			winW:         winW,
+			winH:         winH,
+			inputActive:  steerFocused,
+			cancelActive: steerActive,
+			onCancelInput: func() {
+				setSteerSubID("")
+				setSteerSubText("")
+				setSteerInputFocused(false)
+				if narrowOpts.onActionDone != nil {
+					narrowOpts.onActionDone()
+				}
+			},
+			footer:  inspFooter,
+			onClose: p.onCloseNarrowModal,
+			onFocusID: func(id string) {
+				narrowInspFocusedIDRef.Current = id
+			},
+			seqOutRef: narrowInspSeqRef,
+			body:      modalBody,
+		}).Key("chat-narrow-insp-modal")
 	}
+	narrowInspStaticRef.Current = narrowInspStatic
+
+	// Focus the active inspector tab button or scroll container synchronously before paint
+	// on narrow Inspector open, tab switches, static/scrolling transitions, steer exits, and
+	// async dynamic control unmounts without stealing focus while a stacked modal overlay is open.
+	narrowInspOpen := p.narrowModal == "inspector"
+	narrowInspAnyStacked := narrowInspOverlay || narrowInspBuried
+	dockedInspNeedsRescue := p.showRight && !narrowInspOpen && dockedInspTracker.target != "" && !dockedInspTracker.found
+	narrowInspNeedsRescue := narrowInspOpen && narrowInspTracker.target != "" && !narrowInspTracker.found
+	narrowInspPreStackFound := narrowInspTracker.altFound
+	prevNarrowInspOpenRef := m.UseRef(c, false)
+	prevNarrowInspTabRef := m.UseRef(c, inspTab)
+	prevSteerActiveRef := m.UseRef(c, steerActive)
+	prevNarrowInspStaticRef := m.UseRef(c, narrowInspStatic)
+	prevDockedInspOverflowsRef := m.UseRef(c, dockedInspOverflows)
+	prevNarrowInspStackedLayoutRef := m.UseRef(c, narrowInspAnyStacked)
+	narrowInspTabChangedWhileStackedRef := m.UseRef(c, false)
+	latchedNarrowInspOverlayRef := m.UseRef(c, false)
+	latchedConfirmRestoreRef := m.UseRef(c, "")
+	latchedTailSubIDRef := m.UseRef(c, "")
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		syncTopBarFocus()
+		wasOpen := prevNarrowInspOpenRef.Current
+		prevNarrowInspOpenRef.Current = narrowInspOpen
+		prevTab := prevNarrowInspTabRef.Current
+		prevNarrowInspTabRef.Current = inspTab
+		wasSteerActive := prevSteerActiveRef.Current
+		prevSteerActiveRef.Current = steerActive
+		wasStatic := prevNarrowInspStaticRef.Current
+		prevNarrowInspStaticRef.Current = narrowInspStatic
+		wasDockedOverflows := prevDockedInspOverflowsRef.Current
+		prevDockedInspOverflowsRef.Current = dockedInspOverflows
+		wasStackedLayout := prevNarrowInspStackedLayoutRef.Current
+		prevNarrowInspStackedLayoutRef.Current = narrowInspAnyStacked
+		if !narrowInspOpen {
+			narrowInspPreStackIDRef.Current = ""
+			narrowInspTabChangedWhileStackedRef.Current = false
+			latchedNarrowInspOverlayRef.Current = false
+			latchedConfirmRestoreRef.Current = ""
+			latchedTailSubIDRef.Current = ""
+		} else {
+			if !wasStackedLayout && narrowInspAnyStacked {
+				narrowInspPreStackIDRef.Current = narrowInspFocusedIDRef.Current
+			}
+			if narrowInspOverlay {
+				latchedNarrowInspOverlayRef.Current = true
+				latchedConfirmRestoreRef.Current = confirmRestoreHash
+				if tail.open {
+					latchedTailSubIDRef.Current = tailSubIDRef.Current
+				} else {
+					latchedTailSubIDRef.Current = ""
+				}
+			}
+			if prevTab != inspTab {
+				if narrowInspAnyStacked || narrowInspIsBuried() {
+					narrowInspTabChangedWhileStackedRef.Current = true
+				} else {
+					narrowInspPreStackIDRef.Current = ""
+					narrowInspTabChangedWhileStackedRef.Current = false
+				}
+			}
+		}
+		if wasSteerActive && !steerActive && steerSubID != "" {
+			setSteerSubID("")
+			setSteerSubText("")
+			setSteerInputFocused(false)
+		}
+		wasScrollFocused := false
+		if !narrowInspOpen || prevTab != inspTab {
+			inspModalScrollFocusedRef.Current.Store(false)
+			narrowInspFocusedIDRef.Current = ""
+		} else if narrowInspStatic {
+			wasScrollFocused = inspModalScrollFocusedRef.Current.Swap(false)
+		}
+		wasDockedScrollFocused := false
+		if !p.showRight || narrowInspOpen || prevTab != inspTab {
+			inspDockedScrollFocusedRef.Current.Store(false)
+			if !p.showRight || narrowInspOpen {
+				inspFocusedIDRef.Current = ""
+			}
+		} else if !dockedInspOverflows {
+			wasDockedScrollFocused = inspDockedScrollFocusedRef.Current.Swap(false)
+		}
+		if p.showRight && !narrowInspOpen && !anyChatModalOpen && !anyUIModalOpen() && appHandle.SetFocus != nil {
+			if (wasSteerActive && !steerActive && prevTab == inspTab && inspFocusedRef.Current.Load()) ||
+				(wasDockedOverflows && !dockedInspOverflows && wasDockedScrollFocused && !widgetFocused && prevTab == inspTab) ||
+				(dockedInspNeedsRescue && inspFocusedRef.Current.Load()) {
+				inspFocusedIDRef.Current = "insp-" + inspTab
+				appHandle.SetFocus("insp-" + inspTab)
+				return nil
+			}
+		}
+		if !narrowInspOpen || narrowInspOverlay || narrowInspIsBuried() || appHandle.SetFocus == nil {
+			return nil
+		}
+		if narrowInspStatic {
+			if (!steerActive && (!wasOpen || prevTab != inspTab || wasSteerActive)) || (!wasStatic && !widgetFocused && wasScrollFocused) || narrowInspNeedsRescue {
+				narrowInspFocusedIDRef.Current = "insp-" + inspTab
+				appHandle.SetFocus("insp-" + inspTab)
+				return nil
+			}
+		} else {
+			if (!steerActive && (!wasOpen || prevTab != inspTab || wasSteerActive)) || narrowInspNeedsRescue {
+				narrowInspFocusedIDRef.Current = "insp-modal-scroll-" + inspTab
+				appHandle.SetFocus("insp-modal-scroll-" + inspTab)
+				return nil
+			}
+		}
+		return nil
+	}, p.narrowModal, p.showRight, inspTab, narrowInspStatic, narrowInspOverlay, confirmRestoreHash, tail.open, narrowInspBuried, steerActive, dockedInspOverflows, dockedInspNeedsRescue, dockedInspTracker.target, narrowInspNeedsRescue, narrowInspTracker.target)
+
+	// Restore narrow Inspector focus after any stacked overlay or external modal closes when its
+	// pre-stack focused control or opener is gone (passive UseEffect runs after Matrix's
+	// post-commit focusManager.repair() pops the overlay FocusTrap).
+	prevNarrowInspAnyStackedRef := m.UseRef(c, narrowInspAnyStacked)
+	m.UseEffect(c, func() m.Cleanup {
+		wasStacked := prevNarrowInspAnyStackedRef.Current
+		prevNarrowInspAnyStackedRef.Current = narrowInspAnyStacked
+		if !narrowInspOpen {
+			narrowInspPreStackIDRef.Current = ""
+			narrowInspTabChangedWhileStackedRef.Current = false
+			latchedNarrowInspOverlayRef.Current = false
+			latchedConfirmRestoreRef.Current = ""
+			latchedTailSubIDRef.Current = ""
+			return nil
+		}
+		if !wasStacked || narrowInspAnyStacked || narrowInspIsBuried() || appHandle.SetFocus == nil {
+			return nil
+		}
+		preStackID := narrowInspPreStackIDRef.Current
+		narrowInspPreStackIDRef.Current = ""
+		tabChangedWhileStacked := narrowInspTabChangedWhileStackedRef.Current
+		narrowInspTabChangedWhileStackedRef.Current = false
+		wasOverlay := latchedNarrowInspOverlayRef.Current
+		latchedNarrowInspOverlayRef.Current = false
+		prevRestoreHash := latchedConfirmRestoreRef.Current
+		latchedConfirmRestoreRef.Current = ""
+		prevTailID := latchedTailSubIDRef.Current
+		latchedTailSubIDRef.Current = ""
+		openerPresent := true
+		if wasOverlay {
+			openerPresent = false
+			if prevRestoreHash != "" {
+				if restoringHash == "" {
+					for _, cp := range checkpoints {
+						if cp != nil && cp.GetHash() == prevRestoreHash {
+							openerPresent = true
+							break
+						}
+					}
+				}
+			} else if prevTailID != "" && active.ID != "" {
+				for _, sa := range active.Subagents {
+					if sa != nil && sa.GetId() == prevTailID {
+						openerPresent = true
+						break
+					}
+				}
+			}
+		}
+		if (preStackID != "" && !narrowInspPreStackFound) || (wasOverlay && !openerPresent) || tabChangedWhileStacked {
+			if narrowInspStatic {
+				narrowInspFocusedIDRef.Current = "insp-" + inspTab
+				appHandle.SetFocus("insp-" + inspTab)
+			} else {
+				narrowInspFocusedIDRef.Current = "insp-modal-scroll-" + inspTab
+				appHandle.SetFocus("insp-modal-scroll-" + inspTab)
+			}
+		}
+		return nil
+	}, p.narrowModal, inspTab, narrowInspStatic, narrowInspOverlay, narrowInspBuried, narrowInspPreStackFound)
+
+	// Focus newly opened interactive widgets as soon as their runtime handle becomes ready
+	// instead of leaving focus on the flipped Close button.
+	m.UseEffect(c, func() m.Cleanup {
+		target := pendingWidgetFocusRef.Current
+		if target == "" {
+			return nil
+		}
+		if inspTab != "widgets" || (!p.showRight && p.narrowModal != "inspector") {
+			pendingWidgetFocusRef.Current = ""
+			return nil
+		}
+		modalBlocked := narrowInspOverlay || (p.narrowModal == "inspector" && narrowInspIsBuried()) || (p.narrowModal != "inspector" && (uiModalOpen || anyUIModalOpen()))
+		if modalBlocked {
+			pendingWidgetFocusRef.Current = ""
+			return nil
+		}
+		if appHandle.SetFocus == nil {
+			return nil
+		}
+		found := false
+		failed := false
+		ready := false
+		for _, ow := range openWids {
+			if ow != nil && ow.Key == target {
+				found = true
+				if ow.Error != "" {
+					failed = true
+				} else if ow.Run != nil {
+					ready = true
+				}
+				break
+			}
+		}
+		if !found || failed {
+			pendingWidgetFocusRef.Current = ""
+			if p.narrowModal == "inspector" {
+				if narrowInspStaticRef.Current {
+					appHandle.SetFocus("insp-widgets")
+				} else {
+					appHandle.SetFocus("insp-modal-scroll-widgets")
+				}
+			}
+			return nil
+		}
+		if ready {
+			pendingWidgetFocusRef.Current = ""
+			appHandle.SetFocus("wid-focus-" + target)
+		}
+		return nil
+	}, openWids, inspTab, p.showRight, p.narrowModal, narrowInspOverlay, uiModalOpen, narrowInspBuried)
+
+	// Clear stale subagent steer form state whenever leaving the Tasks tab or closing the Inspector.
+	inspVisible := p.showRight || p.narrowModal == "inspector"
+	m.UseEffect(c, func() m.Cleanup {
+		if inspTab != "tasks" || !inspVisible {
+			if steerSubID != "" {
+				setSteerSubID("")
+			}
+			if steerSubText != "" {
+				setSteerSubText("")
+			}
+		}
+		return nil
+	}, inspTab, inspVisible)
+
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if !tail.open {
+			setTailFocusBtn("")
+		}
+		return nil
+	}, tail.open)
 
 	// Subagent transcript tail modal.
 	var tailModal m.Node
-	if tailOpen {
+	if tail.open {
+		closeTailModal := func() {
+			tailSeqRef.Current.Add(1)
+			tailSubIDRef.Current = ""
+			setTail(tailModalState{})
+			setTailFocusBtn("")
+		}
 		modalW := min(84, max(42, winW-4))
-		bodyH := max(6, winH-10)
+		bodyH := modalMaxBodyH(winH, tail.title != "", true)
+		tailInnerW := modalInnerW(modalW, winW)
+		tailScrolls := !tail.loading && wrappedLines(tail.text, max(16, tailInnerW-L.ScrollGap-1)) > bodyH
 		var tailBody m.Node
-		if tailLoading {
-			tailBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).H(bodyH).Fixed().PadXY(0, 1)},
+		if tail.loading {
+			loadSt := m.NewStyle().WPct(100).H(bodyH).Fixed()
+			if bodyH > 3 {
+				loadSt = loadSt.PadXY(0, 1)
+			}
+			tailBody = m.Box(m.Props{Style: loadSt},
 				m.Spinner(m.SpinnerProps{Label: "Loading subagent output…", Role: m.RolePrimary}),
 			)
-		} else {
+		} else if tailScrolls {
 			tailBody = m.ScrollView(m.ScrollViewProps{
 				ID:        "subagent-tail-scroll",
 				Focusable: true,
 				AutoFocus: true,
 				Style:     m.NewStyle().WPct(100).H(bodyH).Fixed(),
 			}, m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)},
-				m.Text(tailText, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)),
+				m.Text(tail.text, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)),
 			))
+		} else {
+			tailBody = m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).MaxH(bodyH).Clip(),
+			}, m.Text(tail.text, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)))
 		}
+		autoFocusOpen := !tail.loading && !tailScrolls && tail.childSessID != ""
+		autoFocusClose := !tail.loading && !tailScrolls && tail.childSessID == ""
 		var footerBtns []m.Node
-		if tailChildSessID != "" {
-			csid := tailChildSessID
-			footerBtns = append(footerBtns, uiBtn("tail-open-sess", "Open Session", m.ButtonFlat, m.RolePrimary, false, func() {
-				setTailOpen(false)
+		btnsW := m.StringWidth("Close") + 4
+		if tail.childSessID != "" {
+			csid := tail.childSessID
+			tailSwitchSeq := link.ProfileSwitchSeq
+			openBtn := uiBtn("tail-open-sess", "Open Session", m.ButtonFlat, m.RolePrimary, false, func() {
+				closeTailModal()
+				if !p.app.CheckProfileSeq(tailSwitchSeq) {
+					return
+				}
 				activateSession(csid, p.narrowModal != "")
-			}))
+			})
+			if autoFocusOpen {
+				openBtn = uiBtnAutoFocus("tail-open-sess", "Open Session", m.ButtonFlat, m.RolePrimary, false, func() {
+					closeTailModal()
+					if !p.app.CheckProfileSeq(tailSwitchSeq) {
+						return
+					}
+					activateSession(csid, p.narrowModal != "")
+				})
+			}
+			footerBtns = append(footerBtns, m.Box(m.Props{
+				Key:            "tail-open-sess",
+				Style:          m.NewStyle().Fixed().BGColor(th.BG),
+				OnFocusCapture: func(*m.FocusEvent) { setTailFocusBtn("open") },
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+						setTailFocusBtn("")
+					}
+				},
+			}, openBtn))
+			btnsW += m.StringWidth("Open Session") + 4 + L.GapInline
 		}
-		footerBtns = append(footerBtns, uiBtn("tail-close", "Close", m.ButtonSolid, m.RoleDefault, false, func() { setTailOpen(false) }))
-		tailModal = uiModal(
+		closeBtn := uiBtn("tail-close", "Close", m.ButtonFlat, m.RoleDefault, false, closeTailModal)
+		if autoFocusClose {
+			closeBtn = uiBtnAutoFocus("tail-close", "Close", m.ButtonFlat, m.RoleDefault, false, closeTailModal)
+		}
+		footerBtns = append(footerBtns, m.Box(m.Props{
+			Key:            "tail-close",
+			Style:          m.NewStyle().Fixed().BGColor(th.BG),
+			OnFocusCapture: func(*m.FocusEvent) { setTailFocusBtn("close") },
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+					setTailFocusBtn("")
+				}
+			},
+		}, closeBtn))
+		tailHintBudget := tailInnerW - L.GapCol - btnsW
+		hasMultiFocus := tailScrolls || tail.childSessID != ""
+		var tailHint string
+		switch {
+		case tailFocusBtn == "open":
+			tailHint = pickFitHint(tailHintBudget, "⏎ open session · tab focus · esc close", "⏎ open · tab · esc close", "⏎ open · esc close", "esc close", "esc")
+		case tailFocusBtn == "close" && hasMultiFocus:
+			tailHint = pickFitHint(tailHintBudget, "⏎ close · tab focus · esc close", "⏎ close · tab · esc", "⏎ close · esc", "esc close", "esc")
+		case tailFocusBtn == "close":
+			tailHint = pickFitHint(tailHintBudget, "⏎ close · esc close", "⏎ close · esc", "esc close", "esc")
+		case tail.loading && tail.childSessID != "":
+			tailHint = pickFitHint(tailHintBudget, "tab focus · esc close", "tab · esc close", "esc close", "esc")
+		case tail.loading:
+			tailHint = pickFitHint(tailHintBudget, "esc close", "esc")
+		case tailScrolls && tail.childSessID != "":
+			tailHint = pickFitHint(
+				tailHintBudget,
+				"↑↓ scroll · tab focus · esc close",
+				"↑↓ scroll · tab · esc close",
+				"↑↓ · tab · esc close",
+				"↑↓ scroll · esc close",
+				"↑↓ · esc close",
+				"esc close",
+				"esc",
+			)
+		case tailScrolls:
+			tailHint = pickFitHint(tailHintBudget, "↑↓ scroll · tab focus · esc close", "↑↓ scroll · esc close", "↑↓ · esc close", "esc close", "esc")
+		case tail.childSessID != "":
+			tailHint = pickFitHint(tailHintBudget, "tab focus · esc close", "tab · esc close", "esc close", "esc")
+		default:
+			tailHint = pickFitHint(tailHintBudget, "esc close", "esc")
+		}
+		tailModal = keyedNode("chat-tail-modal", uiModal(
 			true,
-			"Subagent Output",
-			tailTitle,
+			"Subagent output",
+			tail.title,
 			modalW,
 			winW,
 			winH,
-			m.HStack(footerBtns...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG)),
-			func() { setTailOpen(false) },
+			modalFooter(L, th, tailHint, footerBtns...),
+			closeTailModal,
 			tailBody,
-		)
+		))
 	}
 
 	// Quick Model Switcher modal.
 	var modelModal m.Node
+	modelErrScrolls := false
+	modelEmptyScrolls := false
 	if modelDialogOpen {
 		noModels := len(modelList) == 0 && !modelLoading && modelErr == ""
 		manageProvidersClick := func() {
-			setModelDialogOpen(false)
+			closeModelPicker()
 			if p.openProviders != nil {
 				p.openProviders()
 			}
 		}
 		if noModels {
-			emptyBody := m.VStack(
+			const emptyDesc = "Connect a provider or add a local model to begin."
+			emptyModalW := max(L.DialogFormW, 56)
+			emptyBodyH := modalMaxBodyH(winH, false, true)
+			emptyInnerW := modalInnerW(emptyModalW, winW)
+			modelEmptyScrolls = 1+wrappedLines(emptyDesc, emptyInnerW) > emptyBodyH
+			var emptyBody m.Node = m.VStack(
 				m.Text("No models available", m.NewStyle().FGColor(th.FGHighlight).BGColor(th.BG).Bold().NoWrapText()),
-				m.Text("Connect a provider or add a local model to start chatting.", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord)),
+				m.Text(emptyDesc, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord)),
 			).Gap(0).Style(m.NewStyle().WPct(100).BGColor(th.BG))
-			modelModal = uiModal(
+			emptyHintBudget := emptyInnerW - L.GapCol - (m.StringWidth("Manage providers") + 4)
+			emptyModelHint := pickFitHint(
+				emptyHintBudget,
+				"⏎ open providers · esc close",
+				"⏎ open · esc close",
+				"⏎ open · esc",
+				"esc close",
+				"esc",
+			)
+			if modelEmptyScrolls {
+				emptyBody = m.Box(m.Props{
+					Key:            "model-empty-scroll-wrap",
+					Style:          m.NewStyle().WPct(100).H(emptyBodyH).MaxH(emptyBodyH).Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { setModelEmptyScrollFocused(true) },
+					OnBlurCapture:  func(*m.FocusEvent) { setModelEmptyScrollFocused(false) },
+				}, m.ScrollView(m.ScrollViewProps{
+					ID:        "model-empty-scroll",
+					Focusable: true,
+					Style:     m.NewStyle().WPct(100).H(emptyBodyH).MaxH(emptyBodyH).Fixed(),
+				}, m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0),
+				}, emptyBody)))
+				if modelEmptyScrollFocused {
+					emptyModelHint = pickFitHint(
+						emptyHintBudget,
+						"↑↓ scroll · tab focus · esc close",
+						"↑↓ scroll · tab · esc close",
+						"↑↓ scroll · esc close",
+						"↑↓ · esc close",
+						"esc close",
+						"esc",
+					)
+				} else {
+					emptyModelHint = pickFitHint(
+						emptyHintBudget,
+						"⏎ open providers · tab focus · esc close",
+						"⏎ open · tab focus · esc close",
+						"⏎ open · esc close",
+						"esc close",
+						"esc",
+					)
+				}
+			}
+			modelModal = keyedNode("chat-model-modal", uiModal(
 				true,
-				"Select Model",
+				"Select model",
 				"",
-				L.DialogFormW,
+				emptyModalW,
 				winW,
 				winH,
-				m.HStack(
-					uiBtnAutoFocus("model-manage-providers", "Manage Providers…", m.ButtonSolid, m.RolePrimary, false, manageProvidersClick),
-					m.Text("enter providers · esc close", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).MinW(0).Truncate()),
-				).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).BGColor(th.BG)),
-				func() { setModelDialogOpen(false) },
+				modalFooter(L, th, emptyModelHint,
+					uiBtnAutoFocus("model-manage-providers", "Manage providers", m.ButtonSolid, m.RolePrimary, false, manageProvidersClick),
+				),
+				closeModelPicker,
 				emptyBody,
-			)
+			))
 		} else {
 			activeModelKey := activeModelEntryKey(modelList, effModel, effProvider)
 			var filteredModels []modelEntry
+			modelUsedFuzzy := false
 			q := strings.ToLower(strings.TrimSpace(modelFilter))
 			if q == "" {
 				filteredModels = modelList
@@ -2989,6 +5662,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 				type rankedModel struct {
 					entry modelEntry
 					rank  int
+					score int
 				}
 				var ranked []rankedModel
 				for _, item := range modelList {
@@ -3010,50 +5684,243 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 						ranked = append(ranked, rankedModel{entry: item, rank: 3})
 					}
 				}
-				slices.SortStableFunc(ranked, func(a, b rankedModel) int {
-					return cmp.Compare(a.rank, b.rank)
-				})
-				filteredModels = make([]modelEntry, len(ranked))
-				for i, r := range ranked {
-					filteredModels[i] = r.entry
+				if len(ranked) > 0 {
+					slices.SortStableFunc(ranked, func(a, b rankedModel) int {
+						return cmp.Compare(a.rank, b.rank)
+					})
+					filteredModels = make([]modelEntry, len(ranked))
+					for i, r := range ranked {
+						filteredModels[i] = r.entry
+					}
+				} else if len(q) >= 2 {
+					var fuzzy []rankedModel
+					for _, item := range modelList {
+						if sc, _, ok := m.FuzzyMatch(q, item.Model); ok {
+							fuzzy = append(fuzzy, rankedModel{entry: item, rank: 2, score: sc})
+							continue
+						}
+						if sc, _, ok := m.FuzzyMatch(q, item.ProviderTitle); ok {
+							fuzzy = append(fuzzy, rankedModel{entry: item, rank: 1, score: sc})
+							continue
+						}
+						hay := cmp.Or(item.Search, item.Model+" "+item.ProviderTitle+" "+item.Provider)
+						if sc, _, ok := m.FuzzyMatch(q, hay); ok {
+							fuzzy = append(fuzzy, rankedModel{entry: item, rank: 0, score: sc})
+						}
+					}
+					if len(fuzzy) > 0 {
+						modelUsedFuzzy = true
+						slices.SortStableFunc(fuzzy, func(a, b rankedModel) int {
+							if r := cmp.Compare(b.rank, a.rank); r != 0 {
+								return r
+							}
+							return cmp.Compare(b.score, a.score)
+						})
+						filteredModels = make([]modelEntry, len(fuzzy))
+						for i, r := range fuzzy {
+							filteredModels[i] = r.entry
+						}
+					}
 				}
 			}
 			clampedModelIdx := 0
 			if len(filteredModels) > 0 {
 				clampedModelIdx = max(0, min(modelSelIdx, len(filteredModels)-1))
 			}
-			listOverhead := 15
-			if len(efforts) > 0 {
-				listOverhead = 17
+			showModelList := len(modelList) > 0 && modelErr == ""
+			modelModalW := L.DialogAuthW
+			if !showModelList {
+				modelModalW = L.DialogFormW
+				if modelErr != "" {
+					modelModalW = max(L.DialogFormW, 68)
+				}
 			}
-			maxListH := min(12, max(3, winH-listOverhead))
+			modelInnerW := modalInnerW(modelModalW, winW)
+			modelBodyH := modalMaxBodyH(winH, false, true)
+			effRows := 0
+			if showModelList && len(efforts) > 0 {
+				effWidths := make([]int, 0, len(efforts))
+				for _, ev := range efforts {
+					effWidths = append(effWidths, m.StringWidth(ev)+2)
+				}
+				effAvailW := max(8, modelInnerW-m.StringWidth("Effort")-L.GapInline)
+				effRows = estimateWrapRows(effWidths, effAvailW, 1, 1)
+			}
+			// Show effort row when filter + at least 1 model row + effort row fit inside modelBodyH.
+			showEffortRow := showModelList && effRows > 0 && modelBodyH >= 2+effRows
+			modelGap := 1
+			if showEffortRow {
+				if modelBodyH < 4+effRows {
+					modelGap = 0
+				}
+			} else if modelBodyH <= 2 {
+				modelGap = 0
+			}
+			// Non-list body rows: 1-row filter input + gap before list, plus gap + effort row if shown.
+			nonListRows := 1 + modelGap
+			if showEffortRow {
+				nonListRows += modelGap + effRows
+			}
+			maxListH := min(12, max(1, modelBodyH-nonListRows))
 			listH := min(maxListH, max(1, len(filteredModels)))
 			modelScrolling := len(filteredModels) > listH
 			modelRowRightPad := 0
 			if modelScrolling {
 				modelRowRightPad = L.ScrollGap
 			}
-			maxProvW := max(12, modalInnerW(L.DialogAuthW, winW)*40/100)
+			maxProvW := max(12, modelInnerW*40/100)
 			selectModelIdx := func(idx int) {
-				if idx < 0 || idx >= len(filteredModels) {
+				reqSwitchSeq := link.ProfileSwitchSeq
+				reqSID := active.ID
+				if !showModelList || idx < 0 || idx >= len(filteredModels) {
 					return
 				}
 				e := filteredModels[idx]
-				p.app.SetModel(e.Provider, e.Model)
-				setModelDialogOpen(false)
+				closeModelPicker()
+				tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+				if !ok || tokSeq != reqSwitchSeq {
+					return
+				}
+				reqProfile := link.Profile
+				if reqProfile == "" {
+					if curLink := p.app.Link.Get(); curLink.ProfileSwitchSeq == reqSwitchSeq {
+						reqProfile = curLink.Profile
+					}
+				}
+				if reqSID != "" {
+					p.app.SetModelFor(reqSwitchSeq, reqSID, e.Provider, e.Model, "")
+					return
+				}
+				if e.IsAlias && e.DirectEndpoint {
+					p.app.Notify("warning", "Model", "Direct-endpoint aliases can only be selected after starting a conversation.")
+					return
+				}
+				prov := cmp.Or(e.Provider, e.TargetProvider)
+				mid := cmp.Or(e.TargetModel, e.Model)
+				if prov == "" && !strings.Contains(mid, "://") {
+					if pPart, mPart, ok := strings.Cut(mid, ":"); ok && pPart != "" && mPart != "" {
+						if ps := knownProvidersRef.Current.Load(); ps != nil {
+							if _, known := (*ps)[strings.ToLower(strings.TrimSpace(pPart))]; known {
+								prov, mid = pPart, mPart
+							}
+						}
+					}
+				}
+				if prov == "" {
+					prov = strings.TrimSpace(effProvider)
+				}
+				if prov == "" {
+					p.app.Notify("error", "Model", "Choose a provider-backed model to set as the default for new conversations.")
+					return
+				}
+				cli := p.app.Client()
+				if cli == nil {
+					p.app.Notify("error", "Model", "Not connected to server.")
+					return
+				}
+				if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					return
+				}
+				gseq := modelGuardSeqRef.Current.Add(1)
+				go func() {
+					if !mountedChatRef.Current.Load() || modelGuardSeqRef.Current.Load() != gseq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return
+					}
+					ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+					defer cancel()
+					gr, err := providerv1connect.NewProviderServiceClient(cli.Conn()).Guard(ctx, &providerv1.GuardRequest{
+						Provider: prov,
+						Model:    mid,
+						Profile:  reqProfile,
+						Setting:  "model",
+					})
+					if !mountedChatRef.Current.Load() || modelGuardSeqRef.Current.Load() != gseq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return
+					}
+					if err != nil {
+						if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							return
+						}
+						p.app.Notify("error", "Model", state.CleanCLIGuidance(state.ErrorMessage(err)))
+						return
+					}
+					if gr != nil && gr.GetNever() {
+						refusal := cmp.Or(state.CleanCLIGuidance(gr.GetText()), fmt.Sprintf("%s cannot be set as the default model.", mid))
+						if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							return
+						}
+						p.app.Notify("error", cmp.Or(state.CleanText(gr.GetTitle()), "Model blocked"), refusal)
+						return
+					}
+					if gr != nil && len(gr.GetWarnings()) > 0 {
+						warnMsg := state.CleanCLIGuidance(gr.GetText())
+						if warnMsg == "" {
+							var lines []string
+							for _, w := range gr.GetWarnings() {
+								if txt := state.CleanCLIGuidance(w.GetText()); txt != "" {
+									lines = append(lines, txt)
+								}
+							}
+							warnMsg = cmp.Or(strings.Join(lines, "\n"), fmt.Sprintf("Allow %s as the default model?", mid))
+						}
+						nextGuard := &chatModelGuardConfirm{
+							title:            cmp.Or(oneLine(state.CleanText(gr.GetTitle()), 0), "Confirm default model"),
+							message:          warnMsg,
+							provider:         prov,
+							model:            mid,
+							token:            gr.GetToken(),
+							profileSwitchSeq: reqSwitchSeq,
+						}
+						updateModelGuard(func(prev *chatModelGuardConfirm) *chatModelGuardConfirm {
+							if prev != nil || !mountedChatRef.Current.Load() || modelGuardSeqRef.Current.Load() != gseq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+								return prev
+							}
+							return nextGuard
+						})
+						return
+					}
+					token := ""
+					if gr != nil {
+						token = gr.GetToken()
+					}
+					if !mountedChatRef.Current.Load() || modelGuardSeqRef.Current.Load() != gseq || !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+						return
+					}
+					p.app.SetModelFor(reqSwitchSeq, "", prov, mid, token)
+				}()
 			}
 			var pickerBody m.Node
 			switch {
-			case modelLoading:
-				pickerBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).H(2).Fixed().Row().Align(m.AlignCenter).PadTRBL(0, 0, 1, 0)},
+			case modelErr != "":
+				errText := "Failed to load models: " + modelErr
+				modelErrScrolls = wrappedLines(errText, modelInnerW) > modelBodyH
+				if modelErrScrolls {
+					pickerBody = m.Box(m.Props{
+						Key:   "model-err-scroll-wrap",
+						Style: m.NewStyle().WPct(100).H(modelBodyH).MaxH(modelBodyH).Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) {
+							setModelErrScrollFocused(true)
+							setModelManageFocused(false)
+						},
+						OnBlurCapture: func(*m.FocusEvent) { setModelErrScrollFocused(false) },
+					}, m.ScrollView(m.ScrollViewProps{
+						ID:        "model-err-scroll",
+						Focusable: true,
+						Style:     m.NewStyle().WPct(100).H(modelBodyH).MaxH(modelBodyH).Fixed(),
+					}, m.Box(m.Props{
+						Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0),
+					}, m.Text(errText, m.NewStyle().FGColor(th.Error).BGColor(th.BG).WrapMode(m.WrapWord)))))
+				} else {
+					pickerBody = m.Box(m.Props{Style: m.NewStyle().WPct(100)},
+						m.Text(errText, m.NewStyle().FGColor(th.Error).BGColor(th.BG).WrapMode(m.WrapWord)),
+					)
+				}
+			case !showModelList:
+				pickerBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).H(1).Fixed().Row().Align(m.AlignCenter)},
 					m.Spinner(m.SpinnerProps{Label: "Loading models…", Role: m.RolePrimary}),
 				)
-			case modelErr != "":
-				pickerBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).MinH(2).PadTRBL(0, 0, 1, 0)},
-					m.Text("Failed to load models: "+modelErr, m.NewStyle().FGColor(th.Error).BGColor(th.BG).WrapMode(m.WrapWord)),
-				)
 			case len(filteredModels) == 0:
-				pickerBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).H(2).Fixed().Row().Align(m.AlignCenter).PadTRBL(0, 0, 1, 0)},
+				pickerBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).H(1).Fixed().Row().Align(m.AlignCenter).PadTRBL(0, 0, 0, 2)},
 					m.Text("No matching models", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText()),
 				)
 			default:
@@ -3065,6 +5932,7 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 					ItemKey:    func(e modelEntry) string { return cmp.Or(e.Key, e.Provider+"/"+e.Model) },
 					Style:      m.NewStyle().WPct(100).H(listH).Fixed(),
 					OnSelect: func(idx int, _ modelEntry) {
+						modelUserMovedRef.Current.Store(true)
 						setModelSelIdx(idx)
 					},
 					OnActivate: func(idx int, _ modelEntry) {
@@ -3077,86 +5945,65 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 						markSt := m.NewStyle().W(2).Fixed().NoWrapText()
 						if isActive {
 							mark = "●"
-							markSt = markSt.FGColor(th.Primary).Bold()
+							markSt = markSt.FGColor(selectedAccentFG(th, th.Primary, selected)).Bold()
 						}
-						modelSt := m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).Truncate()
-						provSt := m.NewStyle().FGColor(th.FGSecondary).MaxW(maxProvW).Truncate()
-						if selected && rowFocused {
-							if isActive {
-								markSt = markSt.FGColor(th.FGHighlightStrong)
+						if selected && rowFocused && isActive {
+							markSt = markSt.FGColor(th.FGHighlightStrong)
+						}
+						modelAllowFuzzy := false
+						provAllowFuzzy := false
+						if q != "" && modelUsedFuzzy {
+							modelRunes := []rune(e.Model)
+							provRunes := []rune(e.ProviderTitle)
+							modelExact := len(matchLabelRunes(modelRunes, q, false)) > 0
+							provExact := len(matchLabelRunes(provRunes, q, false)) > 0
+							if !modelExact && !provExact {
+								if len(matchLabelRunes(modelRunes, q, true)) > 0 {
+									modelAllowFuzzy = true
+								} else if len(matchLabelRunes(provRunes, q, true)) > 0 {
+									provAllowFuzzy = true
+								}
 							}
-							modelSt = modelSt.FGColor(th.FGHighlightStrong).Bold()
-							provSt = provSt.FGColor(th.FGHighlight)
-						} else if selected {
-							modelSt = modelSt.FGColor(th.FG)
 						}
 						leftModel := m.HStack(
 							m.Text(mark, markSt),
-							m.Text(e.Model, modelSt),
+							renderModelLabel(e.Model, q, modelAllowFuzzy, selected, rowFocused, th),
 						).Gap(0).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
 						return listRowFocusPad(L, th, selected, rowFocused, 0, modelRowRightPad,
 							m.HStack(
 								leftModel,
-								m.Text(e.ProviderTitle, provSt),
+								renderModelProvider(e.ProviderTitle, q, provAllowFuzzy, maxProvW, selected, rowFocused, th),
 							).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
 						)
 					},
-				})
+				}).Key(fmt.Sprintf("model-picker-list-%d-%s", link.ProfileSwitchSeq, q))
 			}
-			handleModelFilterKey := func(ev *m.KeyEvent) {
-				switch {
-				case ev.Key == m.KeyEscape && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if modelFilter != "" {
-						setModelFilter("")
-						setModelSelIdx(findActiveModelIdx(modelList, effModel, effProvider))
-						return
-					}
-					setModelDialogOpen(false)
-				case ev.Key == m.KeyUp && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if len(filteredModels) > 0 {
-						setModelSelIdx(max(0, clampedModelIdx-1))
-					}
-				case ev.Key == m.KeyDown && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if len(filteredModels) > 0 {
-						setModelSelIdx(min(len(filteredModels)-1, clampedModelIdx+1))
-					}
-				case ev.Key == m.KeyPageUp && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if len(filteredModels) > 0 {
-						setModelSelIdx(max(0, clampedModelIdx-listH))
-					}
-				case ev.Key == m.KeyPageDown && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if len(filteredModels) > 0 {
-						setModelSelIdx(min(len(filteredModels)-1, clampedModelIdx+listH))
-					}
-				case ev.Key == m.KeyEnter && ev.Mod == m.ModNone:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					selectModelIdx(clampedModelIdx)
+			clearModelFilter := func() {
+				empty := ""
+				modelFilterRef.Current.Store(&empty)
+				modelUserMovedRef.Current.Store(false)
+				setModelFilter("")
+				setModelSelIdx(findActiveModelIdx(modelList, effModel, effProvider))
+				setModelClearFocused(false)
+				setModelEffortFocused(false)
+				setModelManageFocused(false)
+				setModelFilterFocused(true)
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus("model-filter")
 				}
 			}
-			modelFilterBG := th.BGInset
-			var modelFilterRail m.Node = m.Box(m.Props{Style: m.NewStyle().W(1).H(1).Fixed().BGColor(modelFilterBG)})
-			if modelFilterFocused {
-				modelFilterBG = m.Mix(th.BGInset, th.Primary, 0.10)
-				modelFilterRail = m.Text("▎", m.NewStyle().W(1).H(1).Fixed().FGColor(th.Primary).BGColor(modelFilterBG))
-			}
-			modelFilterBox := m.Box(m.Props{
-				Style:          m.NewStyle().Grow(1).MinW(0).H(1).Row().Align(m.AlignCenter).BGColor(modelFilterBG),
-				OnFocusCapture: func(*m.FocusEvent) { setModelFilterFocused(true) },
-				OnBlurCapture:  func(*m.FocusEvent) { setModelFilterFocused(false) },
-			},
-				modelFilterRail,
-				m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).H(1)},
+			var modelBodyParts []m.Node
+			if showModelList {
+				modelFilterBox := m.Box(m.Props{
+					Style: m.NewStyle().Grow(1).MinW(0).H(1),
+					OnFocusCapture: func(*m.FocusEvent) {
+						setModelFilterFocused(true)
+						setModelClearFocused(false)
+						setModelEffortFocused(false)
+						setModelManageFocused(false)
+					},
+					OnBlurCapture: func(*m.FocusEvent) { setModelFilterFocused(false) },
+				},
 					m.Input(m.InputProps{
 						ID:          "model-filter",
 						Value:       &modelFilter,
@@ -3165,163 +6012,597 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 						AutoFocus:   true,
 						Rounded:     m.RadiusNone,
 						OnChange: func(v string) {
+							modelUserMovedRef.Current.Store(true)
+							nv := v
+							modelFilterRef.Current.Store(&nv)
 							setModelFilter(v)
 							setModelSelIdx(0)
+							if v == "" {
+								setModelClearFocused(false)
+							}
 						},
 						OnSubmit: func(string) {
 							selectModelIdx(clampedModelIdx)
 						},
-						OnKeyDown: handleModelFilterKey,
-						Style:     formInputStyle(th).BGColor(modelFilterBG).WPct(100),
+						Style: formInputStyle(th).WPct(100),
 					}),
-				),
-			)
-			modelFilterParts := []m.Node{modelFilterBox}
-			if modelFilter != "" {
-				modelFilterParts = append(modelFilterParts, flushTextBtn("model-filter-clear", "Clear", th.FGSecondary, func() {
-					setModelFilter("")
-					setModelSelIdx(findActiveModelIdx(modelList, effModel, effProvider))
-					setModelFilterFocused(true)
-					if appHandle.SetFocus != nil {
-						appHandle.SetFocus("model-filter")
-					}
-				}))
+				)
+				modelFilterParts := []m.Node{modelFilterBox}
+				if modelFilter != "" {
+					modelFilterParts = append(modelFilterParts, m.Box(m.Props{
+						Style: m.NewStyle().Fixed().BGColor(th.BG),
+						OnFocusCapture: func(*m.FocusEvent) {
+							setModelClearFocused(true)
+							setModelFilterFocused(false)
+							setModelEffortFocused(false)
+							setModelManageFocused(false)
+						},
+						OnBlurCapture: func(*m.FocusEvent) { setModelClearFocused(false) },
+					}, flushTextBtn("model-filter-clear", "Clear", th.FGSecondary, clearModelFilter)))
+				} else if modelLoading {
+					modelFilterParts = append(modelFilterParts, m.Spinner(m.SpinnerProps{Label: "Refreshing…", Role: m.RoleDefault, Style: m.NewStyle().BGColor(th.BG).Fixed()}))
+				}
+				modelFilterRow := m.HStack(modelFilterParts...).Gap(L.GapInline).Style(
+					m.NewStyle().WPct(100).Align(m.AlignCenter),
+				)
+				modelBodyParts = append(modelBodyParts, modelFilterRow)
 			}
-			modelFilterRow := m.HStack(modelFilterParts...).Gap(L.GapInline).Style(
-				m.NewStyle().WPct(100).Align(m.AlignCenter),
-			)
-			modelBodyParts := []m.Node{modelFilterRow, pickerBody}
-			if len(efforts) > 0 {
+			modelBodyParts = append(modelBodyParts, pickerBody)
+			if showEffortRow {
 				effChips := make([]m.Node, 0, len(efforts))
+				effSwitchSeq := link.ProfileSwitchSeq
+				effSID := active.ID
 				for _, ev := range efforts {
 					val := ev
 					isActiveEff := strings.EqualFold(strings.TrimSpace(effEffort), strings.TrimSpace(val))
 					effChips = append(effChips, segmentedChip("model-effort-"+val, val, m.Color{}, isActiveEff, func() {
-						p.app.SetEffort(val)
+						if !p.app.CheckProfileSeq(effSwitchSeq) {
+							return
+						}
+						if isActiveEff {
+							p.app.SetEffortFor(effSwitchSeq, effSID, "")
+						} else {
+							p.app.SetEffortFor(effSwitchSeq, effSID, val)
+						}
 					}))
 				}
-				effortRow := m.HStack(
+				effortRow := m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).BGColor(th.BG),
+					OnFocusCapture: func(*m.FocusEvent) {
+						setModelEffortFocused(true)
+						setModelFilterFocused(false)
+						setModelClearFocused(false)
+						setModelManageFocused(false)
+					},
+					OnBlurCapture: func(ev *m.FocusEvent) {
+						if ev != nil && wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+							return
+						}
+						setModelEffortFocused(false)
+					},
+				}, m.HStack(
 					m.Text("Effort", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Fixed()),
 					m.HStack(effChips...).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).WrapItems().BGColor(th.BG)),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).BGColor(th.BG))
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart).BGColor(th.BG)))
 				modelBodyParts = append(modelBodyParts, effortRow)
 			}
-			modelFooterHint := "↑↓ navigate · ⏎ select · esc close"
-			if modelLoading || modelErr != "" || len(filteredModels) == 0 {
-				modelFooterHint = "esc close"
+			escHint := "esc close"
+			if showModelList && modelFilter != "" {
+				escHint = "esc clear"
 			}
-			modelModal = uiModal(
+			isModelClearFocused := showModelList && modelFilter != "" && modelClearFocused
+			isModelEffortFocused := showEffortRow && modelEffortFocused
+			isModelManageFocused := modelManageFocused
+			var modelFooterHint string
+			if modelErr != "" {
+				errBtnsW := m.StringWidth("Manage providers") + 4 + L.GapInline + m.StringWidth("Retry") + 4
+				errHintBudget := modelInnerW - L.GapCol - errBtnsW
+				if modelErrScrolls && modelErrScrollFocused {
+					modelFooterHint = pickFitHint(
+						errHintBudget,
+						"↑↓ scroll · tab focus · esc close",
+						"↑↓ scroll · tab · esc close",
+						"↑↓ scroll · esc close",
+						"↑↓ · esc close",
+						"esc close",
+						"esc",
+					)
+				} else if isModelManageFocused {
+					modelFooterHint = pickFitHint(
+						errHintBudget,
+						"⏎ providers · tab focus · esc close",
+						"⏎ providers · tab focus · esc",
+						"⏎ open · tab focus · esc",
+						"tab focus · esc close",
+						"esc close",
+						"esc",
+					)
+				} else {
+					modelFooterHint = pickFitHint(
+						errHintBudget,
+						"⏎ retry · tab focus · esc close",
+						"⏎ retry · tab focus · esc",
+						"tab switch · ⏎ select · esc close",
+						"tab focus · esc close",
+						"esc close",
+						"esc",
+					)
+				}
+			} else {
+				modelHintBudget := modelInnerW - L.GapCol - (m.StringWidth("Manage providers") + 4)
+				switch {
+				case isModelClearFocused:
+					modelFooterHint = pickFitHint(
+						modelHintBudget,
+						"⏎ clear · tab focus · "+escHint,
+						"⏎ clear · tab · "+escHint,
+						"⏎ clear · "+escHint,
+						escHint,
+						"esc",
+					)
+				case isModelEffortFocused:
+					modelFooterHint = pickFitHint(
+						modelHintBudget,
+						"⏎ set effort · tab focus · "+escHint,
+						"⏎ apply · tab focus · "+escHint,
+						"⏎ set effort · "+escHint,
+						"tab focus · "+escHint,
+						escHint,
+						"esc",
+					)
+				case isModelManageFocused && showModelList:
+					modelFooterHint = pickFitHint(
+						modelHintBudget,
+						"⏎ open providers · tab focus · "+escHint,
+						"⏎ providers · tab focus · "+escHint,
+						"⏎ open · tab focus · "+escHint,
+						"⏎ open · "+escHint,
+						escHint,
+						"esc",
+					)
+				case !showModelList:
+					modelFooterHint = pickFitHint(
+						modelHintBudget,
+						"⏎ open providers · "+escHint,
+						"⏎ providers · "+escHint,
+						"⏎ open · "+escHint,
+						escHint,
+						"esc",
+					)
+				case len(filteredModels) == 0:
+					modelFooterHint = pickFitHint(
+						modelHintBudget,
+						"tab focus · "+escHint,
+						"tab · "+escHint,
+						escHint,
+						"esc",
+					)
+				case len(filteredModels) == 1:
+					modelFooterHint = pickFitHint(
+						modelHintBudget,
+						"⏎ select · tab focus · "+escHint,
+						"⏎ select · tab · "+escHint,
+						"⏎ select · "+escHint,
+						escHint,
+						"esc",
+					)
+				default:
+					modelFooterHint = pickFitHint(
+						modelHintBudget,
+						"↑↓ navigate · ⏎ select · tab focus · "+escHint,
+						"↑↓ · ⏎ select · tab focus · "+escHint,
+						"↑↓ navigate · ⏎ select · "+escHint,
+						"↑↓ · ⏎ select · "+escHint,
+						"⏎ select · "+escHint,
+						escHint,
+						"esc",
+					)
+				}
+			}
+			focusModelFilter := func() {
+				if !isModelClearFocused {
+					return
+				}
+				setModelClearFocused(false)
+				setModelFilterFocused(true)
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus("model-filter")
+				}
+			}
+			modelBody := m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Col().GapAll(modelGap).BGColor(th.BG),
+				OnKeyDown: func(ev *m.KeyEvent) {
+					if !showModelList || len(filteredModels) == 0 || ev.Mod != m.ModNone || isModelEffortFocused {
+						return
+					}
+					if ev.Target != nil && ev.Target.ID() == "model-picker-list" {
+						return
+					}
+					switch ev.Key {
+					case m.KeyUp:
+						ev.StopPropagation()
+						ev.PreventDefault()
+						modelUserMovedRef.Current.Store(true)
+						setModelSelIdx(max(0, clampedModelIdx-1))
+						focusModelFilter()
+					case m.KeyDown:
+						ev.StopPropagation()
+						ev.PreventDefault()
+						modelUserMovedRef.Current.Store(true)
+						setModelSelIdx(min(len(filteredModels)-1, clampedModelIdx+1))
+						focusModelFilter()
+					case m.KeyPageUp:
+						ev.StopPropagation()
+						ev.PreventDefault()
+						modelUserMovedRef.Current.Store(true)
+						setModelSelIdx(max(0, clampedModelIdx-listH))
+						focusModelFilter()
+					case m.KeyPageDown:
+						ev.StopPropagation()
+						ev.PreventDefault()
+						modelUserMovedRef.Current.Store(true)
+						setModelSelIdx(min(len(filteredModels)-1, clampedModelIdx+listH))
+						focusModelFilter()
+					}
+				},
+			}, modelBodyParts...)
+			modelFooterBtns := []m.Node{
+				m.Box(m.Props{
+					Style: m.NewStyle().Fixed().BGColor(th.BG),
+					OnFocusCapture: func(*m.FocusEvent) {
+						setModelManageFocused(true)
+						setModelFilterFocused(false)
+						setModelClearFocused(false)
+						setModelEffortFocused(false)
+						setModelErrScrollFocused(false)
+					},
+					OnBlurCapture: func(*m.FocusEvent) { setModelManageFocused(false) },
+				}, uiBtn("model-manage-providers", "Manage providers", m.ButtonFlat, m.RoleDefault, false, manageProvidersClick)),
+			}
+			if modelErr != "" {
+				modelFooterBtns = append(modelFooterBtns,
+					uiBtnAutoFocus("model-retry", "Retry", m.ButtonSolid, m.RolePrimary, false, openModelPicker),
+				)
+			}
+			onModelEscape := func() {
+				if showModelList && modelFilter != "" {
+					clearModelFilter()
+					return
+				}
+				closeModelPicker()
+			}
+			modelModal = keyedNode("chat-model-modal", uiModalWithEscape(
 				true,
-				"Select Model",
+				"Select model",
 				"",
-				L.DialogAuthW,
+				modelModalW,
 				winW,
 				winH,
-				m.HStack(
-					uiBtn("model-manage-providers", "Manage Providers…", m.ButtonFlat, m.RoleDefault, false, manageProvidersClick),
-					m.Text(modelFooterHint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).MinW(0).Truncate()),
-				).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).BGColor(th.BG)),
-				func() { setModelDialogOpen(false) },
-				modelBodyParts...,
-			)
+				modalFooter(L, th, modelFooterHint, modelFooterBtns...),
+				closeModelPicker,
+				onModelEscape,
+				modelBody,
+			))
 		}
 	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if !modelDialogOpen || !modelErrScrolls {
+			setModelErrScrollFocused(false)
+		}
+		if !modelDialogOpen || !modelEmptyScrolls {
+			setModelEmptyScrollFocused(false)
+		}
+		return nil
+	}, modelDialogOpen, modelErrScrolls, modelEmptyScrolls)
 
 	// Rename session modal.
 	var renameModal m.Node
 	if renameID != "" {
 		renID := renameID
+		renSwitchSeq := link.ProfileSwitchSeq
+		closeRename := func() {
+			setRenameID("")
+			setRenameDraft("")
+			setRenameInitialTitle("")
+			setRenameCancelFocused(false)
+		}
+		trimmedRename := strings.TrimSpace(renameDraft)
+		canSaveRename := trimmedRename != "" && trimmedRename != renameInitialTitle
 		submitRename := func(val string) {
 			trimmed := strings.TrimSpace(val)
-			if trimmed == "" {
+			if trimmed == "" || trimmed == renameInitialTitle {
 				return
 			}
-			setRenameID("")
+			closeRename()
+			if !p.app.CheckProfileSeq(renSwitchSeq) {
+				return
+			}
 			p.app.RenameSession(renID, trimmed)
 		}
-		renameModal = uiModal(
+		var renHeader m.Node
+		switch {
+		case renameInitialTitle == "":
+			renHeader = m.Text("New session title", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate())
+		case trimmedRename != renameInitialTitle:
+			renHeader = m.RichText(
+				m.Props{Style: m.NewStyle().WPct(100).BGColor(th.BG).NoWrapText().Truncate()},
+				m.S("Current: ", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG)),
+				m.S(renameInitialTitle, m.NewStyle().FGColor(th.FGHighlight).BGColor(th.BG).Bold()),
+			)
+		default:
+			renHeader = m.Text("Session title", m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate())
+		}
+		renBtnsW := m.StringWidth("Cancel") + 4 + L.GapInline + m.StringWidth("Save") + 4
+		renHintBudget := modalInnerW(L.DialogFormW, winW) - L.GapCol - renBtnsW
+		var renHint string
+		switch {
+		case renameCancelFocused:
+			renHint = pickFitHint(
+				renHintBudget,
+				"⏎ cancel · tab focus · esc close",
+				"⏎ cancel · tab focus · esc",
+				"⏎ cancel · esc close",
+				"⏎ cancel · esc",
+				"esc close",
+				"esc",
+			)
+		case canSaveRename:
+			renHint = pickFitHint(
+				renHintBudget,
+				"⏎ save · tab focus · esc close",
+				"⏎ save · tab focus · esc",
+				"⏎ save · esc close",
+				"⏎ save · esc",
+				"esc close",
+				"esc",
+			)
+		default:
+			renHint = pickFitHint(
+				renHintBudget,
+				"tab focus · esc close",
+				"tab focus · esc",
+				"esc close",
+				"esc",
+			)
+		}
+		renameInput := m.Input(m.InputProps{
+			ID:          "rename-session-input",
+			Value:       &renameDraft,
+			Placeholder: "Session title…",
+			AutoFocus:   true,
+			Rounded:     m.RadiusNone,
+			OnChange:    setRenameDraft,
+			OnSubmit:    submitRename,
+			Style:       formInputStyle(th).WPct(100),
+		})
+		renameModal = keyedNode("chat-rename-modal", uiModal(
 			true,
 			"Rename session",
 			"",
 			L.DialogFormW,
 			winW,
 			winH,
-			m.HStack(
-				uiBtn("ren-cancel-btn", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setRenameID("") }),
-				uiBtn("ren-save-btn", "Save", m.ButtonSolid, m.RolePrimary, strings.TrimSpace(renameDraft) == "", func() { submitRename(renameDraft) }),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG)),
-			func() { setRenameID("") },
-			m.Input(m.InputProps{
-				ID:          "rename-session-input",
-				Value:       &renameDraft,
-				Placeholder: "Session title…",
-				AutoFocus:   true,
-				Rounded:     m.RadiusNone,
-				OnChange:    setRenameDraft,
-				OnSubmit:    submitRename,
-				Style:       formInputStyle(th).WPct(100),
-			}),
-		)
+			modalFooter(L, th, renHint,
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed().BGColor(th.BG),
+					OnFocusCapture: func(*m.FocusEvent) { setRenameCancelFocused(true) },
+					OnBlurCapture:  func(*m.FocusEvent) { setRenameCancelFocused(false) },
+				}, uiBtn("ren-cancel-btn", "Cancel", m.ButtonFlat, m.RoleDefault, false, closeRename)),
+				uiBtn("ren-save-btn", "Save", m.ButtonSolid, m.RolePrimary, !canSaveRename, func() { submitRename(renameDraft) }),
+			),
+			closeRename,
+			m.VStack(renHeader, renameInput).Gap(0).Style(m.NewStyle().WPct(100).BGColor(th.BG)),
+		))
 	}
 
 	// Restore checkpoint confirmation modal.
 	var restoreModal m.Node
+	restoreScrolls := false
 	if confirmRestoreHash != "" {
 		rHash := confirmRestoreHash
 		rShort := cmp.Or(confirmRestoreShort, rHash)
 		rReason := confirmRestoreReason
 		rSessID := active.ID
+		rProfile := link.Profile
+		rSwitchSeq := link.ProfileSwitchSeq
 		rBusy := restoringHash != ""
 		closeRestore := func() {
 			setConfirmRestoreHash("")
 			setConfirmRestoreShort("")
 			setConfirmRestoreReason("")
+			setRestoreScrollFocused(false)
 		}
 		desc := fmt.Sprintf("Restore checkpoint %s? This rewinds workspace files and conversation state to this snapshot.", rShort)
 		if rReason != "" {
 			desc = fmt.Sprintf("Restore checkpoint %s (%s)? This rewinds workspace files and conversation state to this snapshot.", rShort, rReason)
 		}
-		restoreModal = uiModal(
+		restoreModalW, restoreHint := confirmModalMetrics(L, winW, "Cancel", "Restore")
+		restoreBodyH := modalMaxBodyH(winH, false, true)
+		restoreInnerW := modalInnerW(restoreModalW, winW)
+		restoreScrolls = wrappedLines(desc, restoreInnerW) > restoreBodyH
+		var restoreBody m.Node = m.Text(desc, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord))
+		if restoreScrolls {
+			restoreBody = m.Box(m.Props{
+				Key:            "cp-restore-scroll-wrap",
+				Style:          m.NewStyle().WPct(100).H(restoreBodyH).MaxH(restoreBodyH).Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { setRestoreScrollFocused(true) },
+				OnBlurCapture:  func(*m.FocusEvent) { setRestoreScrollFocused(false) },
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        "cp-restore-scroll",
+				Focusable: true,
+				Style:     m.NewStyle().WPct(100).H(restoreBodyH).MaxH(restoreBodyH).Fixed(),
+			}, m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0),
+			}, m.Text(desc, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord)))))
+			restoreBtnsW := m.StringWidth("Cancel") + 4 + L.GapInline + m.StringWidth("Restore") + 4
+			restoreHintBudget := restoreInnerW - L.GapCol - restoreBtnsW
+			if restoreScrollFocused {
+				restoreHint = pickFitHint(restoreHintBudget, "↑↓ scroll · tab focus · esc close", "↑↓ scroll · tab · esc close", "↑↓ scroll · esc close", "↑↓ · esc close", "esc close", "esc")
+			} else {
+				restoreHint = pickFitHint(restoreHintBudget, "tab focus · ⏎ select · esc close", "tab focus · ⏎ select · esc", "⏎ select · esc close", "esc close", "esc")
+			}
+		}
+		restoreModal = keyedNode("chat-restore-modal", uiModal(
 			true,
 			"Restore checkpoint?",
 			"",
-			L.DialogFormW,
+			restoreModalW,
 			winW,
 			winH,
-			m.HStack(
+			modalFooter(L, th, restoreHint,
 				uiBtnAutoFocus("cp-restore-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, closeRestore),
 				uiBtn("cp-restore-confirm", "Restore", m.ButtonSolid, m.RoleWarning, rBusy, func() {
 					if rBusy || rSessID == "" {
 						return
 					}
+					tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+					if !ok || tokSeq != rSwitchSeq {
+						closeRestore()
+						return
+					}
+					reqProfile := rProfile
+					if reqProfile == "" {
+						if curLink := p.app.Link.Get(); curLink.ProfileSwitchSeq == rSwitchSeq {
+							reqProfile = curLink.Profile
+						}
+					}
 					cli := p.app.Client()
 					if cli == nil {
+						closeRestore()
+						if p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) {
+							p.app.Notify("error", "Restore", "Not connected to server.")
+						}
+						return
+					}
+					if !p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) {
+						closeRestore()
 						return
 					}
 					closeRestore()
+					seq := restoreSeqRef.Current.Add(1)
 					setRestoringHash(rHash)
 					go func() {
-						defer setRestoringHash("")
+						defer func() {
+							if !mountedChatRef.Current.Load() || restoreSeqRef.Current.Load() != seq {
+								return
+							}
+							if !p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) && p.app.Link.Get().ProfileSwitchSeq != rSwitchSeq {
+								return
+							}
+							updateRestoringHash(func(cur string) string {
+								if !mountedChatRef.Current.Load() || restoreSeqRef.Current.Load() != seq {
+									return cur
+								}
+								if !p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) && p.app.Link.Get().ProfileSwitchSeq != rSwitchSeq {
+									return cur
+								}
+								return ""
+							})
+						}()
+						if !p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) {
+							return
+						}
 						ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 						defer cancel()
 						_, err := checkpointsv1connect.NewCheckpointServiceClient(cli.Conn()).Restore(ctx, &checkpointsv1.RestoreRequest{
 							SessionId:  rSessID,
 							Checkpoint: rHash,
 							All:        true,
+							Profile:    reqProfile,
 						})
+						if !p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) {
+							return
+						}
 						if err != nil {
 							p.app.Notify("error", "Restore", state.ErrorMessage(err))
 							return
 						}
 						p.app.Notify("success", "Checkpoint", "Restored "+rShort+".")
-						setCpReloadSeq(func(n uint64) uint64 { return n + 1 })
+						if mountedChatRef.Current.Load() && restoreSeqRef.Current.Load() == seq && p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) {
+							setCpReloadSeq(func(n uint64) uint64 {
+								if !mountedChatRef.Current.Load() || restoreSeqRef.Current.Load() != seq || !p.app.CheckProfileStable(rSwitchSeq, startRollbackSeq) {
+									return n
+								}
+								return n + 1
+							})
+						}
 					}()
 				}),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG)),
+			),
 			closeRestore,
-			m.Text(desc, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord)),
-		)
+			restoreBody,
+		))
 	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if confirmRestoreHash == "" || !restoreScrolls {
+			setRestoreScrollFocused(false)
+		}
+		return nil
+	}, confirmRestoreHash != "", restoreScrolls)
+
+	// Default model safeguard confirmation modal (when picking a guarded model on New conversation).
+	var modelGuardModal m.Node
+	mgScrolls := false
+	if modelGuard != nil {
+		mg := modelGuard
+		closeModelGuard := func() {
+			modelGuardSeqRef.Current.Add(1)
+			setMgScrollFocused(false)
+			updateModelGuard(func(*chatModelGuardConfirm) *chatModelGuardConfirm { return nil })
+		}
+		mgW, mgHint := confirmModalMetrics(L, winW, "Cancel", "Allow and set default")
+		mgBodyH := modalMaxBodyH(winH, false, true)
+		mgInnerW := modalInnerW(mgW, winW)
+		mgScrolls = wrappedLines(mg.message, mgInnerW) > mgBodyH
+		var mgBody m.Node = m.Text(mg.message, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord))
+		if mgScrolls {
+			mgBody = m.Box(m.Props{
+				Key:            "chat-mguard-scroll-wrap",
+				Style:          m.NewStyle().WPct(100).H(mgBodyH).MaxH(mgBodyH).Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { setMgScrollFocused(true) },
+				OnBlurCapture:  func(*m.FocusEvent) { setMgScrollFocused(false) },
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        "chat-mguard-scroll",
+				Focusable: true,
+				Style:     m.NewStyle().WPct(100).H(mgBodyH).MaxH(mgBodyH).Fixed(),
+			}, m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0),
+			}, m.Text(mg.message, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord)))))
+			mgBtnsW := m.StringWidth("Cancel") + 4 + L.GapInline + m.StringWidth("Allow and set default") + 4
+			mgHintBudget := mgInnerW - L.GapCol - mgBtnsW
+			if mgScrollFocused {
+				mgHint = pickFitHint(mgHintBudget, "↑↓ scroll · tab focus · esc close", "↑↓ scroll · tab · esc close", "↑↓ scroll · esc close", "↑↓ · esc close", "esc close", "esc")
+			} else {
+				mgHint = pickFitHint(mgHintBudget, "tab focus · ⏎ select · esc close", "tab focus · ⏎ select · esc", "⏎ select · esc close", "esc close", "esc")
+			}
+		}
+		modelGuardModal = keyedNode("chat-mguard-modal", uiModal(
+			true,
+			mg.title,
+			"",
+			mgW,
+			winW,
+			winH,
+			modalFooter(L, th, mgHint,
+				uiBtnAutoFocus("chat-mguard-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, closeModelGuard),
+				uiBtn("chat-mguard-ok", "Allow and set default", m.ButtonSolid, m.RoleWarning, false, func() {
+					closeModelGuard()
+					if !p.app.CheckProfileSeq(mg.profileSwitchSeq) {
+						return
+					}
+					p.app.SetModelFor(mg.profileSwitchSeq, "", mg.provider, mg.model, mg.token)
+				}),
+			),
+			closeModelGuard,
+			mgBody,
+		))
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if modelGuard == nil || !mgScrolls {
+			setMgScrollFocused(false)
+		}
+		return nil
+	}, modelGuard != nil, mgScrolls)
 
 	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Row()},
 		sidebar,
@@ -3331,17 +6612,37 @@ var chatComp = m.Component(func(c *m.Ctx, p chatProps) m.Node {
 		narrowInspModal,
 		tailModal,
 		modelModal,
+		modelGuardModal,
 		renameModal,
 		restoreModal,
 	)
 })
 
+type chatModelGuardConfirm struct {
+	title            string
+	message          string
+	provider         string
+	model            string
+	token            string
+	profileSwitchSeq uint64
+}
+
+type modelPickerLoadState struct {
+	loading bool
+	err     string
+	list    []modelEntry
+}
+
 type modelEntry struct {
-	Key           string
-	Provider      string
-	ProviderTitle string
-	Model         string
-	Search        string
+	Key            string
+	Provider       string
+	ProviderTitle  string
+	Model          string
+	TargetProvider string
+	TargetModel    string
+	IsAlias        bool
+	DirectEndpoint bool
+	Search         string
 }
 
 func activeModelEntryKey(models []modelEntry, effModel, effProvider string) string {
@@ -3444,10 +6745,112 @@ func formatHeaderVoiceLabel(stage string, compact bool) string {
 	return "● Voice"
 }
 
-func renderQueueStrip(q *agentv1.Queue, centerW, winH int, L Layout, th m.Theme, app *state.App) (m.Node, int) {
+type chatFocusTracker struct {
+	target    string
+	found     bool
+	altTarget string
+	altFound  bool
+}
+
+func (t *chatFocusTracker) seen(id string) {
+	if t == nil {
+		return
+	}
+	if t.target != "" && id == t.target {
+		t.found = true
+	}
+	if t.altTarget != "" && id == t.altTarget {
+		t.altFound = true
+	}
+}
+
+type chatVPRange struct {
+	sessID string
+	start  int
+	end    int
+	valid  bool
+}
+
+func isTranscriptItemButtonID(id string) bool {
+	switch id {
+	case "welcome-open-setup", "welcome-open-providers", "signin-open-prov", "exhausted-manage-prov":
+		return true
+	}
+	return strings.HasPrefix(id, "fail-rem-") || strings.HasPrefix(id, "signin-rem-") || strings.HasPrefix(id, "exhausted-rem-") ||
+		strings.HasPrefix(id, "side-open-") || strings.HasPrefix(id, "reas-") || strings.HasPrefix(id, "tc-") || strings.HasPrefix(id, "tr-")
+}
+
+func markTranscriptItemButtons(it chatItem, link state.Link, itemsLen int, seen func(string)) {
+	markRemedies := func(prefix string, remedies []*agentv1.Remedy, fallbackID string) {
+		anyBtn := false
+		for i, rem := range remedies {
+			if rem == nil {
+				continue
+			}
+			anyBtn = true
+			seen(fmt.Sprintf("%s-%d", prefix, i))
+		}
+		if !anyBtn && fallbackID != "" {
+			seen(fallbackID)
+		}
+	}
+	switch it.Kind {
+	case itemWelcome:
+		if itemsLen > 1 && link.Phase != state.PhaseFailed && link.SetupDue {
+			seen("welcome-open-setup")
+			seen("welcome-open-providers")
+		}
+	case itemSide:
+		if it.Side != nil {
+			if sid := it.Side.GetSessionId(); sid != "" {
+				seen("side-open-" + cmp.Or(it.Side.GetTaskId(), sid))
+			}
+		}
+	case itemReasoning:
+		seen("reas-" + it.Key)
+	case itemToolCall:
+		seen("tc-" + it.Key)
+	case itemStandaloneTool:
+		seen("tr-" + it.Key)
+	case itemFailure:
+		if it.Failure != nil {
+			markRemedies("fail-rem", it.Failure.GetRemedies(), "")
+		}
+	case itemSignIn:
+		if it.SignIn != nil {
+			markRemedies("signin-rem", it.SignIn.GetRemedies(), "signin-open-prov")
+		}
+	case itemExhausted:
+		if it.Exhausted != nil {
+			markRemedies("exhausted-rem", it.Exhausted.GetRemedies(), "exhausted-manage-prov")
+		}
+	}
+}
+
+func isCenterDynamicID(id string) bool {
+	switch id {
+	case "chat-stop-btn", "chat-voice-stop", "chat-voice-btn", "chat-jump-bottom",
+		"chat-effort-btn", "chat-model-btn", "chat-new-btn", "chat-pin-btn",
+		"chat-rename-btn", "chat-fork-btn", "chat-del-btn", "chat-send-btn",
+		"q-release", "q-clear", "voice-partial-stop",
+		"welcome-open-setup", "welcome-open-providers",
+		"signin-open-prov", "exhausted-manage-prov":
+		return true
+	}
+	return strings.HasPrefix(id, "chat-vp-") || strings.HasPrefix(id, "q-steer-") || strings.HasPrefix(id, "q-rm-") || strings.HasPrefix(id, "att-rm-") ||
+		strings.HasPrefix(id, "fail-rem-") || strings.HasPrefix(id, "signin-rem-") || strings.HasPrefix(id, "exhausted-rem-") ||
+		strings.HasPrefix(id, "side-open-") || strings.HasPrefix(id, "reas-") || strings.HasPrefix(id, "tc-") || strings.HasPrefix(id, "tr-")
+}
+
+func renderQueueStrip(q *agentv1.Queue, centerW, winH, maxH int, L Layout, th m.Theme, app *state.App, profileSwitchSeq uint64, onActionDone func(), tracker *chatFocusTracker) (m.Node, int) {
 	msgs := q.GetMessages()
-	if len(msgs) == 0 {
+	if len(msgs) == 0 || maxH <= 0 {
 		return nil, 0
+	}
+	done := func() {
+		if onActionDone != nil {
+			onActionDone()
+		}
 	}
 	innerW := max(20, centerW-2*L.PaneX-2*L.CardX-2)
 	pendingBadge := func(st agentv1.PendingState) (string, m.Color) {
@@ -3470,6 +6873,35 @@ func renderQueueStrip(q *agentv1.Queue, centerW, winH int, L Layout, th m.Theme,
 		}
 	}
 
+	if maxH < 4 {
+		compactParts := []m.Node{
+			keyedNode("q-compact-cnt", m.Text(fmt.Sprintf("Queued (%d)", len(msgs)), m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed())),
+			keyedNode("q-compact-txt", m.Text(oneLine(state.CleanText(msgs[0].GetText()), max(10, innerW-20)), m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).NoWrapText().Truncate())),
+		}
+		if isHeld {
+			tracker.seen("q-release")
+			compactParts = append(compactParts, keyedNode("q-release", flushTextBtn("q-release", "Release", th.Warning, func() {
+				if !app.CheckProfileSeq(profileSwitchSeq) {
+					return
+				}
+				app.ReleaseQueue()
+				done()
+			})))
+		}
+		tracker.seen("q-clear")
+		compactParts = append(compactParts, keyedNode("q-clear", flushTextBtn("q-clear", "Clear", th.Error, func() {
+			if !app.CheckProfileSeq(profileSwitchSeq) {
+				return
+			}
+			app.ClearQueue()
+			done()
+		})))
+		return m.Box(m.Props{
+			Key:   "chat-queue",
+			Style: m.NewStyle().WPct(100).H(1).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
+		}, m.HStack(compactParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))), 1
+	}
+
 	if len(msgs) == 1 && !isHeld {
 		qm := msgs[0]
 		id := qm.GetId()
@@ -3481,47 +6913,86 @@ func renderQueueStrip(q *agentv1.Queue, centerW, winH int, L Layout, th m.Theme,
 		}
 		textW := max(10, innerW-m.StringWidth(tag)-btnReserve)
 		rowParts := []m.Node{
-			statusTag(th, tag, col),
-			m.Text(oneLine(state.CleanText(qm.GetText()), textW), m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).NoWrapText().Truncate()),
+			keyedNode("q-tag", statusTag(th, tag, col)),
+			keyedNode("q-txt", m.Text(oneLine(state.CleanText(qm.GetText()), textW), m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).NoWrapText().Truncate())),
 		}
 		if canSteer {
-			rowParts = append(rowParts, flushTextBtn("q-steer-"+id, "Steer", th.Primary, func() { app.SteerQueued(id) }))
+			tracker.seen("q-steer-" + id)
+			rowParts = append(rowParts, keyedNode("q-steer-"+id, flushTextBtn("q-steer-"+id, "Steer", th.Primary, func() {
+				if !app.CheckProfileSeq(profileSwitchSeq) {
+					return
+				}
+				app.SteerQueued(id)
+				done()
+			})))
 		}
+		tracker.seen("q-rm-" + id)
+		tracker.seen("q-clear")
 		rowParts = append(rowParts,
-			flushTextBtn("q-rm-"+id, "Remove", th.Error, func() { app.RemoveQueued(id) }),
-			flushTextBtn("q-clear", "Clear", th.Error, func() { app.ClearQueue() }),
+			keyedNode("q-rm-"+id, flushTextBtn("q-rm-"+id, "Remove", th.Error, func() {
+				if !app.CheckProfileSeq(profileSwitchSeq) {
+					return
+				}
+				app.RemoveQueued(id)
+				done()
+			})),
+			keyedNode("q-clear", flushTextBtn("q-clear", "Clear", th.Error, func() {
+				if !app.CheckProfileSeq(profileSwitchSeq) {
+					return
+				}
+				app.ClearQueue()
+				done()
+			})),
 		)
 		row := m.HStack(rowParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
 		return m.Box(m.Props{
 			Key:   "chat-queue",
-			Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
-		}, cardBox(L, th, true, row)), 3
+			Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 1, L.PaneX),
+		}, cardBox(L, th, true, row)), 4
 	}
 
+	maxInner := max(1, maxH-3)
 	maxVis := 2
 	if winH <= 24 {
 		maxVis = 1
 	}
+	maxVis = min(maxVis, max(0, maxInner-1))
 	hdrText := fmt.Sprintf("Queued (%d)", len(msgs))
 	if held := state.CleanText(q.GetHeld()); held != "" {
 		hdrText += " · " + oneLine(held, max(12, innerW/2))
 	}
 	hdrParts := []m.Node{
-		m.Text(hdrText, m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).NoWrapText().Truncate()),
+		keyedNode("q-hdr-txt", m.Text(hdrText, m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).NoWrapText().Truncate())),
 	}
 	if isHeld {
-		hdrParts = append(hdrParts, flushTextBtn("q-release", "Release", th.Warning, func() { app.ReleaseQueue() }))
+		tracker.seen("q-release")
+		hdrParts = append(hdrParts, keyedNode("q-release", flushTextBtn("q-release", "Release", th.Warning, func() {
+			if !app.CheckProfileSeq(profileSwitchSeq) {
+				return
+			}
+			app.ReleaseQueue()
+			done()
+		})))
 	}
-	hdrParts = append(hdrParts, flushTextBtn("q-clear", "Clear all", th.Error, func() { app.ClearQueue() }))
+	tracker.seen("q-clear")
+	hdrParts = append(hdrParts, keyedNode("q-clear", flushTextBtn("q-clear", "Clear all", th.Error, func() {
+		if !app.CheckProfileSeq(profileSwitchSeq) {
+			return
+		}
+		app.ClearQueue()
+		done()
+	})))
 	rows := []m.Node{
-		m.HStack(hdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
+		m.HStack(hdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("q-hdr-row"),
 	}
 	for i, qm := range msgs {
 		if i >= maxVis {
-			rows = append(rows, m.Text(
-				fmt.Sprintf("+ %d more queued", len(msgs)-maxVis),
-				m.NewStyle().FGColor(th.FGSecondary).NoWrapText(),
-			))
+			if len(rows) < maxInner {
+				rows = append(rows, keyedNode("q-more-row", m.Text(
+					fmt.Sprintf("+ %d more queued", len(msgs)-maxVis),
+					m.NewStyle().FGColor(th.FGSecondary).NoWrapText(),
+				)))
+			}
 			break
 		}
 		id := qm.GetId()
@@ -3533,29 +7004,44 @@ func renderQueueStrip(q *agentv1.Queue, centerW, winH int, L Layout, th m.Theme,
 		}
 		textW := max(10, innerW-m.StringWidth(tag)-btnReserve)
 		itemParts := []m.Node{
-			statusTag(th, tag, col),
-			m.Text(oneLine(state.CleanText(qm.GetText()), textW), m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).NoWrapText().Truncate()),
+			keyedNode("q-tag", statusTag(th, tag, col)),
+			keyedNode("q-txt", m.Text(oneLine(state.CleanText(qm.GetText()), textW), m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).NoWrapText().Truncate())),
 		}
 		if canSteer {
-			itemParts = append(itemParts, flushTextBtn("q-steer-"+id, "Steer", th.Primary, func() { app.SteerQueued(id) }))
+			tracker.seen("q-steer-" + id)
+			itemParts = append(itemParts, keyedNode("q-steer-"+id, flushTextBtn("q-steer-"+id, "Steer", th.Primary, func() {
+				if !app.CheckProfileSeq(profileSwitchSeq) {
+					return
+				}
+				app.SteerQueued(id)
+				done()
+			})))
 		}
-		itemParts = append(itemParts, flushTextBtn("q-rm-"+id, "Remove", th.Error, func() { app.RemoveQueued(id) }))
+		tracker.seen("q-rm-" + id)
+		itemParts = append(itemParts, keyedNode("q-rm-"+id, flushTextBtn("q-rm-"+id, "Remove", th.Error, func() {
+			if !app.CheckProfileSeq(profileSwitchSeq) {
+				return
+			}
+			app.RemoveQueued(id)
+			done()
+		})))
 		rows = append(rows, m.HStack(itemParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("q-row-"+id))
 	}
 	return m.Box(m.Props{
 		Key:   "chat-queue",
-		Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
-	}, cardBox(L, th, true, rows...)), len(rows) + 2
+		Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 1, L.PaneX),
+	}, cardBox(L, th, true, rows...)), len(rows) + 3
 }
 
-func renderAttachedStrip(attached []*agentv1.Staged, centerW int, L Layout, th m.Theme, app *state.App) (m.Node, int) {
-	if len(attached) == 0 {
+func renderAttachedStrip(attached []*agentv1.Staged, centerW, maxH int, L Layout, th m.Theme, app *state.App, profileSwitchSeq uint64, onActionDone func(), tracker *chatFocusTracker) (m.Node, int) {
+	if len(attached) == 0 || maxH <= 0 {
 		return nil, 0
 	}
 	innerW := max(20, centerW-2*L.PaneX-2*L.CardX-2)
 	type chipEntry struct {
-		node m.Node
-		w    int
+		btnID string
+		node  m.Node
+		w     int
 	}
 	chips := make([]chipEntry, 0, len(attached))
 	for i, att := range attached {
@@ -3574,27 +7060,51 @@ func renderAttachedStrip(attached []*agentv1.Staged, centerW int, L Layout, th m
 		}
 		label := name + meta
 		attID := id
+		btnID := fmt.Sprintf("att-rm-%d-%s", i, attID)
 		itemW := m.StringWidth(label) + 2
 		itemNode := m.HStack(
 			m.Text(label, m.NewStyle().FGColor(th.FG).NoWrapText()),
-			flushTextBtn(fmt.Sprintf("att-rm-%d-%s", i, attID), "×", th.Error, func() {
+			flushTextBtn(btnID, "×", th.Error, func() {
+				if !app.CheckProfileSeq(profileSwitchSeq) {
+					return
+				}
 				if attID != "" {
 					app.DetachAttachment(attID)
 				}
+				if onActionDone != nil {
+					onActionDone()
+				}
 			}),
 		).Gap(1).Style(m.NewStyle().Align(m.AlignCenter).Fixed()).Key(fmt.Sprintf("att-%d-%s", i, attID))
-		chips = append(chips, chipEntry{node: itemNode, w: itemW})
+		chips = append(chips, chipEntry{btnID: btnID, node: itemNode, w: itemW})
 	}
 	if len(chips) == 0 {
 		return nil, 0
 	}
 
-	const maxRows = 2
+	if maxH < 4 {
+		tracker.seen(chips[0].btnID)
+		compactParts := []m.Node{
+			m.Text(fmt.Sprintf("Attached (%d)", len(chips)), m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed()),
+			chips[0].node,
+		}
+		if len(chips) > 1 {
+			compactParts = append(compactParts, m.Text(fmt.Sprintf("+%d", len(chips)-1), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
+		}
+		return m.Box(m.Props{
+			Key:   "chat-attached",
+			Style: m.NewStyle().WPct(100).H(1).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
+		}, m.HStack(compactParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).Clip())), 1
+	}
+
+	maxRows := min(2, max(1, maxH-3))
 	hdrText := "Attached"
 	hdrW := m.StringWidth(hdrText)
 	var rows []m.Node
 	var curNodes []m.Node
+	var curWidths []int
 	curNodes = append(curNodes, m.Text(hdrText, m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed()))
+	curWidths = append(curWidths, hdrW)
 	curW := hdrW
 	placed := 0
 	for i, ch := range chips {
@@ -3606,49 +7116,83 @@ func renderAttachedStrip(attached []*agentv1.Staged, centerW int, L Layout, th m
 			if len(rows)+1 >= maxRows {
 				rem := len(chips) - placed
 				if rem > 0 {
-					curNodes = append(curNodes, m.Text(fmt.Sprintf("+%d", rem), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
+					minKeep := 0
+					if len(rows) == 0 {
+						minKeep = 1
+					}
+					badge := fmt.Sprintf("+%d", rem)
+					for len(curNodes) > minKeep && curW+L.GapCol+m.StringWidth(badge) > innerW {
+						lastIdx := len(curNodes) - 1
+						curW -= curWidths[lastIdx]
+						if lastIdx > 0 {
+							curW -= L.GapCol
+						}
+						curNodes = curNodes[:lastIdx]
+						curWidths = curWidths[:lastIdx]
+						placed--
+						rem = len(chips) - placed
+						badge = fmt.Sprintf("+%d", rem)
+					}
+					curNodes = append(curNodes, m.Text(badge, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
 				}
 				break
 			}
 			rows = append(rows, m.HStack(curNodes...).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).Clip()))
 			curNodes = nil
+			curWidths = nil
 			curW = 0
 		}
 		if len(curNodes) > 0 {
 			curW += L.GapCol
 		}
 		curNodes = append(curNodes, ch.node)
+		curWidths = append(curWidths, ch.w)
 		curW += ch.w
 		placed = i + 1
+	}
+	for j := 0; j < placed && j < len(chips); j++ {
+		tracker.seen(chips[j].btnID)
 	}
 	if len(curNodes) > 0 {
 		rows = append(rows, m.HStack(curNodes...).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).Clip()))
 	}
 	return m.Box(m.Props{
 		Key:   "chat-attached",
-		Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
-	}, cardBox(L, th, true, rows...)), len(rows) + 2
+		Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 1, L.PaneX),
+	}, cardBox(L, th, true, rows...)), len(rows) + 3
 }
 
-func renderVoicePartialStrip(stage, partial string, centerW int, L Layout, th m.Theme, app *state.App) (m.Node, int) {
-	if partial == "" {
+func renderVoicePartialStrip(stage, partial string, centerW, maxH int, L Layout, th m.Theme, app *state.App, onActionDone func(), tracker *chatFocusTracker) (m.Node, int) {
+	if partial == "" || maxH <= 0 {
 		return nil, 0
 	}
+	tracker.seen("voice-partial-stop")
 	innerW := max(20, centerW-2*L.PaneX-2*L.CardX-2)
 	lbl := "● " + cmp.Or(stage, "Voice")
 	textW := max(10, innerW-m.StringWidth(lbl)-8)
 	row := m.HStack(
 		m.Text(lbl, m.NewStyle().FGColor(th.Warning).Bold().NoWrapText().Fixed()),
 		m.Text(oneLine(partial, textW), m.NewStyle().FGColor(th.FG).Italic().Grow(1).MinW(0).NoWrapText().Truncate()),
-		flushTextBtn("voice-partial-stop", "Stop", th.Error, func() { app.StopVoice() }),
+		flushTextBtn("voice-partial-stop", "Stop", th.Error, func() {
+			app.StopVoice()
+			if onActionDone != nil {
+				onActionDone()
+			}
+		}),
 	).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
+	if maxH < 4 {
+		return m.Box(m.Props{
+			Key:   "chat-voice-partial",
+			Style: m.NewStyle().WPct(100).H(1).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
+		}, row), 1
+	}
 	return m.Box(m.Props{
 		Key:   "chat-voice-partial",
-		Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 0, L.PaneX),
-	}, cardBoxColored(L, th, th.Warning, true, row)), 3
+		Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, L.PaneX, 1, L.PaneX),
+	}, cardBoxColored(L, th, th.Warning, true, row)), 4
 }
 
-func renderWelcome(L Layout, th m.Theme, link state.Link, effModel string, winW, availH int, openSetup, openProviders func()) m.Node {
+func renderWelcome(L Layout, th m.Theme, link state.Link, effModel string, winW, availH int, openSetup, openProviders func(), tracker *chatFocusTracker) m.Node {
 	_ = winW
 	glyphCol := th.Primary
 	if link.Phase == state.PhaseFailed {
@@ -3684,6 +7228,8 @@ func renderWelcome(L Layout, th m.Theme, link state.Link, effModel string, winW,
 		),
 	}
 	if link.Phase != state.PhaseFailed && link.SetupDue {
+		tracker.seen("welcome-open-setup")
+		tracker.seen("welcome-open-providers")
 		actTopPad := 1
 		if availH < 5 {
 			actTopPad = 0
@@ -3804,6 +7350,9 @@ func renderSideResultCard(side *agentv1.SideResult, L Layout, th m.Theme, openSe
 		rows = append(rows, m.Text("Q: "+oneLine(q, 140), m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
 	}
 	bodyText := state.CleanText(side.GetText())
+	if side.GetFailed() {
+		bodyText = state.CleanCLIGuidance(side.GetText())
+	}
 	if bodyText != "" {
 		if side.GetFailed() {
 			rows = append(rows, m.Text(bodyText, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
@@ -3829,14 +7378,14 @@ func renderToolCallRow(
 	toggle func(),
 ) m.Node {
 	// Prefer server-computed ToolLabel so raw JSON arguments stay hidden when collapsed.
-	labelName := tc.GetName()
+	labelName := oneLine(state.CleanText(tc.GetName()), 0)
 	preview := ""
 	if lbls := tc.GetLabels(); len(lbls) > 0 && lbls[0] != nil {
-		labelName = cmp.Or(state.CleanText(lbls[0].GetText()), state.CleanText(lbls[0].GetApp()), tc.GetName())
-		preview = state.CleanText(lbls[0].GetPreview())
+		labelName = cmp.Or(oneLine(state.CleanText(lbls[0].GetText()), 0), oneLine(state.CleanText(lbls[0].GetApp()), 0), labelName)
+		preview = oneLine(state.CleanText(lbls[0].GetPreview()), 96)
 	}
 	if preview == "" {
-		preview = summarizeToolArgs(tc.GetShown(), tc.GetArguments())
+		preview = oneLine(summarizeToolArgs(tc.GetShown(), tc.GetArguments()), 96)
 	}
 
 	statusText := "running"
@@ -3880,14 +7429,18 @@ func renderToolCallRow(
 
 	if res == nil && prog != nil {
 		total := prog.GetTotal()
+		progMsg := oneLine(state.CleanText(prog.GetMessage()), 0)
 		if total > 0 {
 			rows = append(rows, m.Progress(m.ProgressProps{
 				Value:       prog.GetProgress() / total,
 				ShowPercent: true,
-				Label:       state.CleanText(prog.GetMessage()),
+				Label:       m.Truncate(progMsg, 24, "…"),
 			}))
-		} else if prog.GetMessage() != "" {
-			rows = append(rows, m.Spinner(m.SpinnerProps{Label: state.CleanText(prog.GetMessage())}))
+		} else if progMsg != "" {
+			rows = append(rows, m.HStack(
+				m.Spinner(m.SpinnerProps{Role: m.RolePrimary}),
+				m.Text(progMsg, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).NoWrapText().Truncate()),
+			).Gap(1).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).Clip()))
 		}
 	}
 
@@ -4167,13 +7720,13 @@ func renderRemedyButtons(idPrefix string, remedies []*agentv1.Remedy, role m.Col
 	if len(btns) == 0 {
 		return nil
 	}
-	return m.HStack(btns...).Gap(0).Style(m.NewStyle().GapXY(L.GapInline, 0).WrapItems())
+	return wrapActionRow(L, btns...)
 }
 
 func renderFailureCard(f *agentv1.Failure, L Layout, th m.Theme, runRemedy func(*agentv1.Remedy)) m.Node {
 	rows := []m.Node{
 		m.Text("Turn failed", m.NewStyle().FGColor(th.Error).Bold().NoWrapText()),
-		m.Text(state.CleanText(f.GetMessage()), m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)),
+		m.Text(state.CleanCLIGuidance(f.GetMessage()), m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)),
 	}
 	if btns := renderRemedyButtons("fail-rem", f.GetRemedies(), m.RoleWarning, runRemedy, L); btns != nil {
 		rows = append(rows, btns)
@@ -4181,26 +7734,30 @@ func renderFailureCard(f *agentv1.Failure, L Layout, th m.Theme, runRemedy func(
 	return cardBoxColored(L, th, th.Error, true, rows...)
 }
 
-func estimateWrapRows(widths []int, availW, gap int) int {
+func estimateWrapRows(widths []int, availW, gap, gapY int) int {
 	if len(widths) == 0 {
 		return 0
 	}
-	if availW <= 0 {
-		return len(widths)
-	}
 	rows := 1
-	cur := 0
-	for _, w := range widths {
-		need := w
-		if cur > 0 {
-			need += gap
+	if availW <= 0 {
+		rows = len(widths)
+	} else {
+		cur := 0
+		for _, w := range widths {
+			need := w
+			if cur > 0 {
+				need += gap
+			}
+			if cur > 0 && cur+need > availW {
+				rows++
+				cur = w
+			} else {
+				cur += need
+			}
 		}
-		if cur > 0 && cur+need > availW {
-			rows++
-			cur = w
-		} else {
-			cur += need
-		}
+	}
+	if rows > 1 && gapY > 0 {
+		return rows + (rows-1)*gapY
 	}
 	return rows
 }
@@ -4226,7 +7783,11 @@ func renderApprovalDock(
 	th m.Theme,
 	denyReason string,
 	setDenyReason func(string),
+	clearDenyIfCurrent func(string),
+	onFocus func(bool, string),
+	tracker *chatFocusTracker,
 	app *state.App,
+	profileSwitchSeq uint64,
 ) (m.Node, int) {
 	id := ap.GetId()
 	dangerous := ap.GetSmartDenied()
@@ -4234,12 +7795,9 @@ func renderApprovalDock(
 	if dangerous {
 		borderCol = th.Error
 	}
-
-	chromeH := 2 + L.GapBlock
-	innerMaxH := max(4, maxH-chromeH)
 	innerW := max(20, centerW-2*L.PaneX-2*L.CardX-2)
 
-	title := cmp.Or(state.CleanText(ap.GetTitle()), "Approval required")
+	title := cmp.Or(oneLine(state.CleanText(ap.GetTitle()), 0), "Approval required")
 	hdrLeft := []m.Node{
 		m.Text(title, m.NewStyle().FGColor(borderCol).Bold().MinW(0).NoWrapText().Truncate()),
 	}
@@ -4346,9 +7904,22 @@ func renderApprovalDock(
 		denyVariant = m.ButtonSolid
 		onceVariant = m.ButtonFlat
 	}
+	onApprovalDone := func(ok bool) {
+		if ok && clearDenyIfCurrent != nil && app.CheckProfileSeq(profileSwitchSeq) {
+			clearDenyIfCurrent(id)
+		}
+	}
+	approveScope := func(scope agentv1.ApprovalScope) {
+		if !app.CheckProfileSeq(profileSwitchSeq) {
+			return
+		}
+		app.Approve(id, scope, onApprovalDone)
+	}
 	denySubmit := func(reason string) {
-		app.Deny(id, reason)
-		setDenyReason("")
+		if !app.CheckProfileSeq(profileSwitchSeq) {
+			return
+		}
+		app.Deny(id, reason, onApprovalDone)
 	}
 
 	var actions []m.Node
@@ -4371,22 +7942,13 @@ func renderApprovalDock(
 			switch val {
 			case "once":
 				btnID, defLbl, variant, role = fmt.Sprintf("ap-ch-%d-once", ci), "Allow once", onceVariant, m.RolePrimary
-				onClick = func() {
-					setDenyReason("")
-					app.Approve(id, agentv1.ApprovalScope_APPROVAL_SCOPE_ONCE)
-				}
+				onClick = func() { approveScope(agentv1.ApprovalScope_APPROVAL_SCOPE_ONCE) }
 			case "session":
 				btnID, defLbl, variant, role = fmt.Sprintf("ap-ch-%d-sess", ci), "Allow session", m.ButtonFlat, m.RoleDefault
-				onClick = func() {
-					setDenyReason("")
-					app.Approve(id, agentv1.ApprovalScope_APPROVAL_SCOPE_SESSION)
-				}
+				onClick = func() { approveScope(agentv1.ApprovalScope_APPROVAL_SCOPE_SESSION) }
 			case "always":
 				btnID, defLbl, variant, role = fmt.Sprintf("ap-ch-%d-always", ci), "Always", m.ButtonText, m.RoleDefault
-				onClick = func() {
-					setDenyReason("")
-					app.Approve(id, agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS)
-				}
+				onClick = func() { approveScope(agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS) }
 			case "deny":
 				hasDenyChoice = true
 				btnID, defLbl, variant, role = fmt.Sprintf("ap-ch-%d-deny", ci), "Deny", denyVariant, m.RoleDanger
@@ -4395,83 +7957,140 @@ func renderApprovalDock(
 				continue
 			}
 			lbl := cmp.Or(state.CleanText(ch.GetLabel()), defLbl)
-			actions = append(actions, uiBtn(btnID, lbl, variant, role, false, onClick))
-			actionWidths = append(actionWidths, m.StringWidth(lbl)+4)
+			tracker.seen(btnID)
+			actions = append(actions, keyedNode(btnID, uiBtn(btnID, lbl, variant, role, false, onClick)))
+			btnW := m.StringWidth(lbl)
+			if variant != m.ButtonText {
+				btnW += 4
+			}
+			actionWidths = append(actionWidths, btnW)
 		}
 	}
 	if len(actions) == 0 {
 		hasDenyChoice = true
-		denyBtn := uiBtn("ap-deny", "Deny", denyVariant, m.RoleDanger, false, func() { denySubmit(denyReason) })
-		onceBtn := uiBtn("ap-once", "Allow once", onceVariant, m.RolePrimary, false, func() {
-			setDenyReason("")
-			app.Approve(id, agentv1.ApprovalScope_APPROVAL_SCOPE_ONCE)
-		})
-		sessBtn := uiBtn("ap-sess", "Allow session", m.ButtonFlat, m.RoleDefault, false, func() {
-			setDenyReason("")
-			app.Approve(id, agentv1.ApprovalScope_APPROVAL_SCOPE_SESSION)
-		})
-		alwaysBtn := uiBtn("ap-always", "Always", m.ButtonText, m.RoleDefault, false, func() {
-			setDenyReason("")
-			app.Approve(id, agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS)
-		})
+		denyBtn := keyedNode("ap-deny", uiBtn("ap-deny", "Deny", denyVariant, m.RoleDanger, false, func() { denySubmit(denyReason) }))
+		onceBtn := keyedNode("ap-once", uiBtn("ap-once", "Allow once", onceVariant, m.RolePrimary, false, func() {
+			approveScope(agentv1.ApprovalScope_APPROVAL_SCOPE_ONCE)
+		}))
+		sessBtn := keyedNode("ap-sess", uiBtn("ap-sess", "Allow session", m.ButtonFlat, m.RoleDefault, false, func() {
+			approveScope(agentv1.ApprovalScope_APPROVAL_SCOPE_SESSION)
+		}))
+		alwaysBtn := keyedNode("ap-always", uiBtn("ap-always", "Always", m.ButtonText, m.RoleDefault, false, func() {
+			approveScope(agentv1.ApprovalScope_APPROVAL_SCOPE_ALWAYS)
+		}))
+		tracker.seen("ap-deny")
+		tracker.seen("ap-once")
+		tracker.seen("ap-sess")
 		if dangerous {
 			actions = []m.Node{denyBtn, onceBtn, sessBtn}
 			actionWidths = []int{8, 14, 17}
 		} else {
+			tracker.seen("ap-always")
 			actions = []m.Node{onceBtn, sessBtn, alwaysBtn, denyBtn}
-			actionWidths = []int{14, 17, 10, 8}
+			actionWidths = []int{14, 17, 6, 8}
 		}
 	}
 
-	actionRows := estimateWrapRows(actionWidths, innerW, L.GapInline)
-	actionRow := m.HStack(actions...).Gap(0).Style(m.NewStyle().WPct(100).GapXY(L.GapInline, 0).WrapItems())
+	actionRows := estimateWrapRows(actionWidths, innerW, L.GapInline, L.GapWrapY)
+	minMid := 0
+	if len(midNodes) > 0 {
+		minMid = 1
+	}
+	padBottom := L.GapBlock
+	chromeH := 2 + padBottom
+	if maxH < chromeH+3+minMid || maxH-chromeH < 1+minMid+actionRows {
+		padBottom = 0
+		chromeH = 2
+	}
+	innerMaxH := max(1, maxH-chromeH)
+	actionRow := keyedNode("ap-actions", wrapActionRow(L, actions...))
 	var footerNode m.Node
 	var footerH int
 	if hasDenyChoice {
 		footerGap := 1
-		if innerMaxH <= 6 {
+		if innerMaxH <= 6 || innerMaxH < 1+minMid+1+footerGap+actionRows {
 			footerGap = 0
 		}
-		footerH = 1 + footerGap + actionRows
-		footerNode = m.VStack(
-			m.Input(m.InputProps{
-				ID:          "ap-deny-reason",
-				Value:       &denyReason,
-				Placeholder: "Optional reason for denying…",
-				Rounded:     m.RadiusNone,
-				OnChange:    setDenyReason,
-				OnSubmit:    denySubmit,
-				Style:       formInputStyle(th).WPct(100).MinW(0),
-			}),
-			actionRow,
-		).Gap(footerGap).Style(m.NewStyle().WPct(100).Fixed())
+		if innerMaxH >= 1+minMid+1+footerGap+actionRows {
+			footerH = 1 + footerGap + actionRows
+			tracker.seen("ap-deny-reason")
+			footerNode = m.VStack(
+				m.Input(m.InputProps{
+					ID:          "ap-deny-reason",
+					Value:       &denyReason,
+					Placeholder: "Optional reason for denying…",
+					Rounded:     m.RadiusNone,
+					OnChange:    setDenyReason,
+					OnSubmit:    denySubmit,
+					Style:       formInputStyle(th).WPct(100).MinW(0),
+				}).Key("ap-deny-reason-"+id),
+				actionRow,
+			).Gap(footerGap).Style(m.NewStyle().WPct(100).Fixed()).Key("ap-footer")
+		} else {
+			footerH = actionRows
+			footerNode = keyedNode("ap-footer", actionRow)
+		}
 	} else {
 		footerH = actionRows
-		footerNode = actionRow
+		footerNode = keyedNode("ap-footer", actionRow)
 	}
 
-	body := []m.Node{hdrRow}
-	midAvailH := max(0, innerMaxH-1-footerH)
-	midActualH := 0
-	if len(midNodes) > 0 && midAvailH > 0 {
-		if midEstH > midAvailH {
-			body = append(body, m.ScrollView(m.ScrollViewProps{
-				ID:        "ap-preview-scroll-" + id,
-				Focusable: true,
-				Style:     m.NewStyle().WPct(100).H(midAvailH).Fixed(),
-			}, m.VStack(midNodes...).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))))
-			midActualH = midAvailH
-		} else {
-			body = append(body, m.VStack(midNodes...).Gap(0).Style(m.NewStyle().WPct(100).MaxH(midAvailH).Clip()))
-			midActualH = midEstH
+	body := []m.Node{keyedNode("ap-hdr", hdrRow)}
+	var totalH int
+	if 1+minMid+footerH > innerMaxH {
+		scrollAvailH := max(1, innerMaxH-1)
+		scrollChildren := make([]m.Node, 0, len(midNodes)+1)
+		if len(midNodes) > 0 {
+			scrollChildren = append(scrollChildren, m.VStack(midNodes...).Gap(0).Style(m.NewStyle().WPct(100)).Key("ap-mid"))
 		}
+		scrollChildren = append(scrollChildren, footerNode)
+		scrollID := "ap-preview-scroll-" + id
+		tracker.seen(scrollID)
+		body = append(body, m.ScrollView(m.ScrollViewProps{
+			ID:        scrollID,
+			Focusable: true,
+			Style:     m.NewStyle().WPct(100).H(scrollAvailH).Fixed(),
+		}, m.VStack(scrollChildren...).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))).Key("ap-body-"+scrollID))
+		totalH = min(maxH, chromeH+1+scrollAvailH)
+	} else {
+		midAvailH := max(0, innerMaxH-1-footerH)
+		midActualH := 0
+		if len(midNodes) > 0 && midAvailH > 0 {
+			if midEstH > midAvailH {
+				scrollID := "ap-preview-scroll-" + id
+				tracker.seen(scrollID)
+				body = append(body, m.ScrollView(m.ScrollViewProps{
+					ID:        scrollID,
+					Focusable: true,
+					Style:     m.NewStyle().WPct(100).H(midAvailH).Fixed(),
+				}, m.VStack(midNodes...).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))).Key("ap-mid-"+scrollID))
+				midActualH = midAvailH
+			} else {
+				body = append(body, m.VStack(midNodes...).Gap(0).Style(m.NewStyle().WPct(100).MaxH(midAvailH).Clip()).Key("ap-mid"))
+				midActualH = midEstH
+			}
+		}
+		body = append(body, footerNode)
+		totalH = min(maxH, chromeH+1+midActualH+footerH)
 	}
-	body = append(body, footerNode)
 
-	totalH := min(maxH, chromeH+1+midActualH+footerH)
 	return m.Box(m.Props{
 		Key:   "chat-ask",
-		Style: m.NewStyle().WPct(100).MaxH(maxH).Fixed().PadTRBL(0, L.PaneX, L.GapBlock, L.PaneX),
+		Style: m.NewStyle().WPct(100).MaxH(maxH).Fixed().Clip().PadTRBL(0, L.PaneX, padBottom, L.PaneX),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			if onFocus != nil {
+				tid := ""
+				if ev != nil && ev.Target != nil {
+					tid = ev.Target.ID()
+				}
+				onFocus(true, tid)
+			}
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if onFocus != nil && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				onFocus(false, "")
+			}
+		},
 	}, cardBoxColored(L, th, borderCol, true, m.VStack(body...).Gap(0).Style(m.NewStyle().WPct(100)))), totalH
 }
 
@@ -4587,14 +8206,19 @@ func compactEditDiff(before, after string, maxLines int) (preview []diffPreviewL
 
 func renderQuestionsDock(
 	qs *agentv1.Questions,
+	questionKey string,
 	centerW, maxH int,
 	L Layout,
 	th m.Theme,
 	input string,
 	setInput func(string),
+	clearIfCurrent func(string),
 	multiSel map[string]bool,
 	setMultiSel func(map[string]bool),
+	onFocus func(bool, string),
+	tracker *chatFocusTracker,
 	app *state.App,
+	profileSwitchSeq uint64,
 ) (m.Node, int) {
 	allQs := qs.GetQuestions()
 	answered := qs.GetAnswers()
@@ -4613,29 +8237,48 @@ func renderQuestionsDock(
 	if cur == nil {
 		return nil, 0
 	}
-	chromeH := 2 + L.GapBlock
-	innerMaxH := max(4, maxH-chromeH)
+	padBottom := L.GapBlock
+	chromeH := 2 + padBottom
+	if maxH < chromeH+3 {
+		padBottom = 0
+		chromeH = 2
+	}
+	innerMaxH := max(1, maxH-chromeH)
+	midGap := L.GapBlock
+	if innerMaxH <= 4 {
+		midGap = 0
+	}
 	innerW := max(20, centerW-2*L.PaneX-2*L.CardX-2)
 
 	batchID := qs.GetId()
 	qid := cur.GetId()
-	hdrTitle := cmp.Or(state.CleanText(qs.GetFrom()), "Question")
+	hdrTitle := cmp.Or(oneLine(state.CleanText(qs.GetFrom()), 0), "Question")
 	var hdrRight []m.Node
 	if len(allQs) > 1 {
-		hdrRight = append(hdrRight, m.Text(
+		hdrRight = append(hdrRight, keyedNode("q-count", m.Text(
 			fmt.Sprintf("Question %d of %d", curIdx, len(allQs)),
 			m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed(),
-		))
+		)))
 	}
-	hdrRight = append(hdrRight, uiBtn("q-dismiss", "Dismiss", m.ButtonText, m.RoleDanger, false, func() {
-		setInput("")
-		setMultiSel(map[string]bool{})
-		app.DismissQuestions(batchID)
-	}))
+	onQuestionDone := func(ok bool) {
+		if ok && clearIfCurrent != nil && app.CheckProfileSeq(profileSwitchSeq) {
+			clearIfCurrent(questionKey)
+		}
+	}
+	tracker.seen("q-dismiss")
+	hdrRight = append(hdrRight, keyedNode("q-dismiss", uiBtn("q-dismiss", "Dismiss", m.ButtonText, m.RoleDanger, false, func() {
+		if !app.CheckProfileSeq(profileSwitchSeq) {
+			return
+		}
+		if cur.GetSecret() {
+			setInput("")
+		}
+		app.DismissQuestions(batchID, onQuestionDone)
+	})))
 	hdrRow := m.HStack(
 		m.Text(hdrTitle, m.NewStyle().FGColor(th.Primary).Bold().Grow(1).MinW(0).NoWrapText().Truncate()),
 		m.HStack(hdrRight...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
-	).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
+	).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("q-hdr")
 
 	qText := state.CleanText(cur.GetText())
 	midNodes := []m.Node{
@@ -4661,7 +8304,8 @@ func renderQuestionsDock(
 					lbl = "✓ " + lbl
 					variant = m.ButtonSolid
 				}
-				btns = append(btns, uiBtn(fmt.Sprintf("qch-%d", i), lbl, variant, m.RolePrimary, false, func() {
+				qchID := fmt.Sprintf("qch-%d", i)
+				btns = append(btns, uiBtn(qchID, lbl, variant, m.RolePrimary, false, func() {
 					next := make(map[string]bool, len(multiSel)+1)
 					for k, v := range multiSel {
 						next[k] = v
@@ -4679,22 +8323,33 @@ func renderQuestionsDock(
 				if i == 0 {
 					variant = m.ButtonSolid
 				}
-				btns = append(btns, uiBtn(fmt.Sprintf("qch-%d", i), lbl, variant, m.RolePrimary, false, func() {
-					setInput("")
-					setMultiSel(map[string]bool{})
-					app.AnswerQuestion(batchID, qid, []string{val})
+				qchID := fmt.Sprintf("qch-%d", i)
+				btns = append(btns, uiBtn(qchID, lbl, variant, m.RolePrimary, false, func() {
+					if !app.CheckProfileSeq(profileSwitchSeq) {
+						return
+					}
+					if cur.GetSecret() {
+						setInput("")
+					}
+					app.AnswerQuestion(batchID, qid, []string{val}, onQuestionDone)
 				}))
 				btnWidths = append(btnWidths, m.StringWidth(lbl)+4)
 			}
 		}
-		midNodes = append(midNodes, m.HStack(btns...).Gap(0).Style(m.NewStyle().GapXY(L.GapInline, 0).WrapItems()))
-		midEstH += 1 + estimateWrapRows(btnWidths, innerW, L.GapInline)
+		midNodes = append(midNodes, wrapActionRow(L, btns...))
+		midEstH += midGap + estimateWrapRows(btnWidths, innerW, L.GapInline, L.GapWrapY)
 	}
 
 	var footerRows []m.Node
 	if cur.GetMultiSelect() && len(choices) > 0 && cur.GetClosed() {
+		if selectedCount > 0 {
+			tracker.seen("q-submit-multi")
+		}
 		footerRows = append(footerRows, m.HStack(
 			uiBtn("q-submit-multi", "Submit selection", m.ButtonSolid, m.RolePrimary, selectedCount == 0, func() {
+				if !app.CheckProfileSeq(profileSwitchSeq) {
+					return
+				}
 				var vals []string
 				for _, ch := range choices {
 					if multiSel[ch] {
@@ -4704,16 +8359,27 @@ func renderQuestionsDock(
 				if len(vals) == 0 {
 					return
 				}
-				setInput("")
-				setMultiSel(map[string]bool{})
-				app.AnswerQuestion(batchID, qid, vals)
+				if cur.GetSecret() {
+					setInput("")
+				}
+				app.AnswerQuestion(batchID, qid, vals, onQuestionDone)
 			}),
-		).Style(m.NewStyle().WPct(100)))
+		).Style(m.NewStyle().WPct(100)).Key("q-submit-multi-row"))
 	}
 	if !cur.GetClosed() {
 		isMulti := cur.GetMultiSelect()
+		isSecret := cur.GetSecret()
+		normalizeVal := func(v string) string {
+			if isSecret {
+				return v
+			}
+			return strings.TrimSpace(v)
+		}
 		submit := func(v string) {
-			trimmed := strings.TrimSpace(v)
+			if !app.CheckProfileSeq(profileSwitchSeq) {
+				return
+			}
+			val := normalizeVal(v)
 			var vals []string
 			if isMulti {
 				for _, ch := range choices {
@@ -4721,43 +8387,48 @@ func renderQuestionsDock(
 						vals = append(vals, ch)
 					}
 				}
-				if trimmed != "" {
-					vals = append(vals, trimmed)
+				if val != "" {
+					vals = append(vals, val)
 				}
-			} else if trimmed != "" {
-				vals = []string{trimmed}
+			} else if val != "" {
+				vals = []string{val}
 			}
 			if len(vals) == 0 {
 				return
 			}
-			setInput("")
-			setMultiSel(map[string]bool{})
-			app.AnswerQuestion(batchID, qid, vals)
+			if isSecret {
+				setInput("")
+			}
+			app.AnswerQuestion(batchID, qid, vals, onQuestionDone)
 		}
-		answerDisabled := strings.TrimSpace(input) == ""
+		answerDisabled := normalizeVal(input) == ""
 		btnLabel := "Answer"
 		placeholder := "Type your answer…"
 		if isMulti {
-			answerDisabled = selectedCount == 0 && strings.TrimSpace(input) == ""
+			answerDisabled = selectedCount == 0 && normalizeVal(input) == ""
 			btnLabel = "Submit"
 			if len(choices) > 0 {
 				placeholder = "Optional custom answer…"
 			}
 		}
+		tracker.seen("q-input")
+		if !answerDisabled {
+			tracker.seen("q-answer")
+		}
 		footerRows = append(footerRows, m.HStack(
 			m.Input(m.InputProps{
 				ID:          "q-input",
 				Value:       &input,
-				Password:    cur.GetSecret(),
+				Password:    isSecret,
 				Placeholder: placeholder,
-				AutoFocus:   true,
+				AutoFocus:   false,
 				Rounded:     m.RadiusNone,
 				OnChange:    setInput,
 				OnSubmit:    submit,
 				Style:       formInputStyle(th).Grow(1).MinW(0),
 			}).Key("q-input-"+batchID+"-"+qid),
 			uiBtn("q-answer", btnLabel, m.ButtonSolid, m.RolePrimary, answerDisabled, func() { submit(input) }),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("q-input-row"))
 	}
 	footerH := len(footerRows)
 
@@ -4765,63 +8436,105 @@ func renderQuestionsDock(
 	midAvailH := max(0, innerMaxH-1-footerH)
 	midActualH := 0
 	if len(midNodes) > 0 && midAvailH > 0 {
+		for i := range choices {
+			tracker.seen(fmt.Sprintf("qch-%d", i))
+		}
 		if midEstH > midAvailH {
+			scrollID := "q-body-scroll-" + batchID + "-" + qid
+			tracker.seen(scrollID)
 			body = append(body, m.ScrollView(m.ScrollViewProps{
-				ID:        "q-body-scroll-" + batchID + "-" + qid,
+				ID:        scrollID,
 				Focusable: true,
 				Style:     m.NewStyle().WPct(100).H(midAvailH).Fixed(),
-			}, m.VStack(midNodes...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))))
+			}, m.VStack(midNodes...).Gap(midGap).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))).Key(scrollID))
 			midActualH = midAvailH
 		} else {
-			body = append(body, m.VStack(midNodes...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).MaxH(midAvailH).Clip()))
+			body = append(body, m.VStack(midNodes...).Gap(midGap).Style(m.NewStyle().WPct(100).MaxH(midAvailH).Clip()).Key("q-mid"))
 			midActualH = midEstH
 		}
 	}
 	if len(footerRows) > 0 {
-		body = append(body, m.VStack(footerRows...).Gap(0).Style(m.NewStyle().WPct(100).Fixed()))
+		body = append(body, m.VStack(footerRows...).Gap(0).Style(m.NewStyle().WPct(100).Fixed()).Key("q-footer"))
 	}
 
 	totalH := min(maxH, chromeH+1+midActualH+footerH)
 	return m.Box(m.Props{
 		Key:   "chat-ask",
-		Style: m.NewStyle().WPct(100).MaxH(maxH).Fixed().PadTRBL(0, L.PaneX, L.GapBlock, L.PaneX),
+		Style: m.NewStyle().WPct(100).MaxH(maxH).Fixed().Clip().PadTRBL(0, L.PaneX, padBottom, L.PaneX),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			if onFocus != nil {
+				tid := ""
+				if ev != nil && ev.Target != nil {
+					tid = ev.Target.ID()
+				}
+				onFocus(true, tid)
+			}
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if onFocus != nil && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				onFocus(false, "")
+			}
+		},
 	}, cardBoxColored(L, th, th.Primary, true, m.VStack(body...).Gap(0).Style(m.NewStyle().WPct(100)))), totalH
 }
 
+func inspScrollScopeKey(tab string, profileSwitchSeq uint64, sessID string) string {
+	switch tab {
+	case "procs", "widgets":
+		return fmt.Sprintf("%s-%d", tab, profileSwitchSeq)
+	default:
+		return fmt.Sprintf("%s-%d-%s", tab, profileSwitchSeq, sessID)
+	}
+}
+
 type inspectorOpts struct {
-	layout           Layout
-	theme            m.Theme
-	active           state.SessionView
-	procs            []*terminalv1.Process
-	checkpoints      []*checkpointsv1.Checkpoint
-	restoringHash    string
-	onRequestRestore func(hash, short, reason string)
-	widgets          []*extensionsv1.Widget
-	openWids         []*state.ActiveWidget
-	promptSize       *promptv1.SizeResponse
-	subagentsPaused  bool
-	onTogglePause    func(bool)
-	steerSubID       string
-	setSteerSubID    func(string)
-	steerSubText     string
-	setSteerSubText  func(string)
-	onOpenTail       func(saID, saName string)
-	tab              string
-	setTab           func(string)
-	app              *state.App
+	layout                  Layout
+	theme                   m.Theme
+	active                  state.SessionView
+	profile                 string
+	profileSwitchSeq        uint64
+	procs                   []*terminalv1.Process
+	checkpoints             []*checkpointsv1.Checkpoint
+	restoringHash           string
+	onRequestRestore        func(hash, short, reason string)
+	widgets                 []*extensionsv1.Widget
+	openWids                []*state.ActiveWidget
+	promptSize              *promptv1.SizeResponse
+	subagentsPaused         bool
+	onTogglePause           func(bool)
+	steerSubID              string
+	setSteerSubID           func(string)
+	steerSubText            string
+	setSteerSubText         func(string)
+	setSteerFocused         func(bool)
+	setWidgetFocused        func(string, bool)
+	onOpenTail              func(saID, saName string)
+	onOpenInteractiveWidget func(key string)
+	onActionDone            func()
+	onPaneFocus             func(bool, string)
+	onScrollFocus           func(bool)
+	focusTracker            *chatFocusTracker
+	docked                  bool
+	tab                     string
+	setTab                  func(string)
+	app                     *state.App
 }
 
 type widgetCardProps struct {
-	layout      Layout
-	theme       m.Theme
-	ow          *state.ActiveWidget
-	interactive bool
-	cols        int
-	app         *state.App
+	layout           Layout
+	theme            m.Theme
+	ow               *state.ActiveWidget
+	interactive      bool
+	cols             int
+	profileSwitchSeq uint64
+	onFocusChange    func(string, bool)
+	onCloseDone      func()
+	app              *state.App
 }
 
 var widgetCardComp = m.Component(func(c *m.Ctx, p widgetCardProps) m.Node {
 	th := p.theme
+	inModal := m.UseContext(c, modalLayerCtx)
 	L := p.layout
 	ow := p.ow
 	key := ow.Key
@@ -4869,6 +8582,16 @@ var widgetCardComp = m.Component(func(c *m.Ctx, p widgetCardProps) m.Node {
 			ID:        focus.ID,
 			Focusable: true,
 			Style:     m.NewStyle().WPct(100).Col(),
+			OnFocusCapture: func(*m.FocusEvent) {
+				if p.onFocusChange != nil {
+					p.onFocusChange(key, true)
+				}
+			},
+			OnBlurCapture: func(*m.FocusEvent) {
+				if p.onFocusChange != nil {
+					p.onFocusChange(key, false)
+				}
+			},
 			OnClick: func(*m.MouseEvent) {
 				if focus.Focus != nil {
 					focus.Focus()
@@ -4878,9 +8601,20 @@ var widgetCardComp = m.Component(func(c *m.Ctx, p widgetCardProps) m.Node {
 				if ev.Key == m.KeyTab || ev.Key == m.KeyBackTab {
 					return
 				}
+				if ev.Matches("ctrl+c") || ev.Matches("ctrl+z") || ev.Matches("ctrl+k") ||
+					ev.Matches("ctrl+b") || ev.Matches("ctrl+i") || ev.Matches("ctrl+n") ||
+					(ev.Mod == m.ModAlt && ev.Key == m.KeyRune && ev.Rune >= '1' && ev.Rune <= '5') {
+					return
+				}
+				if inModal && ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+					return
+				}
 				if wk := matrixKeyToWidgetKey(ev); wk != nil {
 					ev.StopPropagation()
 					ev.PreventDefault()
+					if p.app != nil && !p.app.CheckProfileSeq(p.profileSwitchSeq) {
+						return
+					}
 					go func() { _ = run.Press(wk) }()
 				}
 			},
@@ -4896,8 +8630,16 @@ var widgetCardComp = m.Component(func(c *m.Ctx, p widgetCardProps) m.Node {
 
 	cardRows := []m.Node{
 		m.HStack(
-			m.Text(ow.Title, m.NewStyle().FGColor(titleCol).Bold().Grow(1).MinW(0).NoWrapText().Truncate()),
-			flushTextBtn("close-w-"+key, "Close", th.FGSecondary, func() { p.app.CloseWidget(key) }),
+			m.Text(humanizeWidgetName(ow.Title), m.NewStyle().FGColor(titleCol).Bold().Grow(1).MinW(0).NoWrapText().Truncate()),
+			flushTextBtn("close-w-"+key, "Close", th.FGSecondary, func() {
+				if p.app != nil && !p.app.CheckProfileSeq(p.profileSwitchSeq) {
+					return
+				}
+				p.app.CloseWidget(key)
+				if p.onCloseDone != nil {
+					p.onCloseDone()
+				}
+			}),
 		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
 		bodyNode,
 	}
@@ -4910,13 +8652,16 @@ var widgetCardComp = m.Component(func(c *m.Ctx, p widgetCardProps) m.Node {
 			for ai, act := range actions {
 				k := act.Key
 				actBtns = append(actBtns, uiBtn(fmt.Sprintf("wid-%s-act-%d", key, ai), act.Label, m.ButtonFlat, m.RoleDefault, false, func() {
+					if p.app != nil && !p.app.CheckProfileSeq(p.profileSwitchSeq) {
+						return
+					}
 					if focus.Focus != nil {
 						focus.Focus()
 					}
 					go func() { _ = run.Press(k) }()
 				}))
 			}
-			cardRows = append(cardRows, m.HStack(actBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapInline, 0).WrapItems()))
+			cardRows = append(cardRows, wrapActionRow(L, actBtns...))
 		}
 	}
 
@@ -4934,43 +8679,314 @@ var widgetCardComp = m.Component(func(c *m.Ctx, p widgetCardProps) m.Node {
 	return cardNode
 })
 
-func renderInspector(opts inspectorOpts) m.Node {
+type narrowInspModalProps struct {
+	open          bool
+	tabRow        m.Node
+	tab           string
+	setTab        func(string)
+	width         int
+	winW          int
+	winH          int
+	inputActive   bool
+	cancelActive  bool
+	onCancelInput func()
+	footer        m.Node
+	onClose       func()
+	onFocusID     func(string)
+	seqOutRef     *m.Ref[int64]
+	body          m.Node
+}
+
+var inspectorTabOrder = []string{"info", "tasks", "snaps", "procs", "widgets"}
+
+// narrowInspMetrics computes the outer max height, vertical body padding, and usable body
+// height for the narrow Inspector modal, matching uiModalComp scrim clearance and symmetric
+// 1-row vertical padding for winH >= 22 so switching tabs never jumps vertically.
+func narrowInspMetrics(winH int) (maxH, bodyPadY, maxBodyH int) {
+	maxH = 24
+	if winH > 0 {
+		if winH >= 32 {
+			maxH = max(10, winH-6)
+		} else {
+			maxH = max(8, winH-4)
+		}
+	}
+	bodyPadY = 1
+	if winH > 0 && winH < 22 {
+		bodyPadY = 0
+	}
+	// Outer border (2) + tab header and divider (2) + footer divider and hint (2) = 6 chrome rows.
+	maxBodyH = max(2, maxH-6-2*bodyPadY)
+	return maxH, bodyPadY, maxBodyH
+}
+
+// narrowInspModalComp renders the narrow Inspector drawer with the tab strip integrated
+// directly into the modal header to eliminate redundant double headers and keep scrim
+// margins consistent with uiModalComp.
+var narrowInspModalComp = m.Component(func(c *m.Ctx, p narrowInspModalProps) m.Node {
+	th := m.UseTheme(c)
+	seqRef := m.UseRef(c, int64(0))
+	// Allocate a strictly increasing portal z-index on open so same-frame handoffs
+	// and stacked prompts always layer in exact open order.
+	portalZ := m.UseMemo(c, func() int {
+		if !p.open {
+			return 900
+		}
+		return allocPortalZ()
+	}, p.open)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if !p.open {
+			return nil
+		}
+		enterUIModal()
+		mySeq := nextModalSeq.Add(1)
+		pushModalSeq(mySeq)
+		seqRef.Current = mySeq
+		if p.seqOutRef != nil {
+			p.seqOutRef.Current = mySeq
+		}
+		return func() {
+			leaveUIModal()
+			removeModalSeq(mySeq)
+			seqRef.Current = 0
+			if p.seqOutRef != nil && p.seqOutRef.Current == mySeq {
+				p.seqOutRef.Current = 0
+			}
+		}
+	}, p.open)
+	isTopModal := func() bool {
+		return isTopModalSeq(seqRef.Current)
+	}
+	stepTab := func(delta int) {
+		if p.setTab == nil {
+			return
+		}
+		idx := 0
+		for i, id := range inspectorTabOrder {
+			if id == p.tab {
+				idx = i
+				break
+			}
+		}
+		next := (idx + delta + len(inspectorTabOrder)) % len(inspectorTabOrder)
+		p.setTab(inspectorTabOrder[next])
+	}
+	handleModalKey := func(ev *m.KeyEvent) {
+		if !p.open || !isTopModal() || ev.PropagationStopped() || ev.DefaultPrevented() || ev.Mod != m.ModNone {
+			return
+		}
+		switch ev.Key {
+		case m.KeyEscape:
+			if (p.inputActive || p.cancelActive) && p.onCancelInput != nil {
+				ev.StopPropagation()
+				ev.PreventDefault()
+				p.onCancelInput()
+				return
+			}
+			if p.onClose != nil {
+				ev.StopPropagation()
+				ev.PreventDefault()
+				p.onClose()
+			}
+		case m.KeyLeft:
+			if p.inputActive {
+				return
+			}
+			ev.StopPropagation()
+			ev.PreventDefault()
+			stepTab(-1)
+		case m.KeyRight:
+			if p.inputActive {
+				return
+			}
+			ev.StopPropagation()
+			ev.PreventDefault()
+			stepTab(1)
+		case m.KeyRune:
+			if p.inputActive {
+				return
+			}
+			if ev.Rune >= '1' && ev.Rune <= '5' && p.setTab != nil {
+				ev.StopPropagation()
+				ev.PreventDefault()
+				p.setTab(inspectorTabOrder[int(ev.Rune-'1')])
+			}
+		}
+	}
+	m.UseKey(c, handleModalKey)
+	if !p.open {
+		return nil
+	}
+	w := clampDialogW(p.width, p.winW)
+	maxH, bodyPadY, _ := narrowInspMetrics(p.winH)
+	modalPadX := 3
+	if p.winW > 0 && p.winW < 100 {
+		modalPadX = 2
+	}
+	bg := th.BG
+	headerParts := []m.Node{p.tabRow}
+	if p.onClose != nil {
+		closeSt := m.NewStyle().Fixed().H(1).Row().Align(m.AlignCenter).BGColor(bg)
+		closeSt.MouseShape = m.MouseShapePointer
+		headerParts = append(headerParts, m.Box(m.Props{
+			ID:    "modal-close-Inspector",
+			Style: closeSt,
+			OnClick: func(ev *m.MouseEvent) {
+				ev.StopPropagation()
+				p.onClose()
+			},
+		}, m.Text("×", m.NewStyle().FGColor(th.FGSecondary).BGColor(bg).NoWrapText())))
+	}
+	headerRow := m.HStack(headerParts...).Gap(2).Style(
+		m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).
+			BGColor(bg).PadXY(modalPadX, 0).Fixed(),
+	)
+	headerBlock := m.VStack(headerRow, m.Divider()).Gap(0).Style(m.NewStyle().WPct(100).BGColor(bg).Fixed())
+	innerParts := []m.Node{headerBlock}
+	if p.body != nil {
+		innerParts = append(innerParts, m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().BGColor(bg).PadTRBL(bodyPadY, modalPadX, bodyPadY, modalPadX),
+		}, p.body))
+	}
+	if p.footer != nil {
+		footerPadded := m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).BGColor(bg).PadXY(modalPadX, 0),
+		}, p.footer)
+		innerParts = append(innerParts, m.VStack(m.Divider(), footerPadded).Gap(0).Style(m.NewStyle().WPct(100).BGColor(bg).Fixed()))
+	}
+	// Paint the opaque scrim-matched backdrop color on the rounded modal border frame so underlying
+	// filled buttons never bleed through translucent border cells and rounded corners show zero overhang.
+	frameBG, frameBorder := modalFrameColors(th)
+	card := m.Box(m.Props{
+		FocusTrap: true,
+		Style: m.NewStyle().W(w).MaxH(maxH).Fixed().Col().BGColor(frameBG).
+			WithBorder(m.BorderRounded).WithBorderColor(frameBorder),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			topBarFocused.Store(false)
+			if p.onFocusID != nil && ev != nil && ev.Target != nil {
+				p.onFocusID(ev.Target.ID())
+			}
+		},
+		OnClick: func(ev *m.MouseEvent) { ev.StopPropagation() },
+		OnKeyDownCapture: func(ev *m.KeyEvent) {
+			if h := portalChordHandler.Load(); h != nil && *h != nil {
+				(*h)(ev)
+			}
+		},
+		OnKeyDown: handleModalKey,
+	}, m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().GapAll(0).BGColor(bg),
+	}, innerParts...))
+
+	return m.Portal(portalZ, modalLayerCtx.Provider(true, m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).
+			BGColor(th.Backdrop).
+			Justify(m.JustifyCenter).Align(m.AlignCenter),
+		OnClick: func(ev *m.MouseEvent) {
+			ev.StopPropagation()
+			if p.onClose != nil {
+				p.onClose()
+			}
+		},
+	}, card)))
+})
+
+func renderInspector(opts inspectorOpts, winH int) (m.Node, bool) {
 	L := opts.layout
 	th := opts.theme
 	inspInnerW := max(16, L.InspectorW-1-L.PaneX-L.ScrollGap-1)
 	tabAvailW := max(16, L.InspectorW-1-2*L.PaneX)
 	topPad := max(1, L.PaneY)
-	tabRow, content, emptyNode := buildInspectorContent(opts, tabAvailW, inspInnerW)
+	tabRow, content, emptyNode, estH, _ := buildInspectorContent(opts, tabAvailW, inspInnerW)
 
-	if emptyNode != nil {
+	var onInspFocusCapture func(*m.FocusEvent)
+	var onInspBlurCapture func(*m.FocusEvent)
+	if opts.onPaneFocus != nil {
+		onInspFocusCapture = func(ev *m.FocusEvent) {
+			tid := ""
+			if ev != nil && ev.Target != nil {
+				tid = ev.Target.ID()
+			}
+			opts.onPaneFocus(true, tid)
+		}
+		onInspBlurCapture = func(ev *m.FocusEvent) {
+			if ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+				opts.onPaneFocus(false, "")
+			}
+		}
+	}
+
+	inspAvailH := 20
+	if winH > 0 {
+		inspAvailH = max(1, winH-6-topPad-L.PaneY)
+	}
+	overflows := estH > inspAvailH
+	if emptyNode != nil && !overflows {
 		// Skip ScrollView wrapper for static empty message to avoid stray scrollbar artifacts.
 		return m.Box(m.Props{
 			Key: "chat-insp",
 			Style: m.NewStyle().W(L.InspectorW).Fixed().HPct(100).Col().
 				WithBorder(m.BorderSingle, m.BorderLeft).WithBorderColor(th.Border),
+			OnFocusCapture: onInspFocusCapture,
+			OnBlurCapture:  onInspBlurCapture,
 		},
 			paneHeader(L, th, tabRow, nil),
-			m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).Col().PadTRBL(topPad, L.PaneX, L.PaneY, L.PaneX)}, emptyNode),
-		)
+			m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().PadTRBL(topPad, L.PaneX, L.PaneY, L.PaneX).Clip()}, emptyNode),
+		), false
+	}
+
+	var bodyNode m.Node
+	if !overflows {
+		// Render static content inside a plain non-focusable box so non-scrolling tabs do not add a phantom Tab stop.
+		bodyNode = m.VStack(content...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.PaneX, 0, 0))
+	} else {
+		scrollID := "insp-scroll-" + opts.tab
+		scrollScope := inspScrollScopeKey(opts.tab, opts.profileSwitchSeq, opts.active.ID)
+		opts.focusTracker.seen(scrollID)
+		var scrollInner m.Node
+		if emptyNode != nil {
+			scrollInner = m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)}, emptyNode)
+		} else {
+			scrollInner = m.VStack(content...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))
+		}
+		scrollNode := m.ScrollView(m.ScrollViewProps{
+			ID:        scrollID,
+			Focusable: true,
+			Style:     m.NewStyle().WPct(100).Grow(1),
+		}, scrollInner).Key("insp-scroll-" + scrollScope)
+		if opts.onScrollFocus != nil {
+			bodyNode = m.Box(m.Props{
+				Key:   "insp-scroll-wrap-" + scrollScope,
+				Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					opts.onScrollFocus(ev != nil && ev.Target != nil && ev.Target.ID() == scrollID)
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == scrollID {
+						opts.onScrollFocus(false)
+					}
+				},
+			}, scrollNode)
+		} else {
+			bodyNode = scrollNode
+		}
 	}
 
 	return m.Box(m.Props{
 		Key: "chat-insp",
 		Style: m.NewStyle().W(L.InspectorW).Fixed().HPct(100).Col().
 			WithBorder(m.BorderSingle, m.BorderLeft).WithBorderColor(th.Border),
+		OnFocusCapture: onInspFocusCapture,
+		OnBlurCapture:  onInspBlurCapture,
 	},
 		paneHeader(L, th, tabRow, nil),
-		m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).Col().PadTRBL(topPad, 0, L.PaneY, L.PaneX)},
-			m.ScrollView(m.ScrollViewProps{
-				ID:        "insp-scroll-" + opts.tab,
-				Focusable: true,
-				Style:     m.NewStyle().WPct(100).Grow(1),
-			}, m.VStack(content...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))),
+		m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().PadTRBL(topPad, 0, L.PaneY, L.PaneX).Clip()},
+			bodyNode,
 		),
-	)
+	), overflows
 }
 
-func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRow m.Node, content []m.Node, emptyNode m.Node) {
+func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRow m.Node, content []m.Node, emptyNode m.Node, estH int, hasBodyActions bool) {
 	L := opts.layout
 	th := opts.theme
 	active := opts.active
@@ -4986,6 +9002,15 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 	tab := opts.tab
 	setTab := opts.setTab
 	app := opts.app
+	resolveProfile := func(reqSwitchSeq uint64) string {
+		if opts.profile != "" {
+			return opts.profile
+		}
+		if curLink := app.Link.Get(); curLink.ProfileSwitchSeq == reqSwitchSeq {
+			return curLink.Profile
+		}
+		return ""
+	}
 	labelW := 9 // Width of "Directory".
 
 	todoCount := 0
@@ -5006,7 +9031,13 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 	tabBtns := make([]m.Node, 0, len(tabs))
 	for _, t := range tabs {
 		tb := t
-		tabBtns = append(tabBtns, flushTabBtn("insp-"+tb.id, tb.lbl, tab == tb.id, false, func() { setTab(tb.id) }))
+		opts.focusTracker.seen("insp-" + tb.id)
+		tabBtns = append(tabBtns, flushTabBtn("insp-"+tb.id, tb.lbl, tab == tb.id, false, func() {
+			setTab(tb.id)
+			if opts.docked && opts.onActionDone != nil {
+				opts.onActionDone()
+			}
+		}))
 	}
 	tabGap := 2
 	if tabsWidth(tabs, 2) > tabAvailW {
@@ -5017,9 +9048,28 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 
 	switch tab {
 	case "tasks":
+		// Unify empty Tasks focus behavior with Snaps and Procs when all sections are empty.
+		hasGoal := goal != nil && strings.TrimSpace(goal.GetText()) != ""
+		autos := active.Control.GetAutomations()
+		todos := active.Todos.GetTodos()
+		if !hasGoal && len(autos) == 0 && len(todos) == 0 && len(active.Subagents) == 0 && !subagentsPaused {
+			emptyNode = m.VStack(
+				m.VStack(
+					microLabel(th, "Checklist"),
+					m.Text("No tasks", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+				).Gap(0).Style(m.NewStyle().WPct(100)),
+				m.VStack(
+					microLabel(th, "Subagents"),
+					m.Text("No subagents", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+				).Gap(0).Style(m.NewStyle().WPct(100)),
+			).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))
+			estH = 2 + wrappedLines("No tasks", inspInnerW) + wrappedLines("No subagents", inspInnerW) + L.GapBlock
+			break
+		}
+
 		// Standing goal and wait barrier from SessionControl (falling back to State.Goal).
 		wait := active.Control.GetWait()
-		if goal != nil && goal.GetText() != "" {
+		if hasGoal {
 			gCol := th.Primary
 			switch goal.GetStatus() {
 			case "done":
@@ -5033,15 +9083,19 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 			if goal.GetMaxTurns() > 0 {
 				goalMeta = fmt.Sprintf("%s · %d/%d turns", goalMeta, goal.GetTurnsUsed(), goal.GetMaxTurns())
 			}
+			goalText := state.CleanText(goal.GetText())
+			goalH := 1 + wrappedLines(goalText, inspInnerW)
 			goalRows := []m.Node{
 				m.HStack(
 					microLabel(th, "Goal"),
 					statusTag(th, goalMeta, gCol),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
-				m.Text(state.CleanText(goal.GetText()), m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)).Key("insp-goal-hdr"),
+				keyedNode("insp-goal-text", m.Text(goalText, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord))),
 			}
 			if pr := state.CleanText(goal.GetPausedReason()); pr != "" {
-				goalRows = append(goalRows, m.Text("Paused: "+pr, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
+				prLine := "Paused: " + pr
+				goalRows = append(goalRows, keyedNode("insp-goal-paused", m.Text(prLine, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord))))
+				goalH += wrappedLines(prLine, inspInnerW)
 			}
 			waitingText := ""
 			if wait != nil {
@@ -5057,19 +9111,42 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 				waitingText = w
 			}
 			if waitingText != "" {
-				goalRows = append(goalRows, m.Text("Waiting: "+waitingText, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
+				waitLine := "Waiting: " + waitingText
+				goalRows = append(goalRows, keyedNode("insp-goal-wait", m.Text(waitLine, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord))))
+				goalH += wrappedLines(waitLine, inspInnerW)
 			}
 			if active.ID != "" {
 				sid := active.ID
-				runGoalRPC := func(title string, fn func(context.Context, agentv1connect.AgentServiceClient) (string, error)) {
+				reqSwitchSeq := opts.profileSwitchSeq
+				runGoalRPC := func(title string, fn func(context.Context, agentv1connect.AgentServiceClient, string) (string, error)) {
+					tokSeq, startRollbackSeq, ok := app.ProfileSwitchToken()
+					if !ok || tokSeq != reqSwitchSeq {
+						return
+					}
+					reqProfile := resolveProfile(reqSwitchSeq)
+					if opts.onActionDone != nil {
+						opts.onActionDone()
+					}
 					cli := app.Client()
 					if cli == nil {
+						if app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							app.Notify("error", title, "Not connected to server.")
+						}
+						return
+					}
+					if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 						return
 					}
 					go func() {
+						if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							return
+						}
 						ctx, cancel := context.WithTimeout(app.Context(), 10*time.Second)
 						defer cancel()
-						said, err := fn(ctx, agentv1connect.NewAgentServiceClient(cli.Conn()))
+						said, err := fn(ctx, agentv1connect.NewAgentServiceClient(cli.Conn()), reqProfile)
+						if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							return
+						}
 						if err != nil {
 							app.Notify("error", title, state.ErrorMessage(err))
 							return
@@ -5080,53 +9157,64 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 					}()
 				}
 				var gBtns []m.Node
+				var gBtnWidths []int
 				switch strings.ToLower(goal.GetStatus()) {
 				case "paused":
-					gBtns = append(gBtns, uiBtn("goal-resume", "Resume", m.ButtonFlat, m.RolePrimary, false, func() {
-						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient) (string, error) {
-							resp, err := svc.ResumeGoal(ctx, &agentv1.ResumeGoalRequest{SessionId: sid})
+					opts.focusTracker.seen("goal-resume")
+					gBtns = append(gBtns, keyedNode("goal-resume", uiBtn("goal-resume", "Resume", m.ButtonFlat, m.RolePrimary, false, func() {
+						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient, reqProfile string) (string, error) {
+							resp, err := svc.ResumeGoal(ctx, &agentv1.ResumeGoalRequest{SessionId: sid, Profile: reqProfile})
 							return resp.GetSaid(), err
 						})
-					}))
+					})))
+					gBtnWidths = append(gBtnWidths, m.StringWidth("Resume")+4)
 				case "active", "":
-					gBtns = append(gBtns, uiBtn("goal-pause", "Pause", m.ButtonFlat, m.RoleWarning, false, func() {
-						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient) (string, error) {
-							resp, err := svc.PauseGoal(ctx, &agentv1.PauseGoalRequest{SessionId: sid})
+					opts.focusTracker.seen("goal-pause")
+					gBtns = append(gBtns, keyedNode("goal-pause", uiBtn("goal-pause", "Pause", m.ButtonFlat, m.RoleWarning, false, func() {
+						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient, reqProfile string) (string, error) {
+							resp, err := svc.PauseGoal(ctx, &agentv1.PauseGoalRequest{SessionId: sid, Profile: reqProfile})
 							return resp.GetSaid(), err
 						})
-					}))
+					})))
+					gBtnWidths = append(gBtnWidths, m.StringWidth("Pause")+4)
 				}
 				if waitingText != "" {
-					gBtns = append(gBtns, uiBtn("goal-unwait", "Unwait", m.ButtonFlat, m.RolePrimary, false, func() {
-						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient) (string, error) {
-							resp, err := svc.UnwaitGoal(ctx, &agentv1.UnwaitGoalRequest{SessionId: sid})
+					opts.focusTracker.seen("goal-unwait")
+					gBtns = append(gBtns, keyedNode("goal-unwait", uiBtn("goal-unwait", "Unwait", m.ButtonFlat, m.RolePrimary, false, func() {
+						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient, reqProfile string) (string, error) {
+							resp, err := svc.UnwaitGoal(ctx, &agentv1.UnwaitGoalRequest{SessionId: sid, Profile: reqProfile})
 							return resp.GetSaid(), err
 						})
-					}))
+					})))
+					gBtnWidths = append(gBtnWidths, m.StringWidth("Unwait")+4)
 				}
 				if !strings.EqualFold(goal.GetStatus(), "cleared") {
-					gBtns = append(gBtns, uiBtn("goal-clear", "Clear", m.ButtonText, m.RoleDanger, false, func() {
-						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient) (string, error) {
-							resp, err := svc.ClearGoal(ctx, &agentv1.ClearGoalRequest{SessionId: sid})
+					opts.focusTracker.seen("goal-clear")
+					gBtns = append(gBtns, keyedNode("goal-clear", uiBtn("goal-clear", "Clear", m.ButtonText, m.RoleDanger, false, func() {
+						runGoalRPC("Goal", func(ctx context.Context, svc agentv1connect.AgentServiceClient, reqProfile string) (string, error) {
+							resp, err := svc.ClearGoal(ctx, &agentv1.ClearGoalRequest{SessionId: sid, Profile: reqProfile})
 							return resp.GetSaid(), err
 						})
-					}))
+					})))
+					gBtnWidths = append(gBtnWidths, m.StringWidth("Clear"))
 				}
 				if len(gBtns) > 0 {
-					goalRows = append(goalRows, m.HStack(gBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapInline, 0).WrapItems()))
+					hasBodyActions = true
+					goalRows = append(goalRows, keyedNode("insp-goal-btns", wrapActionRow(L, gBtns...)))
+					goalH += estimateWrapRows(gBtnWidths, inspInnerW, L.GapInline, L.GapWrapY)
 				}
 			}
-			content = append(content, m.VStack(goalRows...).Gap(0).Style(m.NewStyle().WPct(100)))
+			content = append(content, m.VStack(goalRows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("insp-tasks-goal"))
+			estH += goalH
 		}
 
 		// Session automations (loops / heartbeats) from SessionControl.
-		if autos := active.Control.GetAutomations(); len(autos) > 0 {
-			autoRows := []m.Node{
-				m.HStack(
-					microLabel(th, "Automations"),
-					m.Text(fmt.Sprintf("%d", len(autos)), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
-			}
+		if len(autos) > 0 {
+			autoHdr := m.HStack(
+				microLabel(th, "Automations"),
+				m.Text(fmt.Sprintf("%d", len(autos)), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter))
+			var autoItems []m.Node
 			ctrlRev := active.Control.GetRevision()
 			for ai, au := range autos {
 				if au == nil {
@@ -5150,18 +9238,22 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 				} else if au.GetRuns() > 0 {
 					aMeta += fmt.Sprintf(" · %d runs", au.GetRuns())
 				}
+				autoH := 1
 				itemRows := []m.Node{
 					m.HStack(
 						m.Text(capitalizeASCII(aKind), m.NewStyle().FGColor(th.FG).Bold().NoWrapText().Fixed()),
 						statusTag(th, aMeta, aCol),
-					).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
+					).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)).Key("auto-hdr"),
 				}
 				if prompt := state.CleanText(au.GetPrompt()); prompt != "" {
-					itemRows = append(itemRows, m.Text(oneLine(prompt, max(16, inspInnerW*2)), m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+					promptText := oneLine(prompt, max(16, inspInnerW*2))
+					itemRows = append(itemRows, keyedNode("auto-prompt", m.Text(promptText, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))))
+					autoH += wrappedLines(promptText, inspInnerW)
 				}
 				if active.ID != "" && len(au.GetActions()) > 0 {
 					sid := active.ID
 					var aBtns []m.Node
+					var aBtnWidths []int
 					for _, act := range au.GetActions() {
 						actName := strings.TrimSpace(act)
 						if actName == "" {
@@ -5177,19 +9269,44 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 							role = m.RolePrimary
 						}
 						actionKey := aKind + "." + actName
-						aBtns = append(aBtns, flushTextBtn(fmt.Sprintf("auto-%d-%s", ai, actName), capitalizeASCII(actName), roleColor(th, role), func() {
+						btnLbl := capitalizeASCII(actName)
+						autoBtnID := fmt.Sprintf("auto-%d-%s", ai, actName)
+						opts.focusTracker.seen(autoBtnID)
+						aBtns = append(aBtns, keyedNode(autoBtnID, flushTextBtn(autoBtnID, btnLbl, roleColor(th, role), func() {
+							reqSwitchSeq := opts.profileSwitchSeq
+							tokSeq, startRollbackSeq, ok := app.ProfileSwitchToken()
+							if !ok || tokSeq != reqSwitchSeq {
+								return
+							}
+							reqProfile := resolveProfile(reqSwitchSeq)
+							if opts.onActionDone != nil {
+								opts.onActionDone()
+							}
 							cli := app.Client()
 							if cli == nil {
+								if app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									app.Notify("error", "Automation", "Not connected to server.")
+								}
+								return
+							}
+							if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 								return
 							}
 							go func() {
+								if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									return
+								}
 								ctx, cancel := context.WithTimeout(app.Context(), 10*time.Second)
 								defer cancel()
 								resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).Control(ctx, &agentv1.ControlRequest{
 									SessionId:        sid,
+									Profile:          reqProfile,
 									Action:           actionKey,
 									ExpectedRevision: ctrlRev,
 								})
+								if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									return
+								}
 								if err != nil {
 									app.Notify("error", "Automation", state.ErrorMessage(err))
 									return
@@ -5198,20 +9315,24 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 									app.Notify("info", "Automation", state.CleanText(resp.GetSaid()))
 								}
 							}()
-						}))
+						})))
+						aBtnWidths = append(aBtnWidths, m.StringWidth(btnLbl))
 					}
 					if len(aBtns) > 0 {
-						itemRows = append(itemRows, m.HStack(aBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapCol, 0).WrapItems()))
+						hasBodyActions = true
+						itemRows = append(itemRows, m.HStack(aBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapCol, 0).WrapItems()).Key(fmt.Sprintf("auto-btns-%d-%s", ai, aKind)))
+						autoH += estimateWrapRows(aBtnWidths, inspInnerW, L.GapCol, 0)
 					}
 				}
-				autoRows = append(autoRows, keyedNode(fmt.Sprintf("auto-%d-%s", ai, aKind), m.VStack(itemRows...).Gap(0)))
+				autoItems = append(autoItems, keyedNode(fmt.Sprintf("auto-%d-%s", ai, aKind), m.VStack(itemRows...).Gap(0)))
+				estH += autoH
 			}
-			content = append(content, m.VStack(autoRows...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)))
+			content = append(content, m.VStack(autoHdr, m.VStack(autoItems...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))).Gap(0).Style(m.NewStyle().WPct(100)).Key("insp-tasks-autos"))
+			estH += 1 + max(0, len(autoItems)-1)*L.GapBlock
 		}
 
 		// Todo checklist section.
 		var todoRows []m.Node
-		todos := active.Todos.GetTodos()
 		if len(todos) > 0 {
 			doneCount := 0
 			for _, td := range todos {
@@ -5223,6 +9344,7 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 				microLabel(th, "Checklist"),
 				m.Text(fmt.Sprintf("%d/%d", doneCount, len(todos)), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
 			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)))
+			estH++
 			for i, td := range todos {
 				mark, col := "◦", th.FGSecondary
 				bold := false
@@ -5239,58 +9361,61 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 				if bold {
 					txtSt = txtSt.Bold()
 				}
-				row := m.Text(mark+" "+state.CleanText(td.GetContent()), txtSt)
+				txt := mark + " " + state.CleanText(td.GetContent())
+				row := m.Text(txt, txtSt)
+				rowW := inspInnerW
 				if td.GetParent() != "" {
 					row = m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, 2)}, row)
+					rowW = max(10, inspInnerW-2)
 				}
 				todoRows = append(todoRows, keyedNode(fmt.Sprintf("td-%d", i), row))
+				estH += wrappedLines(txt, rowW)
 			}
 		} else {
 			todoRows = append(todoRows,
 				microLabel(th, "Checklist"),
 				m.Text("No tasks", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
 			)
+			estH += 2
 		}
-		content = append(content, m.VStack(todoRows...).Gap(0).Style(m.NewStyle().WPct(100)))
+		content = append(content, m.VStack(todoRows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("insp-tasks-todos"))
 
-		// Subagents section with Pause / Resume Spawning and per-subagent Tail, Steer, Interrupt.
-		var saRows []m.Node
-		saHdrRight := m.Node(nil)
-		if active.ID != "" {
-			pauseLbl := "Pause Spawning"
-			pauseRole := m.RoleWarning
+		// Subagents section with inline Pause / Resume toggle and per-subagent Tail, Steer, Interrupt.
+		saHdrLeftParts := []m.Node{microLabel(th, "Subagents")}
+		if subagentsPaused {
+			saHdrLeftParts = append(saHdrLeftParts, statusTag(th, "Paused", th.Warning))
+		} else if len(active.Subagents) > 0 {
+			saHdrLeftParts = append(saHdrLeftParts, m.Text(fmt.Sprintf("%d", len(active.Subagents)), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
+		}
+		var saHdr m.Node = m.HStack(saHdrLeftParts...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter))
+		if active.ID != "" && (len(active.Subagents) > 0 || subagentsPaused) {
+			hasBodyActions = true
+			pauseLbl := "Pause"
+			pauseFG := th.Warning
 			if subagentsPaused {
-				pauseLbl = "Resume Spawning"
-				pauseRole = m.RolePrimary
+				pauseLbl = "Resume"
+				pauseFG = th.Primary
 			}
-			saHdrRight = uiBtn("subagent-pause-btn", pauseLbl, m.ButtonFlat, pauseRole, false, func() {
-				onTogglePause(!subagentsPaused)
-			})
+			opts.focusTracker.seen("subagent-pause-btn")
+			saHdr = m.HStack(
+				m.HStack(saHdrLeftParts...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).MinW(0)),
+				flushTextBtn("subagent-pause-btn", pauseLbl, pauseFG, func() {
+					onTogglePause(!subagentsPaused)
+					if opts.onActionDone != nil {
+						opts.onActionDone()
+					}
+				}),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter))
 		}
-		if saHdrRight != nil {
-			saRows = append(saRows, m.VStack(
-				m.HStack(
-					microLabel(th, "Subagents"),
-					func() m.Node {
-						if subagentsPaused {
-							return statusTag(th, "Paused", th.Warning)
-						}
-						if len(active.Subagents) > 0 {
-							return m.Text(fmt.Sprintf("%d", len(active.Subagents)), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed())
-						}
-						return nil
-					}(),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
-				saHdrRight,
-			).Gap(0).Style(m.NewStyle().WPct(100)))
-		} else {
-			saRows = append(saRows, microLabel(th, "Subagents"))
-		}
+		estH++
 
+		var saBody m.Node
 		if len(active.Subagents) == 0 {
-			saRows = append(saRows, m.Text("No subagents", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+			saBody = m.Text("No subagents", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))
+			estH++
 		} else {
-			for i, sa := range active.Subagents {
+			var saItems []m.Node
+			for _, sa := range active.Subagents {
 				if sa == nil {
 					continue
 				}
@@ -5315,6 +9440,7 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 					m.Text(oneLine(name, max(10, inspInnerW-10)), m.NewStyle().FGColor(th.FG).Bold().Grow(1).MinW(0).Truncate()),
 					m.Text(stName, m.NewStyle().FGColor(stCol).NoWrapText().Fixed()),
 				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+				estH++
 
 				var metaParts []string
 				if sa.GetModel() != "" {
@@ -5328,19 +9454,26 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 				}
 				if len(metaParts) > 0 {
 					itemNodes = append(itemNodes, m.Text(strings.Join(metaParts, " · "), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()))
+					estH++
 				}
-				if detail := cmp.Or(state.CleanText(sa.GetFailureWords()), state.CleanText(sa.GetSummary()), state.CleanText(sa.GetText())); detail != "" {
+				indent := min(max(0, int(sa.GetDepth())), 3) * 2
+				saInnerW := max(10, inspInnerW-indent)
+				failWords := state.CleanCLIGuidance(sa.GetFailureWords())
+				if detail := cmp.Or(failWords, state.CleanText(sa.GetSummary()), state.CleanText(sa.GetText())); detail != "" {
 					detCol := th.FGSecondary
-					if sa.GetFailureWords() != "" {
+					if failWords != "" {
 						detCol = th.Error
 					}
-					itemNodes = append(itemNodes, m.Text(oneLine(detail, max(16, inspInnerW*2)), m.NewStyle().FGColor(detCol).WrapMode(m.WrapWord)))
+					detText := oneLine(detail, max(16, inspInnerW*2))
+					itemNodes = append(itemNodes, m.Text(detText, m.NewStyle().FGColor(detCol).WrapMode(m.WrapWord)))
+					estH += wrappedLines(detText, saInnerW)
 				} else if sa.GetTool() != "" {
 					toolLine := state.CleanText(sa.GetTool())
 					if prev := state.CleanText(sa.GetPreview()); prev != "" {
 						toolLine += ": " + oneLine(prev, max(10, inspInnerW-m.StringWidth(toolLine)-2))
 					}
 					itemNodes = append(itemNodes, m.Text(toolLine, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()))
+					estH++
 				}
 				tail := sa.GetOutputTail()
 				if len(tail) > 0 {
@@ -5358,16 +9491,40 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 							tCol = th.Error
 						}
 						itemNodes = append(itemNodes, m.Text("  "+tLine, m.NewStyle().FGColor(tCol).NoWrapText().Truncate()))
+						estH++
 					}
 				}
+				var cancelSteerKey func(*m.KeyEvent)
 				if active.ID != "" && saID != "" {
 					sid := active.ID
 					saLabel := name
+					steeringThis := saActive && opts.steerSubID == saID && opts.setSteerSubText != nil
+					if steeringThis {
+						cancelSteerKey = func(ev *m.KeyEvent) {
+							if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+								ev.StopPropagation()
+								ev.PreventDefault()
+								if opts.setSteerSubID != nil {
+									opts.setSteerSubID("")
+								}
+								opts.setSteerSubText("")
+								if opts.setSteerFocused != nil {
+									opts.setSteerFocused(false)
+								}
+								if opts.onActionDone != nil {
+									opts.onActionDone()
+								}
+							}
+						}
+					}
 					var saBtns []m.Node
+					var saBtnWidths []int
 					if opts.onOpenTail != nil {
+						opts.focusTracker.seen("sa-tail-" + saID)
 						saBtns = append(saBtns, flushTextBtn("sa-tail-"+saID, "Tail", th.FGSecondary, func() {
 							opts.onOpenTail(saID, saLabel)
 						}))
+						saBtnWidths = append(saBtnWidths, m.StringWidth("Tail"))
 					}
 					if saActive {
 						if opts.setSteerSubID != nil {
@@ -5375,11 +9532,15 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 							if opts.steerSubID == saID {
 								steerLbl = "Cancel"
 							}
+							opts.focusTracker.seen("sa-steer-btn-" + saID)
 							saBtns = append(saBtns, flushTextBtn("sa-steer-btn-"+saID, steerLbl, th.Primary, func() {
 								if opts.steerSubID == saID {
 									opts.setSteerSubID("")
 									if opts.setSteerSubText != nil {
 										opts.setSteerSubText("")
+									}
+									if opts.onActionDone != nil {
+										opts.onActionDone()
 									}
 								} else {
 									opts.setSteerSubID(saID)
@@ -5388,19 +9549,43 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 									}
 								}
 							}))
+							saBtnWidths = append(saBtnWidths, m.StringWidth(steerLbl))
 						}
+						opts.focusTracker.seen("sa-int-" + saID)
 						saBtns = append(saBtns, flushTextBtn("sa-int-"+saID, "Interrupt", th.Error, func() {
+							reqSwitchSeq := opts.profileSwitchSeq
+							tokSeq, startRollbackSeq, ok := app.ProfileSwitchToken()
+							if !ok || tokSeq != reqSwitchSeq {
+								return
+							}
+							reqProfile := resolveProfile(reqSwitchSeq)
+							if opts.onActionDone != nil {
+								opts.onActionDone()
+							}
 							cli := app.Client()
 							if cli == nil {
+								if app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									app.Notify("error", "Subagent", "Not connected to server.")
+								}
+								return
+							}
+							if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
 								return
 							}
 							go func() {
+								if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									return
+								}
 								ctx, cancel := context.WithTimeout(app.Context(), 10*time.Second)
 								defer cancel()
 								resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).Interrupt(ctx, &agentv1.InterruptRequest{
 									SessionId:  sid,
 									SubagentId: saID,
+									Profile:    reqProfile,
 								})
+								if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									return
+								}
 								if err != nil {
 									app.Notify("error", "Subagent", state.ErrorMessage(err))
 									return
@@ -5412,31 +9597,57 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 								}
 							}()
 						}))
+						saBtnWidths = append(saBtnWidths, m.StringWidth("Interrupt"))
 					}
 					if len(saBtns) > 0 {
-						itemNodes = append(itemNodes, m.HStack(saBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapCol, 0).WrapItems()))
+						hasBodyActions = true
+						itemNodes = append(itemNodes, m.HStack(saBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapCol, 0).WrapItems()).Key("sa-btns-"+saID))
+						estH += estimateWrapRows(saBtnWidths, saInnerW, L.GapCol, 0)
 					}
-					if saActive && opts.steerSubID == saID && opts.setSteerSubText != nil {
+					if steeringThis {
+						hasBodyActions = true
 						curText := opts.steerSubText
 						submitSteer := func(val string) {
+							reqSwitchSeq := opts.profileSwitchSeq
 							trimmed := strings.TrimSpace(val)
 							if trimmed == "" {
 								return
 							}
-							opts.setSteerSubID("")
-							opts.setSteerSubText("")
-							cli := app.Client()
-							if cli == nil {
+							tokSeq, startRollbackSeq, ok := app.ProfileSwitchToken()
+							if !ok || tokSeq != reqSwitchSeq {
 								return
 							}
+							reqProfile := resolveProfile(reqSwitchSeq)
+							cli := app.Client()
+							if cli == nil {
+								if app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									app.Notify("error", "Steer", "Not connected to server.")
+								}
+								return
+							}
+							if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+								return
+							}
+							opts.setSteerSubID("")
+							opts.setSteerSubText("")
+							if opts.onActionDone != nil {
+								opts.onActionDone()
+							}
 							go func() {
+								if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									return
+								}
 								ctx, cancel := context.WithTimeout(app.Context(), 10*time.Second)
 								defer cancel()
 								resp, err := agentv1connect.NewAgentServiceClient(cli.Conn()).Steer(ctx, &agentv1.SteerRequest{
 									SessionId:  sid,
 									SubagentId: saID,
 									Text:       trimmed,
+									Profile:    reqProfile,
 								})
+								if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+									return
+								}
 								if err != nil {
 									app.Notify("error", "Steer", state.ErrorMessage(err))
 									return
@@ -5448,182 +9659,332 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 								app.Notify("info", "Subagent", "Steering message sent.")
 							}()
 						}
-						itemNodes = append(itemNodes, m.HStack(
-							m.Input(m.InputProps{
+						opts.focusTracker.seen("sa-steer-in-" + saID)
+						steerSendDisabled := strings.TrimSpace(curText) == ""
+						if !steerSendDisabled {
+							opts.focusTracker.seen("sa-steer-go-" + saID)
+						}
+						itemNodes = append(itemNodes, m.Box(m.Props{
+							Key:       "sa-steer-box-" + saID,
+							Style:     m.NewStyle().WPct(100),
+							OnKeyDown: cancelSteerKey,
+						}, m.HStack(
+							m.Box(m.Props{
+								Style: m.NewStyle().Grow(1).MinW(0).H(1),
+								OnFocusCapture: func(*m.FocusEvent) {
+									if opts.setSteerFocused != nil {
+										opts.setSteerFocused(true)
+									}
+								},
+								OnBlurCapture: func(*m.FocusEvent) {
+									if opts.setSteerFocused != nil {
+										opts.setSteerFocused(false)
+									}
+								},
+							}, m.Input(m.InputProps{
 								ID:          "sa-steer-in-" + saID,
 								Value:       &curText,
 								Placeholder: "Steer subagent…",
-								AutoFocus:   true,
 								Rounded:     m.RadiusNone,
 								OnChange:    opts.setSteerSubText,
 								OnSubmit:    submitSteer,
-								Style:       formInputStyle(th).Grow(1).MinW(0),
-							}),
-							flushTextBtn("sa-steer-go-"+saID, "Send", th.Primary, func() { submitSteer(curText) }),
-						).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+								Style:       formInputStyle(th).WPct(100),
+							})),
+							uiBtn("sa-steer-go-"+saID, "Send", m.ButtonText, m.RolePrimary, steerSendDisabled, func() { submitSteer(curText) }),
+						).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))))
+						estH++
 					}
 				}
-				indent := min(max(0, int(sa.GetDepth())), 3) * 2
-				saRows = append(saRows, keyedNode(
-					fmt.Sprintf("sa-%d-%s", i, saID),
-					m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, indent)}, m.VStack(itemNodes...).Gap(0)),
+				saItems = append(saItems, keyedNode(
+					"sa-"+saID,
+					m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, indent), OnKeyDown: cancelSteerKey}, m.VStack(itemNodes...).Gap(0)),
 				))
 			}
+			saBody = m.VStack(saItems...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))
+			estH += max(0, len(saItems)-1) * L.GapBlock
 		}
-		content = append(content, m.VStack(saRows...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)))
+		content = append(content, m.VStack(saHdr, saBody).Gap(0).Style(m.NewStyle().WPct(100)).Key("insp-tasks-subagents"))
+		estH += max(0, len(content)-1) * L.GapBlock
 
 	case "snaps":
 		if len(checkpoints) == 0 {
-			content = append(content, m.Text("No checkpoints", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
-		}
-		for _, cp := range checkpoints {
-			if cp == nil {
-				continue
+			const emptySnapsMsg = "No checkpoints yet. Created automatically before edits."
+			emptyNode = m.VStack(
+				microLabel(th, "Checkpoints"),
+				m.Text(emptySnapsMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+			).Gap(0).Style(m.NewStyle().WPct(100))
+			estH = 1 + wrappedLines(emptySnapsMsg, inspInnerW)
+		} else {
+			var cpRows []m.Node
+			for _, cp := range checkpoints {
+				if cp == nil {
+					continue
+				}
+				hash := cp.GetHash()
+				short := cmp.Or(cp.GetShort(), hash)
+				reason := state.CleanText(cp.GetReason())
+				reasonW := max(8, inspInnerW-m.StringWidth(short)-10)
+				var actionNode m.Node
+				switch {
+				case restoringHash == hash:
+					actionNode = m.Spinner(m.SpinnerProps{Label: "Restoring", Role: m.RoleWarning})
+				case restoringHash != "":
+					actionNode = m.Text("Restore", m.NewStyle().FGColor(th.FGDisabled).NoWrapText().Fixed())
+				default:
+					hasBodyActions = true
+					opts.focusTracker.seen("cp-" + hash)
+					actionNode = flushTextBtn("cp-"+hash, "Restore", th.Warning, func() {
+						if !app.CheckProfileSeq(opts.profileSwitchSeq) {
+							return
+						}
+						if onRequestRestore != nil {
+							onRequestRestore(hash, short, reason)
+						}
+					})
+				}
+				cpRows = append(cpRows, m.HStack(
+					m.Text(fmt.Sprintf("%s %s", short, m.Truncate(oneLine(reason, 0), reasonW, "…")), m.NewStyle().Grow(1).MinW(0).NoWrapText().Truncate()),
+					actionNode,
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("cp-row-"+hash))
 			}
-			hash := cp.GetHash()
-			short := cmp.Or(cp.GetShort(), hash)
-			reason := state.CleanText(cp.GetReason())
-			reasonW := max(8, inspInnerW-m.StringWidth(short)-10)
-			var actionNode m.Node
-			switch {
-			case restoringHash == hash:
-				actionNode = m.Spinner(m.SpinnerProps{Label: "Restoring", Role: m.RoleWarning})
-			case restoringHash != "":
-				actionNode = m.Text("Restore", m.NewStyle().FGColor(th.FGDisabled).NoWrapText().Fixed())
-			default:
-				actionNode = flushTextBtn("cp-"+hash, "Restore", th.Warning, func() {
-					if onRequestRestore != nil {
-						onRequestRestore(hash, short, reason)
-					}
-				})
-			}
-			content = append(content, m.HStack(
-				m.Text(fmt.Sprintf("%s %s", short, m.Truncate(reason, reasonW, "…")), m.NewStyle().Grow(1).MinW(0).Truncate()),
-				actionNode,
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("cp-row-"+hash))
+			content = append(content, m.VStack(
+				microLabel(th, "Checkpoints"),
+				m.VStack(cpRows...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)),
+			).Gap(0).Style(m.NewStyle().WPct(100)))
+			estH = 1 + len(cpRows) + max(0, len(cpRows)-1)*L.GapBlock
 		}
 
 	case "procs":
 		if len(procs) == 0 {
-			content = append(content, m.Text("No background processes", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
-		}
-		for _, pr := range procs {
-			if pr == nil {
-				continue
-			}
-			pid := pr.GetId()
-			running := strings.EqualFold(pr.GetStatus(), "running")
-			cmdMaxW := max(10, inspInnerW)
-			if running {
-				cmdMaxW = max(10, inspInnerW-7)
-			}
-			hdrParts := []m.Node{
-				m.Text(m.Truncate(state.CleanText(pr.GetCommand()), cmdMaxW, "…"), m.NewStyle().Grow(1).MinW(0).Truncate()),
-			}
-			if running {
-				hdrParts = append(hdrParts, flushTextBtn("kill-"+pid, "Kill", th.Error, func() {
-					cli := app.Client()
-					if cli == nil {
-						return
-					}
-					go func() {
-						ctx, cancel := context.WithTimeout(app.Context(), 10*time.Second)
-						defer cancel()
-						resp, err := terminalv1connect.NewProcessServiceClient(cli.Conn()).Kill(ctx, &terminalv1.KillRequest{Id: pid})
-						if err != nil {
-							app.Notify("error", "Process", state.ErrorMessage(err))
+			emptyNode = m.VStack(
+				microLabel(th, "Processes"),
+				m.Text("No background processes running in this session.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+			).Gap(0).Style(m.NewStyle().WPct(100))
+			estH = 1 + wrappedLines("No background processes running in this session.", inspInnerW)
+		} else {
+			var procRows []m.Node
+			for _, pr := range procs {
+				if pr == nil {
+					continue
+				}
+				pid := pr.GetId()
+				running := strings.EqualFold(pr.GetStatus(), "running")
+				cmdMaxW := max(10, inspInnerW)
+				if running {
+					cmdMaxW = max(10, inspInnerW-7)
+				}
+				hdrParts := []m.Node{
+					m.Text(m.Truncate(oneLine(state.CleanText(pr.GetCommand()), 0), cmdMaxW, "…"), m.NewStyle().Grow(1).MinW(0).NoWrapText().Truncate()),
+				}
+				if running {
+					hasBodyActions = true
+					opts.focusTracker.seen("kill-" + pid)
+					hdrParts = append(hdrParts, flushTextBtn("kill-"+pid, "Kill", th.Error, func() {
+						reqSwitchSeq := opts.profileSwitchSeq
+						tokSeq, startRollbackSeq, ok := app.ProfileSwitchToken()
+						if !ok || tokSeq != reqSwitchSeq {
 							return
 						}
-						if resp != nil && strings.TrimSpace(resp.GetError()) != "" {
-							app.Notify("error", "Process", state.CleanText(resp.GetError()))
+						reqProfile := resolveProfile(reqSwitchSeq)
+						if opts.onActionDone != nil {
+							opts.onActionDone()
 						}
-					}()
-				}))
-			}
-			statusLbl := state.CleanText(cmp.Or(pr.GetStatus(), "unknown"))
-			if reason := state.CleanText(pr.GetCompletionReason()); reason != "" && !strings.EqualFold(reason, statusLbl) {
-				statusLbl = fmt.Sprintf("%s (%s)", statusLbl, reason)
-			}
-			if pr.GetHasExitCode() {
-				statusLbl = fmt.Sprintf("%s · exit %d", statusLbl, pr.GetExitCode())
-			}
-			statusCol := th.FGSecondary
-			if running {
-				statusCol = th.Primary
-			} else if pr.GetHasExitCode() && pr.GetExitCode() != 0 {
-				statusCol = th.Error
+						cli := app.Client()
+						if cli == nil {
+							if app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+								app.Notify("error", "Process", "Not connected to server.")
+							}
+							return
+						}
+						if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+							return
+						}
+						go func() {
+							if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+								return
+							}
+							ctx, cancel := context.WithTimeout(app.Context(), 10*time.Second)
+							defer cancel()
+							resp, err := terminalv1connect.NewProcessServiceClient(cli.Conn()).Kill(ctx, &terminalv1.KillRequest{
+								Id:      pid,
+								Profile: reqProfile,
+							})
+							if !app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+								return
+							}
+							if err != nil {
+								app.Notify("error", "Process", state.ErrorMessage(err))
+								return
+							}
+							if resp != nil && strings.TrimSpace(resp.GetError()) != "" {
+								app.Notify("error", "Process", state.CleanText(resp.GetError()))
+							}
+						}()
+					}))
+				}
+				statusLbl := state.CleanText(cmp.Or(pr.GetStatus(), "unknown"))
+				if reason := state.CleanText(pr.GetCompletionReason()); reason != "" && !strings.EqualFold(reason, statusLbl) {
+					statusLbl = fmt.Sprintf("%s (%s)", statusLbl, reason)
+				}
+				if pr.GetHasExitCode() {
+					statusLbl = fmt.Sprintf("%s · exit %d", statusLbl, pr.GetExitCode())
+				}
+				statusCol := th.FGSecondary
+				if running {
+					statusCol = th.Primary
+				} else if pr.GetHasExitCode() && pr.GetExitCode() != 0 {
+					statusCol = th.Error
+				}
+				procRows = append(procRows, m.VStack(
+					m.HStack(hdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
+					m.Text(statusLbl, m.NewStyle().FGColor(statusCol).WrapMode(m.WrapWord)),
+				).Key("proc-"+pid))
+				estH += 1 + wrappedLines(statusLbl, inspInnerW)
 			}
 			content = append(content, m.VStack(
-				m.HStack(hdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.Text(statusLbl, m.NewStyle().FGColor(statusCol).WrapMode(m.WrapWord)),
-			).Key("proc-"+pid))
+				microLabel(th, "Processes"),
+				m.VStack(procRows...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)),
+			).Gap(0).Style(m.NewStyle().WPct(100)))
+			estH += 1 + max(0, len(procRows)-1)*L.GapBlock
 		}
 
 	case "widgets":
 		widCols := max(20, inspInnerW-2*L.CardX-2)
 		widgetByKey := make(map[string]*extensionsv1.Widget, len(widgets))
 		for _, w := range widgets {
-			if w != nil && w.GetKey() != "" {
-				widgetByKey[w.GetKey()] = w
+			if k := state.WidgetKey(w); k != "" {
+				widgetByKey[k] = w
 			}
 		}
 		openKeySet := make(map[string]bool, len(openWids))
 		for _, ow := range openWids {
+			hasBodyActions = true
 			key := ow.Key
 			openKeySet[key] = true
 			specWidget := widgetByKey[key]
 			interactive := ow.Run != nil && specWidget != nil && specWidget.GetSpec().GetInput()
+			opts.focusTracker.seen("close-w-" + key)
+			if interactive {
+				opts.focusTracker.seen("wid-focus-" + key)
+			}
 			content = append(content, widgetCardComp(widgetCardProps{
-				layout:      L,
-				theme:       th,
-				ow:          ow,
-				interactive: interactive,
-				cols:        widCols,
-				app:         app,
+				layout:           L,
+				theme:            th,
+				ow:               ow,
+				interactive:      interactive,
+				cols:             widCols,
+				profileSwitchSeq: opts.profileSwitchSeq,
+				onFocusChange:    opts.setWidgetFocused,
+				onCloseDone:      opts.onActionDone,
+				app:              app,
 			}).Key("ow-"+key))
+			linesN := 1
+			if ow.Error != "" {
+				linesN = wrappedLines(ow.Error, widCols)
+			} else if ow.View != nil && len(ow.View.GetLines()) > 0 {
+				linesN = len(ow.View.GetLines())
+			}
+			actionH := 0
+			if interactive && ow.View != nil {
+				if actions := extractWidgetKeyActions(ow.View); len(actions) > 0 {
+					actWidths := make([]int, 0, len(actions))
+					for ai, act := range actions {
+						opts.focusTracker.seen(fmt.Sprintf("wid-%s-act-%d", key, ai))
+						actWidths = append(actWidths, m.StringWidth(act.Label)+4)
+					}
+					actionH = estimateWrapRows(actWidths, widCols, L.GapInline, L.GapWrapY)
+				}
+			}
+			estH += 3 + linesN + actionH
 		}
 		if len(widgets) > 0 {
+			hasBodyActions = true
+			var availHdr m.Node
 			if len(openWids) == 0 {
-				content = append(content, microLabel(th, "Available"))
+				availHdr = microLabel(th, "Widgets")
 			} else {
-				content = append(content, m.Divider(m.DividerProps{Label: "Available"}))
+				availHdr = m.Divider(m.DividerProps{Label: "Available"})
 			}
+			estH++
+			var availItems []m.Node
 			for _, w := range widgets {
 				widget := w
-				wKey := widget.GetKey()
-				wName := cmp.Or(state.CleanText(widget.GetSpec().GetId()), wKey)
+				wKey := state.WidgetKey(widget)
+				wName := humanizeWidgetName(cmp.Or(state.CleanText(widget.GetSpec().GetId()), widget.GetKey()))
 				isOpen := openKeySet[wKey]
+				isInteractive := widget.GetSpec().GetInput()
 				btnLabel := "Open"
-				btnClick := func() { app.OpenWidgetSized(widget, "", widCols) }
+				btnFG := th.Primary
+				btnClick := func() {
+					if !app.CheckProfileSeq(opts.profileSwitchSeq) {
+						return
+					}
+					app.OpenWidgetSized(widget, "", widCols)
+					if isInteractive && app.Client() != nil {
+						if opts.onOpenInteractiveWidget != nil {
+							opts.onOpenInteractiveWidget(wKey)
+						}
+					} else if opts.onActionDone != nil {
+						opts.onActionDone()
+					}
+				}
 				if isOpen {
 					btnLabel = "Close"
-					btnClick = func() { app.CloseWidget(wKey) }
+					btnFG = th.FGSecondary
+					btnClick = func() {
+						if !app.CheckProfileSeq(opts.profileSwitchSeq) {
+							return
+						}
+						app.CloseWidget(wKey)
+						if opts.onActionDone != nil {
+							opts.onActionDone()
+						}
+					}
 				}
+				opts.focusTracker.seen("toggle-w-" + wKey)
 				var rowNodes []m.Node
 				rowNodes = append(rowNodes, m.HStack(
 					m.Text(wName, m.NewStyle().FGColor(th.FG).Bold().Grow(1).MinW(0).NoWrapText().Truncate()),
-					uiBtn("toggle-w-"+wKey, btnLabel, m.ButtonFlat, m.RoleDefault, false, btnClick),
+					flushTextBtn("toggle-w-"+wKey, btnLabel, btnFG, btnClick),
 				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+				estH++
 				if help := state.CleanText(widget.GetSpec().GetHelp()); help != "" {
-					rowNodes = append(rowNodes, m.Text(oneLine(help, max(16, inspInnerW*2)), m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+					helpText := oneLine(help, max(16, inspInnerW*2))
+					rowNodes = append(rowNodes, m.Text(helpText, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+					estH += wrappedLines(helpText, inspInnerW)
 				}
-				content = append(content, keyedNode("avail-w-"+wKey, m.VStack(rowNodes...).Gap(0).Style(m.NewStyle().WPct(100))))
+				availItems = append(availItems, keyedNode("avail-w-"+wKey, m.VStack(rowNodes...).Gap(0).Style(m.NewStyle().WPct(100))))
 			}
+			content = append(content, m.VStack(
+				availHdr,
+				m.VStack(availItems...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)),
+			).Gap(0).Style(m.NewStyle().WPct(100)).Key("insp-widgets-avail"))
+			estH += max(0, len(availItems)-1) * L.GapBlock
 		} else if len(openWids) == 0 {
-			content = append(content, m.Text("No widgets", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+			emptyNode = m.VStack(
+				microLabel(th, "Widgets"),
+				m.Text("No widgets available from enabled extensions.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+			).Gap(0).Style(m.NewStyle().WPct(100))
+			estH = 1 + wrappedLines("No widgets available from enabled extensions.", inspInnerW)
+		}
+		if emptyNode == nil {
+			estH += max(0, len(content)-1) * L.GapBlock
 		}
 
 	default:
 		infoGap := max(2, L.GapInline)
+		valAvailW := max(10, inspInnerW-labelW-infoGap)
 		infoKV := func(label, value string, valCol m.Color, singleLine bool) m.Node {
 			valSt := m.NewStyle().Grow(1).MinW(0).FGColor(valCol)
 			if singleLine {
 				valSt = valSt.NoWrapText().Truncate()
+				estH++
 			} else {
 				valSt = valSt.WrapMode(m.WrapWord)
+				estH += wrappedLines(value, valAvailW)
 			}
 			return m.HStack(
-				m.Text(label, m.NewStyle().W(labelW).Fixed().FGColor(th.FGSecondary).NoWrapText()),
+				m.Text(label, m.NewStyle().W(labelW).Fixed().FGColor(th.FGSecondary).NoWrapText().Truncate()),
 				m.Text(value, valSt),
 			).Gap(infoGap).Style(m.NewStyle().WPct(100))
 		}
@@ -5641,6 +10002,8 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 				statusText, statusCol = "Waiting for answer", th.Warning
 			case active.SignIn != nil:
 				statusText, statusCol = "Sign-in required", th.Warning
+			case active.Exhausted != nil:
+				statusText, statusCol = "Quota reached", th.Warning
 			case active.Busy:
 				statusText, statusCol = "Busy", th.Primary
 				if active.Activity != "" {
@@ -5651,9 +10014,9 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 			}
 			var metaRows []m.Node
 			metaRows = append(metaRows, microLabel(th, "Session"))
+			estH++
 			if st != nil && st.GetDirectory() != "" {
-				valMaxW := max(10, inspInnerW-labelW-infoGap)
-				metaRows = append(metaRows, infoKV("Directory", truncateMiddle(abbreviateHome(st.GetDirectory()), valMaxW), th.FG, true))
+				metaRows = append(metaRows, infoKV("Directory", truncateMiddle(abbreviateHome(st.GetDirectory()), valAvailW), th.FG, true))
 			}
 			if effModel != "" {
 				modelVal := effModel
@@ -5692,6 +10055,7 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 		if st != nil && (st.GetContextMax() > 0 || active.Rate > 0) {
 			var ctxRows []m.Node
 			ctxRows = append(ctxRows, microLabel(th, "Context"))
+			estH++
 			if st.GetContextMax() > 0 {
 				frac := float64(st.GetContextUsed()) / float64(st.GetContextMax())
 				ctxLine := fmt.Sprintf("%dk / %dk · $%.4f", st.GetContextUsed()/1000, st.GetContextMax()/1000, st.GetCost())
@@ -5702,15 +10066,18 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 					m.Progress(m.ProgressProps{Value: frac, ShowPercent: true, SyncWindow: active.Busy}),
 					m.Text(ctxLine, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
 				)
+				estH += 1 + wrappedLines(ctxLine, inspInnerW)
 			}
 			if active.Rate > 0 {
 				ctxRows = append(ctxRows, m.Text(fmt.Sprintf("%.1f tok/s · %.2fs", active.Rate, active.Latency), m.NewStyle().FGColor(th.FGSecondary)))
+				estH++
 			}
 			content = append(content, m.VStack(ctxRows...).Gap(0).Style(m.NewStyle().WPct(100)))
 		}
 		if promptSize != nil && (promptSize.GetBytes() > 0 || promptSize.GetTools() > 0) {
 			var psRows []m.Node
 			psRows = append(psRows, microLabel(th, "Prompt"))
+			estH++
 			estTokens := (promptSize.GetChars() + 3) / 4
 			psRows = append(psRows, infoKV("System", fmt.Sprintf("~%s tok (%s)", humanCount(estTokens), humanBytes(promptSize.GetBytes())), th.FG, true))
 			if promptSize.GetTools() > 0 {
@@ -5739,11 +10106,45 @@ func buildInspectorContent(opts inspectorOpts, tabAvailW, inspInnerW int) (tabRo
 			content = append(content, m.VStack(psRows...).Gap(0).Style(m.NewStyle().WPct(100)))
 		}
 		if len(content) == 0 {
-			emptyNode = m.Text("No active session", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))
+			emptyNode = m.VStack(
+				microLabel(th, "Session"),
+				m.Text("No active session yet.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+			).Gap(0).Style(m.NewStyle().WPct(100))
+			estH = 1 + wrappedLines("No active session yet.", inspInnerW)
+		} else {
+			estH += max(0, len(content)-1) * L.GapBlock
 		}
 	}
 
-	return tabRow, content, emptyNode
+	return tabRow, content, emptyNode, estH, hasBodyActions
+}
+
+func humanizeWidgetName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	repl := strings.NewReplacer("_", " ", "-", " ")
+	words := strings.Fields(repl.Replace(s))
+	if len(words) == 0 {
+		return s
+	}
+	acronyms := map[string]string{
+		"cpu": "CPU", "gpu": "GPU", "rpc": "RPC", "mcp": "MCP",
+		"lsp": "LSP", "api": "API", "url": "URL", "pr": "PR",
+	}
+	for i, w := range words {
+		if acr, ok := acronyms[strings.ToLower(w)]; ok {
+			words[i] = acr
+			continue
+		}
+		rs := []rune(w)
+		if len(rs) > 0 && unicode.IsLower(rs[0]) {
+			rs[0] = unicode.ToUpper(rs[0])
+			words[i] = string(rs)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func roleColor(th m.Theme, role m.ColorRole) m.Color {
@@ -5849,8 +10250,8 @@ func completionHighlightQuery(draft, kind string, from int) string {
 }
 
 // matchLabelRunes marks the rune indices in label matching query, preferring a contiguous
-// case-insensitive substring match and falling back to fuzzy subsequence positions.
-func matchLabelRunes(labelRunes []rune, query string) []bool {
+// case-insensitive substring match and optionally falling back to fuzzy subsequence positions.
+func matchLabelRunes(labelRunes []rune, query string, allowFuzzy bool) []bool {
 	if len(labelRunes) == 0 || query == "" {
 		return nil
 	}
@@ -5874,6 +10275,9 @@ func matchLabelRunes(labelRunes []rune, query string) []bool {
 			}
 		}
 	}
+	if !allowFuzzy {
+		return nil
+	}
 	if _, positions, ok := m.FuzzyMatch(query, string(labelRunes)); ok && len(positions) > 0 {
 		matched := make([]bool, len(labelRunes))
 		anyMatched := false
@@ -5890,21 +10294,110 @@ func matchLabelRunes(labelRunes []rune, query string) []bool {
 	return nil
 }
 
-// renderAcLabel renders an autocomplete item label with matched query spans highlighted in RichText.
-func renderAcLabel(label, query, kind string, labelW int, insertable, selected bool, th m.Theme) m.Node {
-	boxSt := m.NewStyle().W(labelW).Fixed().NoWrapText().Truncate()
+// renderModelLabel renders a model picker row name with matched filter runes highlighted.
+func renderModelLabel(model, query string, allowFuzzy, selected, rowFocused bool, th m.Theme) m.Node {
+	baseSt := m.NewStyle().Grow(1).MinW(0).NoWrapText().Truncate()
+	modelRunes := []rune(model)
+	matched := matchLabelRunes(modelRunes, query, allowFuzzy)
+	if len(matched) == 0 {
+		st := baseSt.FGColor(th.FG)
+		if selected && rowFocused {
+			st = st.FGColor(th.FGHighlightStrong).Bold()
+		} else if selected {
+			st = st.FGColor(th.FGHighlight)
+		}
+		return m.Text(model, st)
+	}
+	restSt := m.NewStyle().FGColor(th.FG)
+	matchSt := m.NewStyle().FGColor(matchHighlightFG(th, selected)).Bold().Underline()
+	if selected && rowFocused {
+		restSt = m.NewStyle().FGColor(th.FGHighlightStrong).Bold()
+	} else if selected {
+		restSt = m.NewStyle().FGColor(th.FGHighlight)
+	}
+	spans := make([]m.Span, 0, 4)
+	runStart := 0
+	for i := 1; i <= len(modelRunes); i++ {
+		if i == len(modelRunes) || matched[i] != matched[runStart] {
+			st := restSt
+			if matched[runStart] {
+				st = matchSt
+			}
+			spans = append(spans, m.S(string(modelRunes[runStart:i]), st))
+			runStart = i
+		}
+	}
+	return m.RichText(m.Props{Style: baseSt}, spans...)
+}
+
+// renderModelProvider renders a model picker provider label with matched filter runes highlighted.
+func renderModelProvider(provider, query string, allowFuzzy bool, maxW int, selected, rowFocused bool, th m.Theme) m.Node {
+	baseFG := th.FGSecondary
+	if selected && rowFocused {
+		baseFG = th.FGHighlight
+	} else if selected {
+		baseFG = th.FGSecondaryHover
+	}
+	baseSt := m.NewStyle().MaxW(maxW).Fixed().AlignText(m.TextRight).NoWrapText().Truncate()
+	provRunes := []rune(provider)
+	matched := matchLabelRunes(provRunes, query, allowFuzzy)
+	if len(matched) == 0 {
+		return m.Text(provider, baseSt.FGColor(baseFG))
+	}
+	restSt := m.NewStyle().FGColor(baseFG)
+	matchSt := m.NewStyle().FGColor(matchHighlightFG(th, selected)).Bold().Underline()
+	spans := make([]m.Span, 0, 4)
+	runStart := 0
+	for i := 1; i <= len(provRunes); i++ {
+		if i == len(provRunes) || matched[i] != matched[runStart] {
+			st := restSt
+			if matched[runStart] {
+				st = matchSt
+			}
+			spans = append(spans, m.S(string(provRunes[runStart:i]), st))
+			runStart = i
+		}
+	}
+	return m.RichText(m.Props{Style: baseSt}, spans...)
+}
+
+// pickFitHint selects the first hint candidate that fits inside budget, falling back to the shortest candidate.
+func pickFitHint(budget int, cands ...string) string {
+	if len(cands) == 0 {
+		return ""
+	}
+	for _, cand := range cands {
+		if m.StringWidth(cand) <= budget {
+			return cand
+		}
+	}
+	return cands[len(cands)-1]
+}
+
+// acMatchQuery strips a leading reference type prefix (such as "file:") when text omits that prefix.
+func acMatchQuery(text, query, kind string) string {
 	if kind == "ref" {
 		if colon := strings.IndexByte(query, ':'); colon >= 0 {
 			prefix := query[:colon+1]
-			if !strings.Contains(strings.ToLower(label), strings.ToLower(prefix)) {
-				query = query[colon+1:]
+			if !strings.Contains(strings.ToLower(text), strings.ToLower(prefix)) {
+				return query[colon+1:]
 			}
 		}
 	}
+	return query
+}
+
+// renderAcLabel renders an autocomplete item label with matched query spans highlighted in RichText.
+func renderAcLabel(label, query, kind string, labelW int, insertable, allowFuzzy, selected bool, th m.Theme) m.Node {
+	boxSt := m.NewStyle().W(labelW).Fixed().NoWrapText().Truncate()
+	query = acMatchQuery(label, query, kind)
 	labelRunes := []rune(label)
-	matched := matchLabelRunes(labelRunes, query)
+	matched := matchLabelRunes(labelRunes, query, allowFuzzy)
 	if len(matched) == 0 {
-		st := boxSt.FGColor(th.Primary).Bold()
+		st := boxSt.FGColor(th.FG)
+		if query == "" {
+			st = boxSt.FGColor(th.Primary).Bold()
+		}
 		if !insertable {
 			st = boxSt.FGColor(th.FGSecondary)
 		}
@@ -5917,10 +10410,9 @@ func renderAcLabel(label, query, kind string, labelW int, insertable, selected b
 	if !insertable && !selected {
 		restSt = m.NewStyle().FGColor(th.FGSecondary)
 	}
-	matchSt := m.NewStyle().FGColor(th.Primary).Bold().Underline()
+	matchSt := m.NewStyle().FGColor(matchHighlightFG(th, selected)).Bold().Underline()
 	if selected {
 		restSt = m.NewStyle().FGColor(th.FGHighlightStrong).Bold()
-		matchSt = m.NewStyle().FGColor(th.FGHighlightStrong).Bold().Underline()
 	}
 	spans := make([]m.Span, 0, 4)
 	runStart := 0
@@ -5931,6 +10423,40 @@ func renderAcLabel(label, query, kind string, labelW int, insertable, selected b
 				st = matchSt
 			}
 			spans = append(spans, m.S(string(labelRunes[runStart:i]), st))
+			runStart = i
+		}
+	}
+	return m.RichText(m.Props{Style: boxSt}, spans...)
+}
+
+// renderAcDetail renders an autocomplete item detail column, highlighting matched query spans
+// for '@' references so users can see why a path matched.
+func renderAcDetail(detail, query, kind string, allowFuzzy, selected bool, th m.Theme) m.Node {
+	baseFG := th.FGSecondary
+	if selected {
+		baseFG = th.FGHighlight
+	}
+	boxSt := m.NewStyle().Grow(1).MinW(0).NoWrapText().Truncate()
+	if kind != "ref" || detail == "" || query == "" {
+		return m.Text(detail, boxSt.FGColor(baseFG))
+	}
+	query = acMatchQuery(detail, query, kind)
+	detailRunes := []rune(detail)
+	matched := matchLabelRunes(detailRunes, query, allowFuzzy)
+	if len(matched) == 0 {
+		return m.Text(detail, boxSt.FGColor(baseFG))
+	}
+	restSt := m.NewStyle().FGColor(baseFG)
+	matchSt := m.NewStyle().FGColor(matchHighlightFG(th, selected)).Bold().Underline()
+	spans := make([]m.Span, 0, 4)
+	runStart := 0
+	for i := 1; i <= len(detailRunes); i++ {
+		if i == len(detailRunes) || matched[i] != matched[runStart] {
+			st := restSt
+			if matched[runStart] {
+				st = matchSt
+			}
+			spans = append(spans, m.S(string(detailRunes[runStart:i]), st))
 			runStart = i
 		}
 	}
@@ -5971,6 +10497,19 @@ func runeOffsetToByte(s string, runeOff int) int {
 	return len(s)
 }
 
+func clampRuneStart(s string, off int) int {
+	if off < 0 {
+		return 0
+	}
+	if off > len(s) {
+		return len(s)
+	}
+	for off > 0 && off < len(s) && !utf8.RuneStart(s[off]) {
+		off--
+	}
+	return off
+}
+
 func computeCompletedText(draft, kind string, from int, insert string) string {
 	b := resolveCompletionStartByte(draft, kind, from)
 	return draft[:b] + insert
@@ -5981,11 +10520,47 @@ func lookupSlashCommandMeta(line string, metaMap map[string]slashCmdMeta) slashC
 	if !strings.HasPrefix(trimmed, "/") {
 		return slashCmdMeta{}
 	}
-	if strings.ContainsAny(trimmed, " \t") {
+	if strings.ContainsAny(trimmed, " \t\n") {
 		return slashCmdMeta{}
 	}
 	name := strings.ToLower(strings.TrimPrefix(trimmed, "/"))
 	return metaMap[name]
+}
+
+func isExactNoArgSlashCommand(line string, metaMap map[string]slashCmdMeta) bool {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "/") || strings.ContainsAny(trimmed, " \t\n") {
+		return false
+	}
+	name := strings.ToLower(strings.TrimPrefix(trimmed, "/"))
+	meta, ok := metaMap[name]
+	return ok && !meta.needsArg
+}
+
+func canFastSubmitSlash(draft string, ac acResult, clampedAcIdx int, metaMap map[string]slashCmdMeta) bool {
+	if isExactNoArgSlashCommand(draft, metaMap) {
+		return true
+	}
+	trimmed := strings.TrimSpace(draft)
+	if !strings.HasPrefix(trimmed, "/") || strings.ContainsRune(trimmed, '\n') {
+		return false
+	}
+	sp := strings.IndexAny(trimmed, " \t")
+	if sp < 0 {
+		return false
+	}
+	firstToken := trimmed[:sp]
+	firstName := strings.ToLower(strings.TrimPrefix(firstToken, "/"))
+	if !metaMap[firstName].takesArg {
+		return true
+	}
+	if clampedAcIdx < 0 && ac.kind == "slash" {
+		forPfx := strings.TrimLeft(ac.forPrefix, " \t")
+		if len(forPfx) > len(firstToken) && strings.EqualFold(forPfx[:len(firstToken)], firstToken) && (forPfx[len(firstToken)] == ' ' || forPfx[len(firstToken)] == '\t') {
+			return true
+		}
+	}
+	return false
 }
 
 func firstSelectableAcIdx(items []acItem) int {
@@ -6267,10 +10842,7 @@ func shortAge(t time.Time) string {
 }
 
 func oneLine(s string, maxChars int) string {
-	s = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", " "), "\n", " "))
-	for strings.Contains(s, "  ") {
-		s = strings.ReplaceAll(s, "  ", " ")
-	}
+	s = strings.Join(strings.Fields(s), " ")
 	if maxChars > 1 && utf8.RuneCountInString(s) > maxChars {
 		rs := []rune(s)
 		return string(rs[:maxChars-1]) + "…"
@@ -6279,10 +10851,17 @@ func oneLine(s string, maxChars int) string {
 }
 
 func clipText(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
 	if len(s) <= maxBytes {
 		return s
 	}
-	return s[:maxBytes] + "\n… (truncated)"
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n… (truncated)"
 }
 
 func humanChars(n int) string {
@@ -6290,6 +10869,23 @@ func humanChars(n int) string {
 		return fmt.Sprintf("%.1fk chars", float64(n)/1000.0)
 	}
 	return fmt.Sprintf("%d chars", n)
+}
+
+func untitledIndexInSessions(sessions []state.SessionSummary, id string) int {
+	total := 0
+	idx := 0
+	for _, s := range sessions {
+		if isUntitledSession(s.Title) {
+			total++
+			if s.ID == id {
+				idx = total
+			}
+		}
+	}
+	if total > 1 {
+		return idx
+	}
+	return 0
 }
 
 func isUntitledSession(title string) bool {
@@ -6324,7 +10920,9 @@ func countVisibleEntries(active state.SessionView) (msgs, cmds int) {
 
 func sessionDisplayTitle(title, id string, active state.SessionView, untitledIndex int) string {
 	if !isUntitledSession(title) {
-		return strings.TrimSpace(title)
+		if clean := oneLine(state.CleanText(title), 0); clean != "" {
+			return clean
+		}
 	}
 	if id != "" && id == active.ID && len(active.Entries) > 0 {
 		if msgs, _ := countVisibleEntries(active); msgs == 0 {
@@ -6437,21 +11035,30 @@ func truncateMiddle(s string, maxW int) string {
 
 const helpTwoColMinW = 84
 
-func helpCmdColWidth(vpInnerW int) int {
+func helpCmdLabelWidth(title, sub string) int {
+	w := m.StringWidth(title)
+	if sub != "" {
+		w += 1 + m.StringWidth(sub)
+	}
+	return w
+}
+
+func helpCmdColWidth(vpInnerW, measuredMax int) int {
 	if vpInnerW < helpTwoColMinW {
 		return vpInnerW
 	}
-	if vpInnerW >= 96 {
-		return min(36, max(24, vpInnerW*32/100))
+	maxW := max(18, min(28, vpInnerW*26/100))
+	if measuredMax <= 0 {
+		return maxW
 	}
-	return min(28, max(24, vpInnerW*32/100))
+	return max(18, min(maxW, measuredMax))
 }
 
-func helpCmdDescW(vpInnerW int, L Layout) int {
+func helpCmdDescW(vpInnerW, measuredMax int, L Layout) int {
 	if vpInnerW < helpTwoColMinW {
 		return max(12, vpInnerW-L.GapCol)
 	}
-	cmdColW := helpCmdColWidth(vpInnerW)
+	cmdColW := helpCmdColWidth(vpInnerW, measuredMax)
 	return max(16, vpInnerW-cmdColW-L.GapCol)
 }
 
@@ -6459,14 +11066,31 @@ func helpCmdBottomGap(it chatItem, vpInnerW int, L Layout) int {
 	if !it.NoBottomGap {
 		return L.GapBlock
 	}
-	h := helpCmdBlockHeight(it, vpInnerW, L)
-	if h >= 2 {
+	if vpInnerW < helpTwoColMinW {
+		return 1
+	}
+	if len(it.HelpGroup) > 0 {
+		for _, entry := range it.HelpGroup {
+			probe := chatItem{
+				Title:       entry.Title,
+				Sub:         entry.Sub,
+				Text:        entry.Text,
+				HelpMaxCmdW: it.HelpMaxCmdW,
+			}
+			if helpCmdBlockHeight(probe, vpInnerW, L) >= 2 {
+				return 1
+			}
+		}
+		return 0
+	}
+	if helpCmdBlockHeight(it, vpInnerW, L) >= 2 {
 		return 1
 	}
 	return 0
 }
 
 func helpCmdBlockHeight(it chatItem, vpInnerW int, L Layout) int {
+	_, plainDesc := parseInlineCodeSpans(it.Text)
 	if vpInnerW < helpTwoColMinW {
 		cmdH := 1
 		if it.Sub != "" {
@@ -6474,17 +11098,92 @@ func helpCmdBlockHeight(it chatItem, vpInnerW int, L Layout) int {
 				cmdH = 1 + wrappedLines(it.Sub, max(8, vpInnerW-L.GapCol))
 			}
 		}
-		if it.Text == "" {
+		if plainDesc == "" {
 			return cmdH
 		}
-		return cmdH + wrappedLines(it.Text, helpCmdDescW(vpInnerW, L))
+		return cmdH + wrappedLines(plainDesc, helpCmdDescW(vpInnerW, it.HelpMaxCmdW, L))
 	}
-	cmdColW := helpCmdColWidth(vpInnerW)
+	cmdColW := helpCmdColWidth(vpInnerW, it.HelpMaxCmdW)
 	cmdH := 1
 	if it.Sub != "" && m.StringWidth(it.Title)+1+m.StringWidth(it.Sub) > cmdColW {
 		cmdH = 1 + wrappedLines(it.Sub, max(8, cmdColW-L.GapCol))
 	}
-	return max(cmdH, wrappedLines(it.Text, helpCmdDescW(vpInnerW, L)))
+	return max(cmdH, wrappedLines(plainDesc, helpCmdDescW(vpInnerW, it.HelpMaxCmdW, L)))
+}
+
+type inlineCodeRun struct {
+	text string
+	code bool
+}
+
+// parseInlineCodeSpans splits s into plain and inline code runs, stripping matched backticks.
+// Unmatched backticks are preserved verbatim so partial text never loses characters.
+func parseInlineCodeSpans(s string) ([]inlineCodeRun, string) {
+	if !strings.ContainsRune(s, '`') {
+		return nil, s
+	}
+	var runs []inlineCodeRun
+	var plain strings.Builder
+	plain.Grow(len(s))
+	hasCode := false
+	pos := 0
+	for pos < len(s) {
+		open := strings.IndexByte(s[pos:], '`')
+		if open < 0 {
+			tail := s[pos:]
+			runs = append(runs, inlineCodeRun{text: tail})
+			plain.WriteString(tail)
+			break
+		}
+		open += pos
+		closeIdx := strings.IndexByte(s[open+1:], '`')
+		if closeIdx < 0 {
+			tail := s[pos:]
+			runs = append(runs, inlineCodeRun{text: tail})
+			plain.WriteString(tail)
+			break
+		}
+		closeIdx += open + 1
+		if closeIdx == open+1 {
+			seg := s[pos : closeIdx+1]
+			runs = append(runs, inlineCodeRun{text: seg})
+			plain.WriteString(seg)
+			pos = closeIdx + 1
+			continue
+		}
+		if open > pos {
+			seg := s[pos:open]
+			runs = append(runs, inlineCodeRun{text: seg})
+			plain.WriteString(seg)
+		}
+		codeText := s[open+1 : closeIdx]
+		runs = append(runs, inlineCodeRun{text: codeText, code: true})
+		plain.WriteString(codeText)
+		hasCode = true
+		pos = closeIdx + 1
+	}
+	if !hasCode {
+		return nil, s
+	}
+	return runs, plain.String()
+}
+
+func renderHelpDescText(text string, baseSt m.Style, th m.Theme) m.Node {
+	runs, _ := parseInlineCodeSpans(text)
+	if len(runs) == 0 {
+		return m.Text(text, baseSt.FGColor(th.FG).WrapMode(m.WrapWord))
+	}
+	plainSt := m.NewStyle().FGColor(th.FG)
+	codeSt := m.NewStyle().FGColor(th.FGHighlight)
+	spans := make([]m.Span, 0, len(runs))
+	for _, r := range runs {
+		if r.code {
+			spans = append(spans, m.S(r.text, codeSt))
+		} else {
+			spans = append(spans, m.S(r.text, plainSt))
+		}
+	}
+	return m.RichText(m.Props{Style: baseSt.FGColor(th.FG).WrapMode(m.WrapWord)}, spans...)
 }
 
 func cleanHelpCmdArg(arg string) string {
@@ -6527,14 +11226,14 @@ func renderHelpCmdRow(it chatItem, vpInnerW int, L Layout, th m.Theme) m.Node {
 		return m.VStack(
 			cmdLine,
 			m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, L.GapCol)},
-				m.Text(it.Text, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)),
+				renderHelpDescText(it.Text, m.NewStyle(), th),
 			),
 		).Gap(0).Style(m.NewStyle().WPct(100))
 	}
-	cmdColW := helpCmdColWidth(vpInnerW)
+	cmdColW := helpCmdColWidth(vpInnerW, it.HelpMaxCmdW)
 	return m.HStack(
 		renderHelpCmdHeader(it, cmdColW, L, th, true),
-		m.Text(it.Text, m.NewStyle().Grow(1).MinW(0).FGColor(th.FG).WrapMode(m.WrapWord)),
+		renderHelpDescText(it.Text, m.NewStyle().Grow(1).MinW(0), th),
 	).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignStart))
 }
 
@@ -6730,13 +11429,42 @@ func splitNoticeItems(keyPrefix, txt string) []chatItem {
 	}
 	flushMD()
 
+	maxHelpCmdW := 0
 	for i := range out {
+		if out[i].Kind == itemHelpCmd {
+			if w := helpCmdLabelWidth(out[i].Title, out[i].Sub); w > maxHelpCmdW {
+				maxHelpCmdW = w
+			}
+		}
 		if out[i].Kind == itemHelpCmd && i+1 < len(out) && out[i+1].Kind != itemHelpCmd {
 			out[i].NoBottomGap = false
 		}
 		if out[i].Kind == itemHelpHeading && i+1 < len(out) && out[i+1].Kind != itemHelpCmd {
 			out[i].NoBottomGap = false
 		}
+	}
+	for i := 0; i < len(out); {
+		if out[i].Kind != itemHelpCmd {
+			i++
+			continue
+		}
+		j := i
+		for j < len(out) && out[j].Kind == itemHelpCmd {
+			j++
+		}
+		grp := make([]helpCmdEntry, 0, j-i)
+		for k := i; k < j; k++ {
+			grp = append(grp, helpCmdEntry{
+				Title: out[k].Title,
+				Sub:   out[k].Sub,
+				Text:  out[k].Text,
+			})
+		}
+		for k := i; k < j; k++ {
+			out[k].HelpMaxCmdW = maxHelpCmdW
+			out[k].HelpGroup = grp
+		}
+		i = j
 	}
 	return out
 }
@@ -6903,7 +11631,7 @@ func estimateChatItemHeight(
 		return h + bottomGap
 	case itemReasoning:
 		if expandedReas[it.Key] {
-			return min(30, wrappedLines(it.Text, max(16, w-3))+1+bottomGap)
+			return min(120, wrappedLines(it.Text, max(16, w-3))+1+bottomGap)
 		}
 		return 1 + bottomGap
 	case itemAssistantText:
@@ -6924,7 +11652,12 @@ func estimateChatItemHeight(
 			if q := state.CleanText(it.Side.GetQuestion()); q != "" {
 				h += wrappedLines("Q: "+oneLine(q, 140), innerW)
 			}
-			if txt := state.CleanText(it.Side.GetText()); txt != "" {
+			if txt := func() string {
+				if it.Side.GetFailed() {
+					return state.CleanCLIGuidance(it.Side.GetText())
+				}
+				return state.CleanText(it.Side.GetText())
+			}(); txt != "" {
 				h += wrappedLines(txt, innerW)
 			}
 		}
@@ -6937,6 +11670,9 @@ func estimateChatItemHeight(
 		if it.Result != nil && len(it.Result.GetInjections()) > 0 {
 			h += len(it.Result.GetInjections())
 		}
+		if it.Result == nil && it.Progress != nil && (it.Progress.GetTotal() > 0 || oneLine(state.CleanText(it.Progress.GetMessage()), 0) != "") {
+			h++
+		}
 		if expandedTools[it.Key] {
 			h += estimateExpandedToolHeight(it, max(16, w-5))
 		}
@@ -6947,17 +11683,17 @@ func estimateChatItemHeight(
 		innerW := max(16, w-2*L.CardX-2)
 		h := 3
 		if it.Failure != nil {
-			h += wrappedLines(state.CleanText(it.Failure.GetMessage()), innerW)
-			h += estimateRemedyButtonRows(it.Failure.GetRemedies(), innerW, L.GapInline)
+			h += wrappedLines(state.CleanCLIGuidance(it.Failure.GetMessage()), innerW)
+			h += estimateRemedyButtonRows(it.Failure.GetRemedies(), innerW, L.GapInline, L.GapWrapY)
 		}
 		return h + bottomGap
 	case itemSignIn:
 		innerW := max(16, w-2*L.CardX-2)
 		h := 3
 		if it.SignIn != nil {
-			txt := state.CleanText(cmp.Or(it.SignIn.GetWords(), it.SignIn.GetRelogin(), it.SignIn.GetWhy()))
+			txt := state.CleanCLIGuidance(cmp.Or(it.SignIn.GetWords(), it.SignIn.GetRelogin(), it.SignIn.GetWhy()))
 			h += wrappedLines(txt, innerW)
-			if remRows := estimateRemedyButtonRows(it.SignIn.GetRemedies(), innerW, L.GapInline); remRows > 0 {
+			if remRows := estimateRemedyButtonRows(it.SignIn.GetRemedies(), innerW, L.GapInline, L.GapWrapY); remRows > 0 {
 				h += remRows
 			} else {
 				h++
@@ -6970,9 +11706,9 @@ func estimateChatItemHeight(
 		innerW := max(16, w-2*L.CardX-2)
 		h := 3
 		if it.Exhausted != nil {
-			txt := state.CleanText(cmp.Or(it.Exhausted.GetWords(), it.Exhausted.GetReason()))
+			txt := state.CleanCLIGuidance(cmp.Or(it.Exhausted.GetWords(), it.Exhausted.GetReason()))
 			h += wrappedLines(txt, innerW)
-			if remRows := estimateRemedyButtonRows(it.Exhausted.GetRemedies(), innerW, L.GapInline); remRows > 0 {
+			if remRows := estimateRemedyButtonRows(it.Exhausted.GetRemedies(), innerW, L.GapInline, L.GapWrapY); remRows > 0 {
 				h += remRows
 			} else {
 				h++
@@ -6986,7 +11722,7 @@ func estimateChatItemHeight(
 	}
 }
 
-func estimateRemedyButtonRows(remedies []*agentv1.Remedy, availW, gap int) int {
+func estimateRemedyButtonRows(remedies []*agentv1.Remedy, availW, gap, gapY int) int {
 	var widths []int
 	for _, rem := range remedies {
 		if rem == nil {
@@ -6995,7 +11731,7 @@ func estimateRemedyButtonRows(remedies []*agentv1.Remedy, availW, gap int) int {
 		lbl := cmp.Or(state.CleanText(rem.GetLabel()), "Action")
 		widths = append(widths, m.StringWidth(lbl)+4)
 	}
-	return estimateWrapRows(widths, availW, gap)
+	return estimateWrapRows(widths, availW, gap, gapY)
 }
 
 func estimateExpandedToolHeight(it chatItem, innerW int) int {

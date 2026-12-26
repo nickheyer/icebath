@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode"
 
@@ -20,10 +21,13 @@ type Layout struct {
 	CardY        int // Vertical padding inside cards and dialogs.
 	ScrollGap    int // Right-side clearance between scrollable content and a vertical scrollbar.
 	GapInline    int // Gap between adjacent controls on the same row.
+	GapTextBtn   int // Minimum gap between adjacent borderless text buttons/tabs so labels never fuse.
+	GapWrapY     int // Vertical gap between wrapped rows of filled buttons/chips so boxes never touch.
 	GapBlock     int // Vertical gap between distinct blocks or sections.
 	GapCol       int // Horizontal gap between side-by-side borderless columns.
 	SidebarW     int // Chat sessions sidebar width.
-	InspectorW   int // Chat right inspector width (fits 4 compact tabs on one row).
+	NavRailW     int // Grouped left navigation rail width in Workspace and System.
+	InspectorW   int // Chat right inspector width (fits 5 tabs with count badges cleanly).
 	ListColW     int // Master list column width in split views (Providers, Settings, Setup, RPC).
 	MaxFormW     int // Maximum content width in wide detail/form panes so actions stay anchored.
 	StatusLabelW int // Label column width in status and diagnostic tables.
@@ -58,10 +62,13 @@ func layoutForSize(compact bool, w, h int) Layout {
 			CardY:        cy,
 			ScrollGap:    1,
 			GapInline:    1,
+			GapTextBtn:   2,
+			GapWrapY:     1,
 			GapBlock:     1,
 			GapCol:       2,
 			SidebarW:     24,
-			InspectorW:   35,
+			NavRailW:     20,
+			InspectorW:   36,
 			ListColW:     28,
 			MaxFormW:     96,
 			StatusLabelW: 16,
@@ -78,10 +85,13 @@ func layoutForSize(compact bool, w, h int) Layout {
 		CardY:        cy,
 		ScrollGap:    2,
 		GapInline:    2,
+		GapTextBtn:   2,
+		GapWrapY:     1,
 		GapBlock:     1,
 		GapCol:       3,
-		SidebarW:     28,
-		InspectorW:   41,
+		SidebarW:     32,
+		NavRailW:     23,
+		InspectorW:   44,
 		ListColW:     34,
 		MaxFormW:     116,
 		StatusLabelW: 20,
@@ -96,7 +106,10 @@ func clampDialogW(want, winW int) int {
 	if winW <= 0 {
 		return want
 	}
-	return max(36, min(want, winW-4))
+	if winW < 26 {
+		return max(12, winW-2)
+	}
+	return min(winW-2, max(24, min(want, winW-4)))
 }
 
 // modalInnerW returns the exact usable text column width inside a uiModal overlay.
@@ -201,6 +214,51 @@ func cardBoxColored(l Layout, th m.Theme, borderColor m.Color, compactY bool, ch
 	}, children...)
 }
 
+// wrapTextActionRow renders a wrapping row of borderless text actions using GapTextBtn so
+// multi-word links never fuse on narrow terminals and wrapped rows keep vertical separation.
+func wrapTextActionRow(l Layout, children ...m.Node) m.Node {
+	return m.HStack(children...).Gap(0).Style(
+		m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(l.GapTextBtn, l.GapWrapY).WrapItems(),
+	)
+}
+
+// wrapActionRow renders a wrapping row of buttons or chips with guaranteed vertical separation
+// (l.GapWrapY) so wrapped rows of filled boxes never touch vertically.
+func wrapActionRow(l Layout, children ...m.Node) m.Node {
+	return m.HStack(children...).Gap(0).Style(
+		m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(l.GapInline, l.GapWrapY).WrapItems(),
+	)
+}
+
+// editorialSection groups a micro-label header row above its body with guaranteed breathing room
+// so section headings never sit glued to inputs, chips, or lists.
+func editorialSection(l Layout, header m.Node, body ...m.Node) m.Node {
+	parts := make([]m.Node, 0, len(body)+1)
+	if header != nil {
+		parts = append(parts, m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 1, 0),
+		}, header))
+	}
+	parts = append(parts, body...)
+	return m.VStack(parts...).Gap(0).Style(m.NewStyle().WPct(100))
+}
+
+// modalFooter renders the canonical modal footer: left-aligned muted hint and right-aligned actions.
+func modalFooter(l Layout, th m.Theme, hint string, buttons ...m.Node) m.Node {
+	var left m.Node
+	if hint != "" {
+		left = m.Text(hint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).NoWrapText().Truncate().Grow(1).MinW(0))
+	} else {
+		left = m.Spacer()
+	}
+	right := m.HStack(buttons...).Gap(l.GapInline).Style(
+		m.NewStyle().Fixed().Align(m.AlignCenter).BGColor(th.BG),
+	)
+	return m.HStack(left, right).Gap(l.GapCol).Style(
+		m.NewStyle().WPct(100).Align(m.AlignCenter).Justify(m.JustifySpaceBetween).BGColor(th.BG),
+	)
+}
+
 // cardBoxPadY renders a rounded-border card with explicit vertical padding and inner gap.
 func cardBoxPadY(l Layout, th m.Theme, padY, gap int, children ...m.Node) m.Node {
 	return m.Box(m.Props{
@@ -271,17 +329,44 @@ func colorsClose(a, b m.Color) bool {
 
 var uiBtnComp = m.Component(func(c *m.Ctx, p uiBtnProps) m.Node {
 	th := m.UseTheme(c)
-	focus := m.UseFocus(c, m.FocusOpts{ID: p.id, AutoFocus: p.autoFocus, Disabled: p.disabled})
+	inModal := m.UseContext(c, modalLayerCtx)
+	// Keep loading buttons focusable so async actions (Scan, Run Doctor) do not drop keyboard focus mid-flight.
+	hardDisabled := p.disabled && !p.loading
+	// Latch AutoFocus per focus ID on first enabled mount without changing UseFocus deps so
+	// disabled toggles or closing an unrelated foreground modal never churn fm.order or re-hijack focus,
+	// while swapping p.id in the same unkeyed slot still auto-focuses the new target cleanly.
+	autoFocusedIDRef := m.UseRef(c, "")
+	focus := m.UseFocus(c, m.FocusOpts{ID: p.id, Disabled: hardDisabled})
+	latchKey := focus.ID
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if !p.autoFocus {
+			autoFocusedIDRef.Current = ""
+			return nil
+		}
+		if autoFocusedIDRef.Current != latchKey && !hardDisabled {
+			autoFocusedIDRef.Current = latchKey
+			if (inModal || !anyUIModalOpen()) && focus.Focus != nil {
+				focus.Focus()
+			}
+		}
+		return nil
+	}, p.autoFocus, latchKey, hardDisabled)
 	hovered, setHovered := m.UseState(c, false)
-	if p.disabled {
-		// Keep disabled controls subtle yet legible with clean surface bounds.
+	m.UseEffect(c, func() m.Cleanup {
+		if hardDisabled {
+			setHovered(false)
+		}
+		return nil
+	}, hardDisabled)
+	if hardDisabled {
+		// Disabled controls sit cleanly on recessed BGInset so they never impersonate enabled ButtonFlat.
 		var bg m.Color
 		fg := th.FGDisabled
 		padX := 2
 		if p.variant == m.ButtonText {
 			padX = 0
 		} else {
-			bg = m.Mix(th.BG, th.BGSecondary, 0.85)
+			bg = th.BGInset
 		}
 		boxSt := m.NewStyle().Fixed().H(1).Row().Align(m.AlignCenter).Justify(m.JustifyCenter).GapAll(1).PadXY(padX, 0)
 		if bg.IsSet() {
@@ -291,12 +376,9 @@ var uiBtnComp = m.Component(func(c *m.Ctx, p uiBtnProps) m.Node {
 		if bg.IsSet() {
 			txtSt = txtSt.BGColor(bg)
 		}
-		var parts []m.Node
-		if p.loading {
-			parts = append(parts, m.Spinner(m.SpinnerProps{}))
-		}
-		parts = append(parts, m.Text(p.label, txtSt))
-		return m.Box(m.Props{ID: p.id, Style: boxSt}, parts...)
+		// Omit ID on the non-focusable Box so Matrix's findNodeByFocusID does not return a non-nil
+		// RelatedTarget when disabling a focused button triggers synthetic focus.repair().
+		return m.Box(m.Props{Style: boxSt}, m.Text(p.label, txtSt))
 	}
 
 	roleCol := th.Primary
@@ -317,10 +399,10 @@ var uiBtnComp = m.Component(func(c *m.Ctx, p uiBtnProps) m.Node {
 	case m.ButtonSolid:
 		switch p.role {
 		case m.RoleDanger:
-			bg = m.Mix(th.BG, th.Error, 0.22)
-			fg = th.Error
+			bg = m.Mix(th.BG, th.Error, 0.34)
+			fg = m.Mix(th.FGHighlightStrong, th.Error, 0.55)
 			if th.Mode == m.ModeLight {
-				bg = m.Mix(th.BG, th.Error, 0.10)
+				bg = m.Mix(th.BG, th.Error, 0.12)
 				fg = m.Mix(th.FGHighlightStrong, th.Error, 0.72)
 			}
 			if focus.Visible || hovered {
@@ -328,10 +410,10 @@ var uiBtnComp = m.Component(func(c *m.Ctx, p uiBtnProps) m.Node {
 				fg = th.BG
 			}
 		case m.RoleWarning:
-			bg = m.Mix(th.BG, th.Warning, 0.20)
+			bg = m.Mix(th.BG, th.Warning, 0.26)
 			fg = th.Warning
 			if th.Mode == m.ModeLight {
-				bg = m.Mix(th.BG, th.Warning, 0.10)
+				bg = m.Mix(th.BG, th.Warning, 0.12)
 				fg = m.Mix(th.FGHighlightStrong, th.Warning, 0.72)
 			}
 			if focus.Visible || hovered {
@@ -389,54 +471,89 @@ var uiBtnComp = m.Component(func(c *m.Ctx, p uiBtnProps) m.Node {
 		bold = true
 	case m.ButtonText:
 		padX = 0
-		fg = th.FGSecondary
+		// Interactive text actions sit noticeably brighter than passive FGSecondary captions.
+		// Focus uses crisp bold underlined accent ink with transparent background so zero-pad
+		// text links never collapse into clipped solid blocks beside padded buttons.
+		fg = m.Mix(th.FG, th.FGSecondary, 0.45)
 		if p.role != m.RoleDefault {
 			fg = roleCol
 		}
 		if focus.Visible {
-			bg = m.Mix(th.BG, roleCol, 0.18)
-			fg = th.FGHighlightStrong
+			fg = roleCol
+			bold = true
 			focusUnderline = true
 		} else if hovered {
-			bg = m.Mix(th.BG, th.BGSecondary, 0.90)
 			fg = th.FGHighlightStrong
 		}
 	default:
-		// Secondary actions use subtle recessed/lifted surfaces with restrained semantic ink
-		// instead of loud filled blocks, shifting to crisp accent fill on keyboard focus without underline.
-		bg = m.Mix(th.BG, th.BGSecondary, 0.90)
-		fg = m.Mix(th.FGSecondary, th.FG, 0.85)
+		// Secondary actions sit cleanly lifted above disabled BGInset surfaces; default-role focus uses
+		// a distinct neutral-accent tint instead of full solid cyan so Cancel never hijacks primary CTAs.
+		bg = th.BGSecondaryHover
+		fg = th.FGHighlight
 		if th.Mode == m.ModeLight {
 			bg = th.BGSecondary
-			fg = th.FG
+			fg = th.FGHighlight
 		}
 		switch p.role {
 		case m.RolePrimary:
 			fg = th.Primary
-			bg = m.Mix(th.BG, th.Primary, 0.14)
+			bg = m.Mix(th.BG, th.Primary, 0.16)
 			if th.Mode == m.ModeLight {
-				bg = m.Mix(th.BG, th.Primary, 0.10)
+				bg = m.Mix(th.BG, th.Primary, 0.12)
+				fg = m.Mix(th.FGHighlightStrong, th.Primary, 0.72)
 			}
 		case m.RoleDanger:
-			fg = m.Mix(th.FGSecondary, th.Error, 0.85)
-			bg = m.Mix(th.BG, th.Error, 0.12)
+			fg = m.Mix(th.FGHighlight, th.Error, 0.85)
+			bg = m.Mix(th.BG, th.Error, 0.16)
 			if th.Mode == m.ModeLight {
-				fg = th.Error
+				bg = m.Mix(th.BG, th.Error, 0.12)
+				fg = m.Mix(th.FGHighlightStrong, th.Error, 0.72)
 			}
 		case m.RoleWarning:
 			fg = th.Warning
-			bg = m.Mix(th.BG, th.Warning, 0.12)
+			bg = m.Mix(th.BG, th.Warning, 0.16)
+			if th.Mode == m.ModeLight {
+				bg = m.Mix(th.BG, th.Warning, 0.10)
+				fg = m.Mix(th.FGHighlightStrong, th.Warning, 0.72)
+			}
 		case m.RoleSuccess:
 			fg = th.Success
-			bg = m.Mix(th.BG, th.Success, 0.12)
+			bg = m.Mix(th.BG, th.Success, 0.16)
+			if th.Mode == m.ModeLight {
+				bg = m.Mix(th.BG, th.Success, 0.10)
+				fg = m.Mix(th.FGHighlightStrong, th.Success, 0.72)
+			}
 		}
 		if focus.Visible {
-			bg = roleCol
-			fg = th.BG
+			if p.role == m.RoleDefault {
+				if th.Mode == m.ModeLight {
+					bg = m.Mix(th.BGSecondary, th.Primary, 0.30)
+				} else {
+					bg = m.Mix(th.BGSecondaryHover, th.Primary, 0.34)
+				}
+				fg = th.FGHighlightStrong
+				focusUnderline = true
+			} else {
+				bg = roleCol
+				fg = th.BG
+			}
 			bold = true
 		} else if hovered {
-			bg = m.Mix(th.BGSecondary, roleCol, 0.18)
+			bg = m.Mix(th.BGSecondaryHover, roleCol, 0.18)
 			fg = th.FGHighlightStrong
+		}
+	}
+
+	if p.loading {
+		if p.variant != m.ButtonText {
+			bg = th.BGInset
+		}
+		fg = th.FGSecondary
+		if focus.Visible {
+			if p.variant != m.ButtonText {
+				bg = m.Mix(th.BGInset, th.Primary, 0.20)
+			}
+			fg = th.FGHighlight
 		}
 	}
 
@@ -465,7 +582,11 @@ var uiBtnComp = m.Component(func(c *m.Ctx, p uiBtnProps) m.Node {
 
 	var parts []m.Node
 	if p.loading {
-		parts = append(parts, m.Spinner(m.SpinnerProps{}))
+		spinSt := m.NewStyle()
+		if bg.IsSet() {
+			spinSt = spinSt.BGColor(bg)
+		}
+		parts = append(parts, m.Spinner(m.SpinnerProps{Style: spinSt}))
 	}
 	parts = append(parts, m.Text(p.label, labelSt))
 
@@ -502,16 +623,24 @@ type uiSwitchProps struct {
 	id       string
 	checked  bool
 	disabled bool
+	busy     bool
 	label    string
 	onChange func(bool)
 }
 
 // uiSwitch renders a crisp flat rectangular toggle control (zero rounded pill caps) aligned to switchLabelIndent.
 func uiSwitch(id string, checked, disabled bool, label string, onChange func(bool)) m.Node {
+	return uiSwitchBusy(id, checked, disabled, false, label, onChange)
+}
+
+// uiSwitchBusy renders a toggle control that stays focusable while an async save is in flight
+// so keyboard focus never drops onto an unrelated control during toggle RPCs.
+func uiSwitchBusy(id string, checked, disabled, busy bool, label string, onChange func(bool)) m.Node {
 	return uiSwitchComp(uiSwitchProps{
 		id:       id,
 		checked:  checked,
 		disabled: disabled,
+		busy:     busy,
 		label:    label,
 		onChange: onChange,
 	})
@@ -519,8 +648,16 @@ func uiSwitch(id string, checked, disabled bool, label string, onChange func(boo
 
 var uiSwitchComp = m.Component(func(c *m.Ctx, p uiSwitchProps) m.Node {
 	th := m.UseTheme(c)
-	focus := m.UseFocus(c, m.FocusOpts{ID: p.id, Disabled: p.disabled})
+	hardDisabled := p.disabled && !p.busy
+	inactive := p.disabled || p.busy
+	focus := m.UseFocus(c, m.FocusOpts{ID: p.id, Disabled: hardDisabled})
 	hovered, setHovered := m.UseState(c, false)
+	m.UseEffect(c, func() m.Cleanup {
+		if hardDisabled {
+			setHovered(false)
+		}
+		return nil
+	}, hardDisabled)
 	// Minimalist glacial track switch ("◦─" off, "─●" on) with zero chunky background brick.
 	trackText := "◦─"
 	trackFG := th.FGSecondary
@@ -531,9 +668,27 @@ var uiSwitchComp = m.Component(func(c *m.Ctx, p uiSwitchProps) m.Node {
 		trackFG = th.Primary
 		labelFG = th.FGHighlightStrong
 	}
-	if p.disabled {
+	if hardDisabled {
 		trackFG = th.FGDisabled
 		labelFG = m.Mix(th.FGDisabled, th.FGSecondary, 0.55)
+		rowSt := m.NewStyle().H(1).MinW(0).Row().Align(m.AlignCenter).GapAll(1).PadXY(0, 0).Clip()
+		trackBoxSt := m.NewStyle().W(2).H(1).Fixed().Row().Align(m.AlignCenter)
+		trackSt := m.NewStyle().FGColor(trackFG).NoWrapText()
+		parts := []m.Node{m.Box(m.Props{Style: trackBoxSt}, m.Text(trackText, trackSt))}
+		if p.label != "" {
+			lblSt := m.NewStyle().MinW(0).FGColor(labelFG).NoWrapText().Truncate()
+			parts = append(parts, m.Text(p.label, lblSt))
+		}
+		// Omit ID on the non-focusable Box so disabling a focused switch reports RelatedTarget == nil on repair.
+		return m.Box(m.Props{Style: rowSt}, parts...)
+	}
+	if p.busy {
+		trackFG = th.Primary
+		labelFG = th.FGSecondary
+		if focus.Visible {
+			hoverBG = m.Mix(th.BG, th.Primary, 0.14)
+			labelFG = th.FGHighlightStrong
+		}
 	} else if focus.Visible {
 		hoverBG = m.Mix(th.BG, th.Primary, 0.14)
 		trackFG = th.Primary
@@ -546,7 +701,7 @@ var uiSwitchComp = m.Component(func(c *m.Ctx, p uiSwitchProps) m.Node {
 		labelFG = th.FGHighlightStrong
 	}
 	trigger := func() {
-		if !p.disabled && p.onChange != nil {
+		if !inactive && p.onChange != nil {
 			p.onChange(!p.checked)
 		}
 	}
@@ -554,35 +709,49 @@ var uiSwitchComp = m.Component(func(c *m.Ctx, p uiSwitchProps) m.Node {
 	if hoverBG.IsSet() {
 		rowSt = rowSt.BGColor(hoverBG)
 	}
-	if !p.disabled {
+	if !inactive {
 		rowSt.MouseShape = m.MouseShapePointer
 	}
 	trackBoxSt := m.NewStyle().W(2).H(1).Fixed().Row().Align(m.AlignCenter)
-	trackSt := m.NewStyle().FGColor(trackFG).NoWrapText()
-	if hoverBG.IsSet() {
-		trackBoxSt = trackBoxSt.BGColor(hoverBG)
-		trackSt = trackSt.BGColor(hoverBG)
+	var trackNode m.Node
+	if p.busy {
+		spinSt := m.NewStyle().FGColor(trackFG)
+		if hoverBG.IsSet() {
+			trackBoxSt = trackBoxSt.BGColor(hoverBG)
+			spinSt = spinSt.BGColor(hoverBG)
+		}
+		if focus.Visible {
+			spinSt = spinSt.Bold()
+		}
+		trackNode = m.Box(m.Props{Style: trackBoxSt.Justify(m.JustifyCenter)}, m.Spinner(m.SpinnerProps{Style: spinSt}))
+	} else {
+		trackSt := m.NewStyle().FGColor(trackFG).NoWrapText()
+		if hoverBG.IsSet() {
+			trackBoxSt = trackBoxSt.BGColor(hoverBG)
+			trackSt = trackSt.BGColor(hoverBG)
+		}
+		if p.checked || focus.Visible {
+			trackSt = trackSt.Bold()
+		}
+		trackNode = m.Box(m.Props{Style: trackBoxSt}, m.Text(trackText, trackSt))
 	}
-	if (p.checked || focus.Visible) && !p.disabled {
-		trackSt = trackSt.Bold()
-	}
-	parts := []m.Node{m.Box(m.Props{Style: trackBoxSt}, m.Text(trackText, trackSt))}
+	parts := []m.Node{trackNode}
 	if p.label != "" {
 		lblSt := m.NewStyle().MinW(0).FGColor(labelFG).NoWrapText().Truncate()
 		if hoverBG.IsSet() {
 			lblSt = lblSt.BGColor(hoverBG)
 		}
-		if focus.Visible && !p.disabled {
+		if focus.Visible {
 			lblSt = lblSt.Bold().Underline()
 		}
 		parts = append(parts, m.Text(p.label, lblSt))
 	}
 	return m.Surface(m.SurfaceProps{
 		ID:         focus.ID,
-		Focusable:  !p.disabled,
+		Focusable:  true,
 		Borderless: true,
 		Rounded:    m.RadiusNone,
-		Hovered:    hovered && !p.disabled,
+		Hovered:    hovered && !inactive,
 		Focused:    false,
 		Style:      rowSt,
 		OnClick: func(ev *m.MouseEvent) {
@@ -610,12 +779,56 @@ type uiModalProps struct {
 	winH     int
 	footer   m.Node
 	onClose  func()
+	onEscape func()
 	body     []m.Node
+}
+
+// modalMaxBodyH returns the exact usable interior body height inside uiModalComp
+// so scrollable modals never overflow maxH or push their footers off-screen.
+func modalMaxBodyH(winH int, hasSubtitle, hasFooter bool) int {
+	maxH := 24
+	if winH > 0 {
+		if winH >= 32 {
+			maxH = max(10, winH-6)
+		} else {
+			maxH = max(8, winH-4)
+		}
+	}
+	bodyPadY := 1
+	if winH > 0 && winH < 22 {
+		bodyPadY = 0
+	}
+	chrome := 2 + 2 + 2*bodyPadY // border (2) + header row + header divider (2) + body vertical padding
+	if hasSubtitle {
+		chrome++
+	}
+	if hasFooter {
+		chrome += 2 // footer divider + footer row
+	}
+	return max(1, maxH-chrome)
+}
+
+// modalFrameColors returns the opaque scrim-matched border-cell background and hairline border color
+// for rounded modals so underlying filled controls never bleed through border cells and corners have
+// zero rectangular background overhang.
+func modalFrameColors(th m.Theme) (frameBG, borderCol m.Color) {
+	frameBG = th.Backdrop.BlendOver(th.BG)
+	borderCol = th.BorderHighlight
+	if th.Mode == m.ModeLight {
+		borderCol = m.Mix(th.FGSecondary, th.FGHighlight, 0.35)
+	}
+	return frameBG, borderCol
 }
 
 // uiModal renders a crisp zero-bleed rounded-border modal overlay with a flat rectangular close button
 // and zero half-block morph perimeter or smudged shadow artifacts.
 func uiModal(open bool, title, subtitle string, width, winW, winH int, footer m.Node, onClose func(), body ...m.Node) m.Node {
+	return uiModalWithEscape(open, title, subtitle, width, winW, winH, footer, onClose, nil, body...)
+}
+
+// uiModalWithEscape renders a uiModal with a custom Escape handler (for example, clearing a search
+// query before closing) while keeping the close button and backdrop click bound to onClose.
+func uiModalWithEscape(open bool, title, subtitle string, width, winW, winH int, footer m.Node, onClose, onEscape func(), body ...m.Node) m.Node {
 	if !open {
 		return nil
 	}
@@ -628,12 +841,101 @@ func uiModal(open bool, title, subtitle string, width, winW, winH int, footer m.
 		winH:     winH,
 		footer:   footer,
 		onClose:  onClose,
+		onEscape: onEscape,
 		body:     body,
 	})
 }
 
 var activeModalCount atomic.Int32
+var activeModalStore = m.NewStore(int32(0))
+var topModalSeqStore = m.NewStore(int64(0))
+var nextModalSeq atomic.Int64
+var nextPortalSeq atomic.Int64
+var modalSeqMu sync.Mutex
+var modalSeqStack []int64
 var portalChordHandler atomic.Pointer[func(*m.KeyEvent)]
+
+// allocPortalZ allocates a strictly increasing portal z-index for each newly opened modal.
+// It never resets during the session so same-frame handoffs can never invert z-order.
+func allocPortalZ() int {
+	return 900 + int(nextPortalSeq.Add(1))
+}
+
+// pushModalSeq appends seq onto the active modal stack.
+func pushModalSeq(seq int64) {
+	modalSeqMu.Lock()
+	modalSeqStack = append(modalSeqStack, seq)
+	modalSeqMu.Unlock()
+	topModalSeqStore.Set(seq)
+}
+
+// removeModalSeq removes seq from any position in the active modal stack so out-of-order closes
+// never orphan Escape handling on underlying modals.
+func removeModalSeq(seq int64) {
+	modalSeqMu.Lock()
+	for i := len(modalSeqStack) - 1; i >= 0; i-- {
+		if modalSeqStack[i] == seq {
+			modalSeqStack = append(modalSeqStack[:i], modalSeqStack[i+1:]...)
+			break
+		}
+	}
+	var top int64
+	if len(modalSeqStack) > 0 {
+		top = modalSeqStack[len(modalSeqStack)-1]
+	}
+	modalSeqMu.Unlock()
+	topModalSeqStore.Set(top)
+}
+
+// topModalSeq returns the sequence number of the currently topmost active modal, or 0 if none.
+func topModalSeq() int64 {
+	modalSeqMu.Lock()
+	var top int64
+	if len(modalSeqStack) > 0 {
+		top = modalSeqStack[len(modalSeqStack)-1]
+	}
+	modalSeqMu.Unlock()
+	return top
+}
+
+// useTopModalSeq reactively subscribes a component to the topmost active modal sequence.
+func useTopModalSeq(c *m.Ctx) int64 {
+	return m.UseStore(c, topModalSeqStore)
+}
+
+// isTopModalSeq reports whether seq is currently the topmost active modal on the stack.
+func isTopModalSeq(seq int64) bool {
+	if seq == 0 {
+		return false
+	}
+	modalSeqMu.Lock()
+	top := len(modalSeqStack) > 0 && modalSeqStack[len(modalSeqStack)-1] == seq
+	modalSeqMu.Unlock()
+	return top
+}
+
+// enterUIModal increments the mounted modal count and notifies reactive subscribers.
+func enterUIModal() int32 {
+	n := activeModalCount.Add(1)
+	activeModalStore.Set(n)
+	return n
+}
+
+// leaveUIModal decrements the mounted modal count and notifies reactive subscribers.
+func leaveUIModal() int32 {
+	n := activeModalCount.Add(-1)
+	if n <= 0 {
+		n = 0
+		activeModalCount.Store(0)
+	}
+	activeModalStore.Set(n)
+	return n
+}
+
+// useAnyUIModalOpen reactively subscribes a component to whether any modal overlay is mounted.
+func useAnyUIModalOpen(c *m.Ctx) bool {
+	return m.UseStoreSelect(c, activeModalStore, func(n int32) bool { return n > 0 })
+}
 
 // uiModalCount returns the number of currently mounted uiModal overlays.
 func uiModalCount() int32 {
@@ -665,20 +967,41 @@ func setPortalChordHandler(fn func(*m.KeyEvent)) {
 
 var uiModalComp = m.Component(func(c *m.Ctx, p uiModalProps) m.Node {
 	th := m.UseTheme(c)
+	seqRef := m.UseRef(c, int64(0))
+	// Allocate a strictly increasing portal z-index on open so same-frame handoffs
+	// and stacked prompts always layer in exact open order.
+	portalZ := m.UseMemo(c, func() int {
+		if !p.open {
+			return 900
+		}
+		return allocPortalZ()
+	}, p.open)
 	m.UseLayoutEffect(c, func() m.Cleanup {
 		if !p.open {
 			return nil
 		}
-		activeModalCount.Add(1)
+		enterUIModal()
+		mySeq := nextModalSeq.Add(1)
+		pushModalSeq(mySeq)
+		seqRef.Current = mySeq
 		return func() {
-			activeModalCount.Add(-1)
+			leaveUIModal()
+			removeModalSeq(mySeq)
+			seqRef.Current = 0
 		}
 	}, p.open)
+	isTopModal := func() bool {
+		return isTopModalSeq(seqRef.Current)
+	}
+	escHandler := p.onEscape
+	if escHandler == nil {
+		escHandler = p.onClose
+	}
 	m.UseKey(c, func(ev *m.KeyEvent) {
-		if p.open && ev.Key == m.KeyEscape && ev.Mod == m.ModNone && p.onClose != nil {
+		if p.open && isTopModal() && ev.Key == m.KeyEscape && ev.Mod == m.ModNone && escHandler != nil {
 			ev.StopPropagation()
 			ev.PreventDefault()
-			p.onClose()
+			escHandler()
 		}
 	})
 	if !p.open {
@@ -687,14 +1010,28 @@ var uiModalComp = m.Component(func(c *m.Ctx, p uiModalProps) m.Node {
 	w := clampDialogW(p.width, p.winW)
 	maxH := 24
 	if p.winH > 0 {
-		maxH = max(8, p.winH-2)
+		if p.winH >= 32 {
+			maxH = max(10, p.winH-6)
+		} else {
+			maxH = max(8, p.winH-4)
+		}
+	}
+	modalPadX := 3
+	if p.winW > 0 && p.winW < 100 {
+		modalPadX = 2
+	}
+	bodyPadY := 1
+	if p.winH > 0 && p.winH < 22 {
+		bodyPadY = 0
 	}
 	bg := th.BG
-	var headerLeft m.Node = m.Text(p.title, m.NewStyle().FGColor(th.FGHighlightStrong).BGColor(bg).Bold().Truncate().Grow(1).MinW(0))
-	if p.subtitle != "" {
+	title := oneLine(p.title, 0)
+	subtitle := oneLine(p.subtitle, 0)
+	var headerLeft m.Node = m.Text(title, m.NewStyle().FGColor(th.FGHighlightStrong).BGColor(bg).Bold().NoWrapText().Truncate().Grow(1).MinW(0))
+	if subtitle != "" {
 		headerLeft = m.VStack(
-			m.Text(p.title, m.NewStyle().FGColor(th.FGHighlightStrong).BGColor(bg).Bold().Truncate()),
-			m.Text(p.subtitle, m.NewStyle().FGColor(th.FGSecondary).BGColor(bg).Truncate()),
+			m.Text(title, m.NewStyle().FGColor(th.FGHighlightStrong).BGColor(bg).Bold().NoWrapText().Truncate()),
+			m.Text(subtitle, m.NewStyle().FGColor(th.FGSecondary).BGColor(bg).NoWrapText().Truncate()),
 		).Gap(0).Style(m.NewStyle().Grow(1).MinW(0).BGColor(bg))
 	}
 	headerParts := []m.Node{headerLeft}
@@ -704,7 +1041,7 @@ var uiModalComp = m.Component(func(c *m.Ctx, p uiModalProps) m.Node {
 		closeSt := m.NewStyle().Fixed().H(1).Row().Align(m.AlignCenter).BGColor(bg)
 		closeSt.MouseShape = m.MouseShapePointer
 		headerParts = append(headerParts, m.Box(m.Props{
-			ID:    "modal-close-" + p.title,
+			ID:    "modal-close-" + title,
 			Style: closeSt,
 			OnClick: func(ev *m.MouseEvent) {
 				ev.StopPropagation()
@@ -713,45 +1050,48 @@ var uiModalComp = m.Component(func(c *m.Ctx, p uiModalProps) m.Node {
 		}, m.Text("×", m.NewStyle().FGColor(th.FGSecondary).BGColor(bg).NoWrapText())))
 	}
 	headerRow := m.HStack(headerParts...).Gap(2).Style(
-		m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).BGColor(bg).Fixed(),
+		m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).
+			BGColor(bg).PadXY(modalPadX, 0).Fixed(),
 	)
 	headerBlock := m.VStack(headerRow, m.Divider()).Gap(0).Style(m.NewStyle().WPct(100).BGColor(bg).Fixed())
 	innerParts := []m.Node{headerBlock}
 	if len(p.body) > 0 {
-		innerParts = append(innerParts, m.VStack(p.body...).Gap(1).Style(m.NewStyle().WPct(100).Grow(1).MinH(0).BGColor(bg)))
+		innerParts = append(innerParts, m.VStack(p.body...).Gap(1).Style(
+			m.NewStyle().WPct(100).Grow(1).MinH(0).BGColor(bg).PadTRBL(bodyPadY, modalPadX, bodyPadY, modalPadX).Clip(),
+		))
 	}
 	if p.footer != nil {
-		innerParts = append(innerParts, m.VStack(m.Divider(), p.footer).Gap(0).Style(m.NewStyle().WPct(100).BGColor(bg).Fixed()))
+		footerPadded := m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).BGColor(bg).PadXY(modalPadX, 0),
+		}, p.footer)
+		innerParts = append(innerParts, m.VStack(m.Divider(), footerPadded).Gap(0).Style(m.NewStyle().WPct(100).BGColor(bg).Fixed()))
 	}
-	// Outer border box has no contrasting BG and interior matches th.BG so there is zero BG bleed.
-	// Generous horizontal padding (3 on wide, 2 on narrow) gives floating dialogs web-UI breathing room.
-	modalPadX := 3
-	if p.winW > 0 && p.winW < 100 {
-		modalPadX = 2
-	}
+	// Paint the opaque scrim-matched backdrop color on the rounded modal border frame so underlying
+	// filled buttons never bleed through translucent border cells and rounded corners show zero overhang.
+	frameBG, frameBorder := modalFrameColors(th)
 	card := m.Box(m.Props{
 		FocusTrap: true,
-		Style: m.NewStyle().W(w).MaxH(maxH).Fixed().Col().
-			WithBorder(m.BorderRounded).WithBorderColor(th.BorderHighlight),
-		OnClick: func(ev *m.MouseEvent) { ev.StopPropagation() },
+		Style: m.NewStyle().W(w).MaxH(maxH).Fixed().Col().BGColor(frameBG).
+			WithBorder(m.BorderRounded).WithBorderColor(frameBorder),
+		OnFocusCapture: func(*m.FocusEvent) { topBarFocused.Store(false) },
+		OnClick:        func(ev *m.MouseEvent) { ev.StopPropagation() },
 		OnKeyDownCapture: func(ev *m.KeyEvent) {
 			if h := portalChordHandler.Load(); h != nil && *h != nil {
 				(*h)(ev)
 			}
 		},
 		OnKeyDown: func(ev *m.KeyEvent) {
-			if p.open && ev.Key == m.KeyEscape && ev.Mod == m.ModNone && p.onClose != nil {
+			if p.open && isTopModal() && ev.Key == m.KeyEscape && ev.Mod == m.ModNone && escHandler != nil {
 				ev.StopPropagation()
 				ev.PreventDefault()
-				p.onClose()
+				escHandler()
 			}
 		},
 	}, m.Box(m.Props{
-		Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().GapAll(0).
-			BGColor(bg).PadXY(modalPadX, 0),
+		Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col().GapAll(0).BGColor(bg),
 	}, innerParts...))
 
-	return m.Portal(900, m.Box(m.Props{
+	return m.Portal(portalZ, modalLayerCtx.Provider(true, m.Box(m.Props{
 		Style: m.NewStyle().WPct(100).HPct(100).
 			BGColor(th.Backdrop).
 			Justify(m.JustifyCenter).Align(m.AlignCenter),
@@ -761,7 +1101,7 @@ var uiModalComp = m.Component(func(c *m.Ctx, p uiModalProps) m.Node {
 				p.onClose()
 			}
 		},
-	}, card))
+	}, card)))
 })
 
 // statusTag renders a flat typographic status label without any rounded capsule background.
@@ -844,14 +1184,32 @@ func framedTextArea(th m.Theme, focused bool, rows int, p m.TextAreaProps) m.Nod
 	})
 }
 
+type framedTextRelCaret struct {
+	known bool
+	valid bool
+	x     int
+	y     int
+}
+
 var framedTextAreaComp = m.Component(func(c *m.Ctx, props framedTextAreaProps) m.Node {
 	th := m.UseTheme(c)
+	inModal := m.UseContext(c, modalLayerCtx)
+	uiModalOpen := useAnyUIModalOpen(c)
 	clipRef, clipRect := m.UseMeasure(c)
+	clipRectRef := m.UseRef(c, m.Rect{})
+	clipRectRef.Current = clipRect
+	localHandleRef := m.UseRef(c, (*m.TextAreaHandle)(nil))
 	caret, setCaret := m.UseState(c, m.TextCaret{})
+	caretRel, setCaretRel := m.UseState(c, framedTextRelCaret{})
 
 	p := props.ta
+	if p.HandleRef == nil {
+		p.HandleRef = localHandleRef
+	}
+	handleRef := p.HandleRef
+	activeFocus := props.focused && !p.Disabled && (inModal || !uiModalOpen)
 	borderCol := th.Border
-	if props.focused {
+	if activeFocus {
 		borderCol = th.Primary
 	}
 	innerH := max(1, props.rows)
@@ -880,10 +1238,46 @@ var framedTextAreaComp = m.Component(func(c *m.Ctx, props framedTextAreaProps) m
 	origCaretCb := p.OnCaretChange
 	p.OnCaretChange = func(tc m.TextCaret) {
 		setCaret(tc)
+		cr := clipRectRef.Current
+		if !cr.Empty() {
+			if tc.ScreenRect.Empty() {
+				setCaretRel(framedTextRelCaret{known: true, valid: false})
+			} else {
+				rx := tc.ScreenRect.X - cr.X
+				ry := tc.ScreenRect.Y - cr.Y
+				if rx >= 0 && rx < cr.W && ry >= 0 && ry < cr.H {
+					setCaretRel(framedTextRelCaret{known: true, valid: true, x: rx, y: ry})
+				} else {
+					setCaretRel(framedTextRelCaret{known: true, valid: false})
+				}
+			}
+		}
 		if origCaretCb != nil {
 			origCaretCb(tc)
 		}
 	}
+	valStr := ""
+	if p.Value != nil {
+		valStr = *p.Value
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if clipRect.Empty() || handleRef.Current == nil || handleRef.Current.Caret == nil {
+			return nil
+		}
+		tc := handleRef.Current.Caret()
+		next := framedTextRelCaret{known: true, valid: false}
+		if !tc.ScreenRect.Empty() {
+			rx := tc.ScreenRect.X - clipRect.X
+			ry := tc.ScreenRect.Y - clipRect.Y
+			if rx >= 0 && rx < clipRect.W && ry >= 0 && ry < clipRect.H {
+				next = framedTextRelCaret{known: true, valid: true, x: rx, y: ry}
+			}
+		}
+		if caretRel != next {
+			setCaretRel(next)
+		}
+		return nil
+	}, clipRect.X, clipRect.Y, clipRect.W, clipRect.H, props.rows, activeFocus, valStr)
 
 	// Set Primary = th.BG inside TextArea so Primary.Alpha(.08) blends invisibly to exact th.BG
 	// on dark and light themes; restore high-contrast cursor via the sibling overlay below.
@@ -891,20 +1285,30 @@ var framedTextAreaComp = m.Component(func(c *m.Ctx, props framedTextAreaProps) m
 	taTheme.Primary = th.BG
 
 	var overlayCursor m.Cursor
-	if props.focused && !p.Disabled && !clipRect.Empty() {
+	if activeFocus && !p.ReadOnly && !clipRect.Empty() {
+		showCaret := false
 		cx := 1
 		cy := 0
-		if !caret.ScreenRect.Empty() {
-			cx = max(0, min(clipRect.W-1, caret.ScreenRect.X-clipRect.X))
-			cy = max(0, min(clipRect.H-1, caret.ScreenRect.Y-clipRect.Y))
+		if caretRel.valid {
+			showCaret = true
+			cx = max(0, min(clipRect.W-1, caretRel.x))
+			cy = max(0, min(clipRect.H-1, caretRel.y))
+		} else if !caretRel.known {
+			showCaret = true
+			if !caret.ScreenRect.Empty() {
+				cx = max(0, min(clipRect.W-1, caret.ScreenRect.X-clipRect.X))
+				cy = max(0, min(clipRect.H-1, caret.ScreenRect.Y-clipRect.Y))
+			}
 		}
-		overlayCursor = m.Cursor{
-			Active: true,
-			X:      cx,
-			Y:      cy,
-			Shape:  m.CursorBar,
-			Blink:  true,
-			Color:  th.Primary,
+		if showCaret {
+			overlayCursor = m.Cursor{
+				Active: true,
+				X:      cx,
+				Y:      cy,
+				Shape:  m.CursorBar,
+				Blink:  true,
+				Color:  th.Primary,
+			}
 		}
 	}
 
@@ -1044,31 +1448,50 @@ func listRowPad(l Layout, th m.Theme, selected bool, rightPad int, content m.Nod
 }
 
 // listRowFocus renders a 1-row selectable item that distinguishes focused active selection from
-// dimmed unfocused selection on multi-pane screens, keeping 1 cell of left clearance away from
-// window edges and vertical dividers on wide layouts.
+// dimmed unfocused selection on multi-pane screens, keeping 1 cell between the left rail and text
+// while aligning row text dead-flush with l.PaneX headers.
 func listRowFocus(l Layout, th m.Theme, selected, focused bool, rightPad int, content m.Node) m.Node {
-	return listRowFocusPad(l, th, selected, focused, max(0, l.PaneX-1), rightPad, content)
+	return listRowFocusPad(l, th, selected, focused, max(0, l.PaneX-2), rightPad, content)
 }
 
-// unfocusedSelBG returns a whisper-subtle neutral selection fill for selected rows in unfocused master panes.
+// unfocusedSelBG returns a clearly legible neutral selection fill for selected rows in unfocused master panes.
 func unfocusedSelBG(th m.Theme) m.Color {
-	return m.Mix(th.BG, th.BGSecondary, 0.80)
+	return m.Mix(th.BGSecondary, th.BorderHighlight, 0.28)
 }
 
-// listRowFocusPad renders a 1-row selectable item with explicit left and right clearance outside the highlight.
+// matchHighlightFG returns WCAG AA compliant accent ink for matched search substrings,
+// darkening Primary slightly on light-mode selection fills so contrast exceeds 5.5:1 across all palettes.
+func matchHighlightFG(th m.Theme, selected bool) m.Color {
+	if selected && th.Mode == m.ModeLight {
+		return m.Mix(th.Primary, th.FGHighlightStrong, 0.28)
+	}
+	return th.Primary
+}
+
+// selectedAccentFG darkens accent and semantic inks on light-mode selection fills (FGHighlightBG
+// and unfocusedSelBG) so status dots, badges, and row actions keep > 5.5:1 WCAG AA contrast.
+func selectedAccentFG(th m.Theme, col m.Color, selected bool) m.Color {
+	if selected && th.Mode == m.ModeLight {
+		return m.Mix(col, th.FGHighlightStrong, 0.35)
+	}
+	return col
+}
+
+// listRowFocusPad renders a 1-row selectable item with explicit left and right clearance outside the highlight
+// and a 1-cell breathing gap between the left selection rail and content.
 func listRowFocusPad(l Layout, th m.Theme, selected, focused bool, leftPad, rightPad int, content m.Node) m.Node {
 	_ = l
 	innerStyle := m.NewStyle().WPct(100).H(1).Fixed().Row().Align(m.AlignCenter).PadTRBL(0, 1, 0, 0)
 	var rail m.Node
 	if selected && focused {
 		innerStyle = innerStyle.BGColor(th.FGHighlightBG).FGColor(th.FGHighlightStrong).Bold()
-		rail = m.Text("▎", m.NewStyle().W(1).Fixed().FGColor(th.Primary).BGColor(th.FGHighlightBG))
+		rail = m.Text("▎ ", m.NewStyle().W(2).Fixed().FGColor(th.Primary).BGColor(th.FGHighlightBG))
 	} else if selected {
 		bg := unfocusedSelBG(th)
-		innerStyle = innerStyle.BGColor(bg).FGColor(th.FG)
-		rail = m.Text("▎", m.NewStyle().W(1).Fixed().FGColor(th.BorderHighlight).BGColor(bg))
+		innerStyle = innerStyle.BGColor(bg).FGColor(th.FGHighlight)
+		rail = m.Text("▎ ", m.NewStyle().W(2).Fixed().FGColor(th.FGSecondary).BGColor(bg))
 	} else {
-		rail = m.Box(m.Props{Style: m.NewStyle().W(1).Fixed()})
+		rail = m.Box(m.Props{Style: m.NewStyle().W(2).Fixed()})
 	}
 	return m.Box(m.Props{
 		Style: m.NewStyle().WPct(100).H(1).Fixed().PadTRBL(0, rightPad, 0, leftPad),
@@ -1102,17 +1525,17 @@ var flushTextBtnComp = m.Component(func(c *m.Ctx, p flushTextBtnProps) m.Node {
 			fg = th.FGSecondary
 		}
 	}
-	var bg m.Color
 	txtSt := m.NewStyle().NoWrapText()
 	if focus.Visible {
-		tint := p.fg
-		if !tint.IsSet() {
-			tint = th.Primary
+		// Use transparent background with bold underlined accent ink so zero-pad inline text
+		// buttons (Refresh, Rescan, Copy, Pin, Rename, Fork) never collapse into rectangular bricks.
+		// Preserve custom color only for semantic status roles; upgrade all neutral inks to Primary.
+		tint := th.Primary
+		if p.fg.IsSet() && (colorsClose(p.fg, th.Error) || colorsClose(p.fg, th.Warning) || colorsClose(p.fg, th.Success)) {
+			tint = p.fg
 		}
-		bg = m.Mix(th.BGSecondary, tint, 0.22)
-		st = st.BGColor(bg)
-		fg = th.FGHighlightStrong
-		txtSt = txtSt.BGColor(bg).Bold().Underline()
+		fg = tint
+		txtSt = txtSt.Bold().Underline()
 	} else if hovered {
 		fg = th.FGHighlightStrong
 	}
@@ -1171,19 +1594,30 @@ func refreshBtn(id, label string, onClick func()) m.Node {
 type toggleChipProps struct {
 	id       string
 	checked  bool
+	warn     bool
 	selected bool
 	focused  bool
 	disabled bool
+	busy     bool
 	noFocus  bool
 	onChange func(bool)
 }
 
 var toggleChipComp = m.Component(func(c *m.Ctx, p toggleChipProps) m.Node {
 	th := m.UseTheme(c)
-	focus := m.UseFocus(c, m.FocusOpts{ID: p.id, Disabled: p.disabled || p.noFocus})
+	// Keep busy chips focusable so async toggles (such as MCP SetTools) do not eject keyboard focus.
+	hardDisabled := p.disabled && !p.busy
+	inactive := p.disabled || p.busy
+	focus := m.UseFocus(c, m.FocusOpts{ID: p.id, Disabled: hardDisabled || p.noFocus})
 	hovered, setHovered := m.UseState(c, false)
+	m.UseEffect(c, func() m.Cleanup {
+		if hardDisabled {
+			setHovered(false)
+		}
+		return nil
+	}, hardDisabled)
 	st := m.NewStyle().W(3).H(1).Fixed().Row().Align(m.AlignCenter).Justify(m.JustifyCenter).PadXY(0, 0)
-	if !p.disabled {
+	if !inactive {
 		st.MouseShape = m.MouseShapePointer
 	}
 	glyph := "◦"
@@ -1191,14 +1625,22 @@ var toggleChipComp = m.Component(func(c *m.Ctx, p toggleChipProps) m.Node {
 	bold := false
 	if p.checked {
 		glyph = "●"
-		fg = th.Primary
+		if p.warn {
+			fg = th.Warning
+		} else {
+			fg = th.Primary
+		}
 		bold = true
 	}
 	var chipBG m.Color
-	if p.disabled {
+	if hardDisabled {
 		if p.checked {
 			// Locked-on items (such as Essential skills) stay visibly active instead of looking off.
-			fg = m.Mix(th.Primary, th.FGSecondary, 0.45)
+			base := th.Primary
+			if p.warn {
+				base = th.Warning
+			}
+			fg = m.Mix(base, th.FGSecondary, 0.45)
 		} else {
 			fg = th.FGDisabled
 		}
@@ -1209,22 +1651,31 @@ var toggleChipComp = m.Component(func(c *m.Ctx, p toggleChipProps) m.Node {
 			} else {
 				chipBG = unfocusedSelBG(th)
 			}
+			if p.checked {
+				fg = selectedAccentFG(th, fg, true)
+			} else {
+				fg = th.FGSecondaryHover
+			}
 		}
 	} else {
 		if p.selected {
 			if p.focused {
 				chipBG = th.FGHighlightBG
-				if p.checked {
+				if p.checked && p.warn {
+					fg = selectedAccentFG(th, th.Warning, true)
+				} else if p.checked {
 					fg = th.FGHighlightStrong
 				} else {
 					fg = th.FGHighlight
 				}
 			} else {
 				chipBG = unfocusedSelBG(th)
-				if p.checked {
+				if p.checked && p.warn {
+					fg = selectedAccentFG(th, th.Warning, true)
+				} else if p.checked {
 					fg = m.Mix(th.Primary, th.FGHighlightStrong, 0.35)
 				} else {
-					fg = th.FGSecondary
+					fg = th.FGSecondaryHover
 				}
 			}
 		}
@@ -1236,6 +1687,9 @@ var toggleChipComp = m.Component(func(c *m.Ctx, p toggleChipProps) m.Node {
 			}
 			fg = th.FGHighlightStrong
 			bold = true
+		} else if p.busy {
+			fg = th.FGSecondary
+			bold = false
 		} else if hovered {
 			if p.selected && p.focused {
 				chipBG = m.Mix(th.FGHighlightBG, th.Primary, 0.18)
@@ -1256,19 +1710,26 @@ var toggleChipComp = m.Component(func(c *m.Ctx, p toggleChipProps) m.Node {
 		textSt = textSt.Bold()
 	}
 	trigger := func() {
-		if !p.disabled && p.onChange != nil {
+		if !inactive && p.onChange != nil {
 			p.onChange(!p.checked)
 		}
 	}
+	surfID := focus.ID
+	if hardDisabled || p.noFocus {
+		surfID = ""
+	}
 	return m.Surface(m.SurfaceProps{
-		ID:         focus.ID,
-		Focusable:  !p.disabled && !p.noFocus,
+		ID:         surfID,
+		Focusable:  !hardDisabled && !p.noFocus,
 		Borderless: true,
 		Rounded:    m.RadiusNone,
-		Hovered:    hovered && !p.disabled,
+		Hovered:    hovered && !inactive,
 		Focused:    false,
 		Style:      st.FGColor(fg),
 		OnClick: func(ev *m.MouseEvent) {
+			if hardDisabled {
+				return
+			}
 			ev.StopPropagation()
 			trigger()
 		},
@@ -1294,6 +1755,19 @@ func toggleChipSelected(id string, checked, selected, disabled bool, onChange fu
 	return toggleChipFocus(id, checked, selected, true, disabled, onChange)
 }
 
+// toggleChipBusy renders a focusable glyph toggle that stays focusable while an async toggle RPC is in flight.
+func toggleChipBusy(id string, checked, selected, focused, disabled, busy bool, onChange func(bool)) m.Node {
+	return toggleChipComp(toggleChipProps{
+		id:       id,
+		checked:  checked,
+		selected: selected,
+		focused:  focused,
+		disabled: disabled,
+		busy:     busy,
+		onChange: onChange,
+	})
+}
+
 // toggleChipFocus renders a 1-row glyph toggle matching focused or unfocused row selection fills.
 func toggleChipFocus(id string, checked, selected, focused, disabled bool, onChange func(bool)) m.Node {
 	return toggleChipComp(toggleChipProps{
@@ -1309,9 +1783,15 @@ func toggleChipFocus(id string, checked, selected, focused, disabled bool, onCha
 // toggleChipRow renders a mouse-clickable non-focusable glyph toggle for use inside VirtualList rows
 // so pressing Tab exits the list instead of trapping focus across every row's dot.
 func toggleChipRow(id string, checked, selected, focused, disabled bool, onChange func(bool)) m.Node {
+	return toggleChipRowWarn(id, checked, false, selected, focused, disabled, onChange)
+}
+
+// toggleChipRowWarn renders a non-focusable glyph toggle using th.Warning ink when checked and blocked.
+func toggleChipRowWarn(id string, checked, warn, selected, focused, disabled bool, onChange func(bool)) m.Node {
 	return toggleChipComp(toggleChipProps{
 		id:       id,
 		checked:  checked,
+		warn:     warn,
 		selected: selected,
 		focused:  focused,
 		disabled: disabled,
@@ -1328,47 +1808,80 @@ type flushTabBtnProps struct {
 	onClick  func()
 }
 
+// modalLayerCtx marks subtrees rendered inside an active foreground modal portal so
+// modal-internal active tabs keep their primary underline while background tabs dim cleanly.
+var modalLayerCtx = m.NewContext(false)
+
 var flushTabBtnComp = m.Component(func(c *m.Ctx, p flushTabBtnProps) m.Node {
 	th := m.UseTheme(c)
+	inModal := m.UseContext(c, modalLayerCtx)
+	modalOpen := useAnyUIModalOpen(c)
 	focus := m.UseFocus(c, m.FocusOpts{ID: p.id, Disabled: p.disabled})
 	hovered, setHovered := m.UseState(c, false)
+	m.UseEffect(c, func() m.Cleanup {
+		if p.disabled {
+			setHovered(false)
+		}
+		return nil
+	}, p.disabled)
 	st := m.NewStyle().Fixed().H(1).Row().Align(m.AlignCenter).PadXY(0, 0)
 	if !p.disabled {
 		st.MouseShape = m.MouseShapePointer
 	}
 	labelSt := m.NewStyle().NoWrapText()
 	fg := th.FGSecondary
-	var bg m.Color
+	var tabBG m.Color
 	switch {
 	case p.active:
 		fg = th.FGHighlightStrong
-		labelSt = labelSt.Bold().Underline().WithUnderlineColor(th.Primary)
+		labelSt = labelSt.Bold().Underline()
+		if inModal || !modalOpen {
+			labelSt = labelSt.WithUnderlineColor(th.Primary)
+		}
 		if focus.Visible {
-			bg = m.Mix(th.BGSecondary, th.Primary, 0.24)
+			fg = th.Primary
+			if colorsClose(th.Primary, th.FGHighlightStrong) {
+				if th.Mode == m.ModeLight {
+					tabBG = th.BGInset
+				} else {
+					tabBG = th.BGSecondaryHover
+				}
+			}
 		}
 	case p.disabled:
 		fg = th.FGDisabled
 	case focus.Visible:
-		// Signal keyboard focus on inactive tabs with fill and bold ink without mimicking the active underline.
-		fg = th.FGHighlightStrong
-		bg = m.Mix(th.BGSecondary, th.Primary, 0.24)
+		// Signal keyboard focus on inactive zero-pad tabs with bold Primary ink (no cramped brick
+		// and no active underline) matching flushTextBtnComp, with monochrome surface fallback.
+		fg = th.Primary
 		labelSt = labelSt.Bold()
+		if colorsClose(th.Primary, th.FGHighlightStrong) {
+			if th.Mode == m.ModeLight {
+				tabBG = th.BGInset
+			} else {
+				tabBG = th.BGSecondaryHover
+			}
+		}
 	case hovered:
 		fg = th.FGHighlight
 	}
-	if bg.IsSet() {
-		st = st.BGColor(bg)
-		labelSt = labelSt.BGColor(bg)
-	}
 	st = st.FGColor(fg)
 	labelSt = labelSt.FGColor(fg)
+	if tabBG.IsSet() {
+		st = st.BGColor(tabBG)
+		labelSt = labelSt.BGColor(tabBG)
+	}
 	trigger := func() {
 		if !p.disabled && p.onClick != nil {
 			p.onClick()
 		}
 	}
+	surfID := focus.ID
+	if p.disabled {
+		surfID = ""
+	}
 	return m.Surface(m.SurfaceProps{
-		ID:         focus.ID,
+		ID:         surfID,
 		Focusable:  !p.disabled,
 		Borderless: true,
 		Rounded:    m.RadiusNone,
@@ -1400,44 +1913,6 @@ func flushTabBtn(id, label string, active, disabled bool, onClick func()) m.Node
 		disabled: disabled,
 		onClick:  onClick,
 	})
-}
-
-// subTab describes one item in a compact single-row inline navigation strip.
-type subTab struct {
-	ID    string
-	Label string
-	Badge string
-}
-
-// renderSubNav draws a crisp 1-row secondary tab strip on the base background, aligned with EdgeX.
-func renderSubNav(l Layout, th m.Theme, idPrefix, active string, items []subTab, onSelect func(string), trailing ...m.Node) m.Node {
-	btns := make([]m.Node, 0, len(items))
-	for _, it := range items {
-		item := it
-		lbl := item.Label
-		if item.Badge != "" {
-			lbl += " " + item.Badge
-		}
-		btns = append(btns, flushTabBtn(
-			idPrefix+"-"+item.ID,
-			lbl,
-			item.ID == active,
-			false,
-			func() { onSelect(item.ID) },
-		))
-	}
-	barStyle := m.NewStyle().WPct(100).H(1).Fixed().Row().
-		Justify(m.JustifySpaceBetween).Align(m.AlignCenter).
-		BGColor(th.BG).PadXY(l.EdgeX, 0).Clip()
-	tabRow := m.HStack(btns...).Gap(l.GapCol).Style(m.NewStyle().Align(m.AlignCenter).MinW(0).Clip())
-	var bar m.Node
-	if len(trailing) == 0 {
-		bar = m.Box(m.Props{Style: barStyle}, tabRow)
-	} else {
-		right := m.HStack(trailing...).Gap(l.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
-		bar = m.Box(m.Props{Style: barStyle}, tabRow, right)
-	}
-	return m.VStack(bar, m.Divider()).Style(m.NewStyle().WPct(100).Fixed())
 }
 
 // sectionHeading renders a consistent uppercase-style or bold section header with a subtle muted subtitle.

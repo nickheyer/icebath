@@ -81,7 +81,7 @@ func BuildThemes(palette string, compact bool) (dark, light m.Theme) {
 		lightPrimary = m.Hex("#047857")
 	case "amber":
 		darkPrimary = m.Hex("#fbbf24")
-		lightPrimary = m.Hex("#b45309")
+		lightPrimary = m.Hex("#92400e")
 	case "violet":
 		darkPrimary = m.Hex("#c084fc")
 		lightPrimary = m.Hex("#6d28d9")
@@ -108,16 +108,16 @@ func BuildThemes(palette string, compact bool) (dark, light m.Theme) {
 	dark.FG = darkFG
 	dark.FGHighlight = m.Hex("#eaf0f8")
 	dark.FGHighlightStrong = m.Hex("#f6f9fd")
-	dark.FGSecondary = m.Hex("#7b879c")
-	dark.FGSecondaryHover = m.Hex("#9aa8be")
+	dark.FGSecondary = m.Hex("#8794aa")
+	dark.FGSecondaryHover = m.Hex("#a4b2c8")
 	dark.FGDisabled = m.Hex("#637085")
-	dark.Border = m.Hex("#1e2431")
-	dark.BorderHighlight = m.Hex("#313d52")
+	dark.Border = m.Hex("#283142")
+	dark.BorderHighlight = m.Hex("#3c4b66")
 	dark.BorderFocused = darkPrimary
 	dark.Primary = darkPrimary
 	dark.Primary50 = darkPrimary.Alpha(0.50)
 	dark.FGHighlightBG = m.Mix(darkBG, darkPrimary, 0.14)
-	dark.Scrollbar = m.Hex("#2a3446")
+	dark.Scrollbar = m.Hex("#3b4963")
 	dark.Success = m.Hex("#4ade80")
 	dark.Warning = m.Hex("#fbbf24")
 	dark.Error = m.Hex("#f87171")
@@ -149,8 +149,8 @@ func BuildThemes(palette string, compact bool) (dark, light m.Theme) {
 	light.Primary50 = lightPrimary.Alpha(0.50)
 	light.FGHighlightBG = m.Mix(lightBG, lightPrimary, 0.14)
 	light.Scrollbar = m.Hex("#94a3b8")
-	light.Success = m.Hex("#15803d")
-	light.Warning = m.Hex("#b45309")
+	light.Success = m.Hex("#166534")
+	light.Warning = m.Hex("#92400e")
 	light.Error = m.Hex("#b91c1c")
 
 	if compact {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -20,129 +21,305 @@ import (
 
 	"github.com/lotekrelay/icebath/v2"
 	"github.com/lotekrelay/icebath/v2/cmd/icebath/internal/state"
-	approvalsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/approvals/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/approvals/v1/approvalsv1connect"
 	backupv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/backup/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/backup/v1/backupv1connect"
 	configv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 	doctorv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/doctor/v1/doctorv1connect"
-	installv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/install/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/install/v1/installv1connect"
 	logsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/logs/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/logs/v1/logsv1connect"
-	packagesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/packages/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/packages/v1/packagesv1connect"
-	pausev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/pause/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/pause/v1/pausev1connect"
-	peersv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/peers/v1/peersv1connect"
 	profilev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/profile/v1/profilev1connect"
-	remotev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/remote/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/remote/v1/remotev1connect"
-	secretsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/secrets/v1/secretsv1connect"
-	securityv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/security/v1/securityv1connect"
 	setupv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/setup/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/setup/v1/setupv1connect"
 	statusv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/status/v1/statusv1connect"
-	toolsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
-	updatev1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/update/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/update/v1/updatev1connect"
-	vaultv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/vault/v1"
-	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/vault/v1/vaultv1connect"
 )
 
 type systemProps struct {
 	app           *state.App
 	layout        Layout
-	activeTab     string // "setup", "security", "tools", "doctor", "profiles", "logs"
-	onTab         func(string)
-	openProviders func()
+	activeID      string
+	onSelect      func(string)
+	showRail      bool
+	drawerOpen    bool
+	onCloseDrawer func()
+	activateSeq   uint64
+	setupDue      bool
+	onSubContext  func(string)
+	services      []state.RPCService
+	selectedSvc   string
+	onSelectSvc   func(string)
+	setRPCEscape  func(func() bool)
+	openWorkspace func(id string)
 	openSettings  func(sec, key string)
 	openChat      func()
-	openWorkspace func(tab string)
 	linkRev       uint64
 	profile       string
 }
 
+type sysActivateReq struct {
+	id  string
+	seq uint64
+}
+
 var systemComp = m.Component(func(c *m.Ctx, p systemProps) m.Node {
 	th := m.UseTheme(c)
+	win := m.UseWindowSize(c)
 	L := p.layout
-	tab := cmp.Or(p.activeTab, "setup")
+	activeID := findNavDef(systemNavDefs, cmp.Or(p.activeID, "setup")).ID
+	wideRail := (win.W <= 0 || win.W >= navRailBreakpoint) && p.showRail
 
-	subTabs := []subTab{
-		{ID: "setup", Label: "Setup"},
-		{ID: "security", Label: "Security"},
-		{ID: "tools", Label: "Tools & Programs"},
-		{ID: "doctor", Label: "Doctor & Status"},
-		{ID: "profiles", Label: "Profiles & Peers"},
-		{ID: "logs", Label: "Logs"},
+	activateReq, updateActivateReq := m.UseUpdater(c, sysActivateReq{})
+	lastActivateSeqRef := m.UseRef(c, uint64(0))
+
+	dots := map[string]m.Color{}
+	if p.setupDue {
+		dots["setup"] = th.Warning
 	}
 
-	sub := sysSubProps{
-		app:           p.app,
-		layout:        L,
-		linkRev:       p.linkRev,
-		profile:       p.profile,
-		onTab:         p.onTab,
-		openProviders: p.openProviders,
-		openSettings:  p.openSettings,
-		openChat:      p.openChat,
-		openWorkspace: p.openWorkspace,
+	handleSelect := func(id string) {
+		updateActivateReq(func(prev sysActivateReq) sysActivateReq {
+			return sysActivateReq{id: "", seq: prev.seq}
+		})
+		if p.onSelect != nil {
+			p.onSelect(id)
+		}
+	}
+	handleActivate := func(id string) {
+		target := findNavDef(systemNavDefs, id).ID
+		updateActivateReq(func(prev sysActivateReq) sysActivateReq {
+			return sysActivateReq{id: target, seq: prev.seq + 1}
+		})
+	}
+	var openSubSystem func(string)
+	if p.onSelect != nil {
+		openSubSystem = func(id string) {
+			target := findNavDef(systemNavDefs, id).ID
+			p.onSelect(target)
+			handleActivate(target)
+		}
 	}
 
-	var body m.Node
-	switch tab {
-	case "security":
-		body = sysSecurityComp(sub)
-	case "tools":
-		body = sysToolsComp(sub)
-	case "doctor":
-		body = sysDoctorComp(sub)
-	case "profiles":
-		body = sysProfilesComp(sub)
-	case "logs":
-		body = sysLogsComp(sub)
-	default:
-		body = sysSetupComp(sub)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if p.activateSeq > 0 && p.activateSeq != lastActivateSeqRef.Current {
+			lastActivateSeqRef.Current = p.activateSeq
+			handleActivate(activeID)
+		}
+		return nil
+	}, p.activateSeq, activeID)
+
+	destFocusSeq := uint64(0)
+	if !p.drawerOpen && activateReq.id == activeID {
+		destFocusSeq = activateReq.seq
 	}
 
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col()},
-		renderSubNav(L, th, "sys", tab, subTabs, p.onTab),
-		m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).Clip()}, body),
-	)
+	return navShellComp(navShellProps{
+		idPrefix:              "sys",
+		title:                 "System",
+		defs:                  systemNavDefs,
+		activeID:              activeID,
+		dots:                  dots,
+		layout:                L,
+		showRail:              p.showRail,
+		drawerOpen:            p.drawerOpen,
+		suppressRailAutoFocus: p.activateSeq > 0,
+		onCloseDrawer:         p.onCloseDrawer,
+		onSelect:              handleSelect,
+		onActivate:            handleActivate,
+		renderBody: func(paneW int) m.Node {
+			sub := sysSubProps{
+				app:           p.app,
+				layout:        L,
+				paneW:         paneW,
+				focusSeq:      destFocusSeq,
+				linkRev:       p.linkRev,
+				profile:       p.profile,
+				onSelect:      openSubSystem,
+				openWorkspace: p.openWorkspace,
+				openSettings:  p.openSettings,
+				openChat:      p.openChat,
+				onSubContext:  p.onSubContext,
+			}
+			switch activeID {
+			case "status":
+				return sysStatusComp(sub).Key("sys-dest-status")
+			case "doctor":
+				return sysDoctorOnlyComp(sub).Key("sys-dest-doctor")
+			case "profiles":
+				return sysProfilesOnlyComp(sub).Key("sys-dest-profiles")
+			case "pause":
+				return sysEmergencyStopComp(sub).Key("sys-dest-pause")
+			case "approvals":
+				return sysApprovalsComp(sub).Key("sys-dest-approvals")
+			case "audit":
+				return sysAuditComp(sub).Key("sys-dest-audit")
+			case "vault":
+				return sysVaultComp(sub).Key("sys-dest-vault")
+			case "secrets":
+				return sysSecretsComp(sub).Key("sys-dest-secrets")
+			case "sandbox":
+				return sysSandboxComp(sub).Key("sys-dest-sandbox")
+			case "tools":
+				return sysToolsOnlyComp(sub).Key("sys-dest-tools")
+			case "programs":
+				return sysProgramsComp(sub).Key("sys-dest-programs")
+			case "service":
+				return sysServiceComp(sub).Key("sys-dest-service")
+			case "updates":
+				return sysUpdatesComp(sub).Key("sys-dest-updates")
+			case "backups":
+				return sysBackupsComp(sub).Key("sys-dest-backups")
+			case "server":
+				return sysServerComp(sub).Key("sys-dest-server")
+			case "peers":
+				return sysPeersComp(sub).Key("sys-dest-peers")
+			case "logs":
+				return sysLogsComp(sub).Key("sys-dest-logs")
+			case "rpc":
+				return servicesComp(servicesProps{
+					app:          p.app,
+					layout:       L,
+					paneW:        paneW,
+					embedded:     wideRail,
+					focusSeq:     destFocusSeq,
+					linkRev:      p.linkRev,
+					profile:      p.profile,
+					services:     p.services,
+					selected:     p.selectedSvc,
+					onSelect:     p.onSelectSvc,
+					setRPCEscape: p.setRPCEscape,
+					onSubContext: p.onSubContext,
+				}).Key("sys-dest-rpc")
+			default:
+				return sysSetupComp(sub).Key("sys-dest-setup")
+			}
+		},
+	})
 })
 
 type sysSubProps struct {
 	app           *state.App
 	layout        Layout
+	paneW         int
+	focusSeq      uint64
 	linkRev       uint64
 	profile       string
-	onTab         func(string)
-	openProviders func()
+	onSelect      func(string)
+	openWorkspace func(string)
 	openSettings  func(sec, key string)
 	openChat      func()
-	openWorkspace func(tab string)
+	onSubContext  func(string)
+}
+
+// sysFocusPromoter tracks destination focus activation across async initial loads so focus
+// lands on the primary content target once data arrives unless the user moves focus manually.
+type sysFocusPromoter struct {
+	lastSeq        uint64
+	pending        bool
+	autoFallbackID string
+}
+
+func (f *sysFocusPromoter) cancel() {
+	f.pending = false
+	f.autoFallbackID = ""
+}
+
+func (f *sysFocusPromoter) onFocusCapture(ev *m.FocusEvent) {
+	if !f.pending {
+		return
+	}
+	id := ""
+	if ev != nil && ev.Target != nil {
+		id = ev.Target.ID()
+	}
+	if f.autoFallbackID != "" && id == f.autoFallbackID {
+		f.autoFallbackID = ""
+		return
+	}
+	if ev == nil || ev.RelatedTarget == nil {
+		return
+	}
+	f.cancel()
+}
+
+func (f *sysFocusPromoter) onBlurOutside(ev *m.FocusEvent) {
+	if anyUIModalOpen() {
+		return
+	}
+	if ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+		f.cancel()
+	}
+}
+
+// sysClickFocusGuard tracks the focused control inside a system pane so
+// Matrix's post-OnClick drainFocus() does not cancel pendingFocus queued by
+// clicking an unfocused control.
+type sysClickFocusGuard struct {
+	focusedID     string
+	pendingOrigin string
+}
+
+func useSysClickFocusGuard(c *m.Ctx) *sysClickFocusGuard {
+	return m.UseRef(c, &sysClickFocusGuard{}).Current
+}
+
+func (g *sysClickFocusGuard) markClickOrigin(originID string) {
+	if originID != "" && g.focusedID != originID {
+		g.pendingOrigin = originID
+	} else {
+		g.pendingOrigin = ""
+	}
+}
+
+func (g *sysClickFocusGuard) clearOrigin() {
+	g.pendingOrigin = ""
+}
+
+func (g *sysClickFocusGuard) onBlurOutside(ev *m.FocusEvent) {
+	if ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+		g.focusedID = ""
+		g.pendingOrigin = ""
+	}
+}
+
+func (g *sysClickFocusGuard) shouldCancelPending(ev *m.FocusEvent, hasPending bool) bool {
+	id := ""
+	if ev != nil && ev.Target != nil {
+		id = ev.Target.ID()
+	}
+	if id != "" {
+		g.focusedID = id
+	}
+	if ev != nil && ev.RelatedTarget != nil && hasPending {
+		if id != "" && ev.RelatedTarget.ID() == id {
+			if g.pendingOrigin == id {
+				g.pendingOrigin = ""
+			}
+			return false
+		}
+		if id != "" && g.pendingOrigin != "" && id == g.pendingOrigin {
+			g.pendingOrigin = ""
+			return false
+		}
+		g.pendingOrigin = ""
+		return true
+	}
+	if id != "" {
+		g.pendingOrigin = ""
+	}
+	return false
 }
 
 const (
 	toolsColNameW          = 26
+	toolsColNameWideW      = 32
 	toolsColNameCompactW   = 20
 	toolsColGroupW         = 14
 	toggleChipColW         = 3
-	secNarrowBreakpoint    = 110
 	toolsSplitBreakpoint   = 124
-	doctorNarrowBreakpoint = 100
-	doctorWideCardBreak    = 176
-	profSplitBreakpoint    = 115
 	profCardInnerBreak     = 76
-	remCardInnerBreak      = 68
+	remCardInnerBreak      = 42
 	logsInlineBreakpoint   = 100
 	logsMergedBreakpoint   = 120
 	logsMaxLines           = 500
@@ -150,6 +327,232 @@ const (
 	logsMergedSearchInputW = 20
 	setupPickerTallMaxH    = 10
 )
+
+// sysEffectiveW returns the effective content pane width, falling back to winW when paneW is unset.
+func sysEffectiveW(paneW, winW int) int {
+	effW := paneW
+	if effW <= 0 {
+		effW = winW
+	}
+	if effW <= 0 {
+		effW = 180
+	}
+	return effW
+}
+
+// sysEditorialContentW returns the usable text and control width inside a MaxFormW-constrained body.
+func sysEditorialContentW(l Layout, effW int) int {
+	bodyW := effW
+	if l.MaxFormW > 0 && bodyW > l.MaxFormW {
+		bodyW = l.MaxFormW
+	}
+	return max(20, bodyW-2*l.PaneX)
+}
+
+func focusableID(id string, focusable bool) string {
+	if focusable {
+		return id
+	}
+	return ""
+}
+
+// sysScrollFocusRescue tracks whether a conditional ScrollView directly holds
+// focus and moves focus to a valid fallback target in UseLayoutEffect when
+// Focusable flips from true to false, preventing focus.repair() from wrapping
+// to the Top Bar.
+type sysScrollFocusRescue struct {
+	scrollID      string
+	focused       bool
+	pendingRescue bool
+	prevScrollID  string
+	prevScrolls   bool
+}
+
+func (r *sysScrollFocusRescue) onFocusCapture(ev *m.FocusEvent) {
+	if ev == nil || ev.Target == nil {
+		return
+	}
+	id := ev.Target.ID()
+	if r.scrollID != "" && id == r.scrollID {
+		r.focused = true
+		r.pendingRescue = false
+	} else if id != "" {
+		r.focused = false
+		r.pendingRescue = false
+	}
+}
+
+func (r *sysScrollFocusRescue) onBlurCapture(ev *m.FocusEvent) {
+	if anyUIModalOpen() {
+		return
+	}
+	if ev == nil || ev.Target == nil {
+		return
+	}
+	if r.scrollID != "" && ev.Target.ID() == r.scrollID {
+		r.focused = false
+		r.pendingRescue = false
+	}
+}
+
+func useSysScrollFocusRescue(c *m.Ctx, scrollID string, scrolls bool, fallback func() string) *sysScrollFocusRescue {
+	appHandle := m.UseApp(c)
+	uiModalOpen := useAnyUIModalOpen(c)
+	ref := m.UseRef(c, &sysScrollFocusRescue{})
+	r := ref.Current
+	r.scrollID = scrollID
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		prevID := r.prevScrollID
+		prevScrolls := r.prevScrolls
+		r.prevScrollID = scrollID
+		r.prevScrolls = scrolls
+		sameID := prevID != "" && prevID == scrollID
+		if !sameID {
+			r.focused = false
+			r.pendingRescue = false
+			return nil
+		}
+		if prevScrolls && !scrolls && r.focused {
+			if anyUIModalOpen() {
+				r.pendingRescue = true
+				return nil
+			}
+			r.focused = false
+			r.pendingRescue = false
+			if appHandle.SetFocus != nil && fallback != nil {
+				if fb := fallback(); fb != "" {
+					appHandle.SetFocus(fb)
+				}
+			}
+			return nil
+		}
+		if r.pendingRescue {
+			if scrolls {
+				r.pendingRescue = false
+				return nil
+			}
+			if !anyUIModalOpen() {
+				r.focused = false
+				r.pendingRescue = false
+				if appHandle.SetFocus != nil && fallback != nil {
+					if fb := fallback(); fb != "" {
+						appHandle.SetFocus(fb)
+					}
+				}
+			}
+		}
+		return nil
+	}, scrollID, scrolls, uiModalOpen)
+	return r
+}
+
+func useSysProfileSwitchSeq(c *m.Ctx, app *state.App) uint64 {
+	if app == nil {
+		return 0
+	}
+	return m.UseStoreSelect(c, app.Link, func(l state.Link) uint64 { return l.ProfileSwitchSeq })
+}
+
+func useSysSwitchRollbackSeq(c *m.Ctx, app *state.App) uint64 {
+	if app == nil {
+		return 0
+	}
+	return m.UseStoreSelect(c, app.Link, func(l state.Link) uint64 { return l.SwitchRollbackSeq })
+}
+
+func sysProfileSwitchCurrent(app *state.App, expectedSeq uint64) bool {
+	return app != nil && app.CheckProfileSeq(expectedSeq)
+}
+
+func sysCommittedProfileSeqMatches(app *state.App, expectedSeq uint64) bool {
+	return app == nil || app.Link == nil || app.Link.Get().ProfileSwitchSeq == expectedSeq
+}
+
+func sysProfileLoadToken(app *state.App, expectedSwitchSeq uint64) (uint64, bool) {
+	if app == nil {
+		return 0, false
+	}
+	tokSwitchSeq, rollbackSeq, ok := app.ProfileSwitchToken()
+	if !ok || tokSwitchSeq != expectedSwitchSeq {
+		return 0, false
+	}
+	if app.Link != nil && app.Link.Get().ProfileSwitchSeq != expectedSwitchSeq {
+		return 0, false
+	}
+	return rollbackSeq, true
+}
+
+func sysProfileLoadStable(app *state.App, expectedSwitchSeq, startRollbackSeq uint64) bool {
+	if app == nil || !app.CheckProfileStable(expectedSwitchSeq, startRollbackSeq) {
+		return false
+	}
+	return app.Link == nil || app.Link.Get().ProfileSwitchSeq == expectedSwitchSeq
+}
+
+func useSysScrollReset(c *m.Ctx, ref *m.Ref[*m.ScrollHandle], deps ...any) {
+	mountedRef := m.UseRef(c, false)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if !mountedRef.Current {
+			mountedRef.Current = true
+			return nil
+		}
+		if h := ref.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		return nil
+	}, deps...)
+}
+
+// useSysModalCloseDelay reports true on the exact commit a modal closes and
+// schedules a follow-up foreground pass so pending focus handoffs run after
+// Matrix FocusTrap's post-commit focus.repair().
+func useSysModalCloseDelay(c *m.Ctx, modalOpen bool) (bool, uint64) {
+	prevOpenRef := m.UseRef(c, modalOpen)
+	tick, bumpTick := m.UseUpdater(c, uint64(0))
+	closingNow := prevOpenRef.Current && !modalOpen
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		wasOpen := prevOpenRef.Current
+		prevOpenRef.Current = modalOpen
+		if wasOpen && !modalOpen {
+			bumpTick(func(n uint64) uint64 { return n + 1 })
+		}
+		return nil
+	}, modalOpen)
+	return closingNow, tick
+}
+
+// useSysOfflineRefreshFocus moves focus synchronously to refreshID in UseLayoutEffect
+// when a pane transitions online to offline while focused, preventing focus.repair()
+// from flashing the Top Bar before passive effects run.
+func useSysOfflineRefreshFocus(c *m.Ctx, offline, modalBlocked bool, paneFocusedRef *m.Ref[*atomic.Bool], clickGuard *sysClickFocusGuard, clearPending func(), refreshID string) {
+	appHandle := m.UseApp(c)
+	prevOfflineRef := m.UseRef(c, offline)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		wentOffline := !prevOfflineRef.Current && offline
+		prevOfflineRef.Current = offline
+		if !wentOffline || !paneFocusedRef.Current.Load() || modalBlocked || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		if clickGuard != nil {
+			clickGuard.clearOrigin()
+		}
+		if clearPending != nil {
+			clearPending()
+		}
+		appHandle.SetFocus(refreshID)
+		return nil
+	}, offline, modalBlocked)
+}
+
+// sysEditorialPad constrains single-column editorial scroll bodies to MaxFormW with clean padding.
+func sysEditorialPad(l Layout, scrolling bool) m.Style {
+	py := max(1, l.PaneY)
+	rightPad := l.PaneX
+	if scrolling {
+		rightPad = l.ScrollGap
+	}
+	return m.NewStyle().WPct(100).MaxW(l.MaxFormW).PadTRBL(py, rightPad, py, l.PaneX)
+}
 
 // cardScrollPad keeps at least 1 row of top and bottom breathing room around card columns,
 // using ScrollGap on the right when a vertical scrollbar is shown and PaneX when static.
@@ -162,19 +565,57 @@ func cardScrollPad(l Layout, scrolling bool) m.Style {
 	return m.NewStyle().WPct(100).PadTRBL(py, rightPad, py, l.PaneX)
 }
 
-// cleanProgramNote removes raw /programs slash hints when inline action buttons already handle them.
+// trimMetaPeriod strips a redundant single trailing period from dot-separated metadata fragments
+// while preserving multi-dot ellipses.
+func trimMetaPeriod(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "...") {
+		s = strings.TrimRight(s, ".")
+	}
+	return strings.TrimSpace(s)
+}
+
+// cleanProgramNote removes redundant /programs slash hints when inline action buttons handle them
+// and rewrites any remaining /programs commands into natural TUI guidance.
 func cleanProgramNote(raw string, stripInstall, stripCheck bool) string {
 	note := oneLineSummary(raw)
-	if note == "" || (!stripInstall && !stripCheck) {
-		return note
+	if note == "" {
+		return ""
 	}
-	lowerAll := strings.ToLower(note)
-	needStrip := (stripInstall && strings.Contains(lowerAll, "/programs install")) ||
-		(stripCheck && strings.Contains(lowerAll, "/programs check"))
-	if !needStrip {
-		return note
+	return trimMetaPeriod(cleanProgramLine(note, stripInstall, stripCheck))
+}
+
+// cleanProgramText rewrites /programs and other CLI slash commands in package stream status,
+// errors, warnings, and refusals into natural TUI guidance.
+func cleanProgramText(raw string, stripInstall, stripCheck bool) string {
+	s := strings.TrimSpace(state.CleanText(raw))
+	if s == "" {
+		return ""
 	}
-	parts := strings.Split(note, ". ")
+	if !strings.Contains(s, "/") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if cleaned := cleanProgramLine(trimmed, stripInstall, stripCheck); cleaned != "" {
+			out = append(out, cleaned)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func cleanProgramLine(line string, stripInstall, stripCheck bool) string {
+	line = strings.TrimSpace(line)
+	if line == "" || !strings.Contains(line, "/") {
+		return line
+	}
+	hadDot := strings.HasSuffix(line, ".") && !strings.HasSuffix(line, "...")
+	parts := strings.Split(line, ". ")
 	var kept []string
 	for _, part := range parts {
 		s := strings.TrimSpace(part)
@@ -188,32 +629,274 @@ func cleanProgramNote(raw string, stripInstall, stripCheck bool) string {
 		if stripCheck && strings.Contains(lower, "/programs check") {
 			continue
 		}
-		kept = append(kept, strings.TrimSuffix(s, "."))
+		if strings.Contains(s, "/") {
+			s = rewriteProgramSlashSpan(s)
+		}
+		s = trimMetaPeriod(s)
+		if s != "" {
+			kept = append(kept, s)
+		}
 	}
 	if len(kept) == 0 {
 		return ""
 	}
-	return strings.Join(kept, ". ") + "."
-}
-
-// formatBackupSchedule turns raw schedule modes into concise capitalized labels.
-func formatBackupSchedule(raw string) string {
-	sched := strings.TrimSpace(state.CleanText(raw))
-	switch strings.ToLower(sched) {
-	case "":
-		return ""
-	case "off":
-		return "Manual"
-	case "snapshot":
-		return "Auto-snapshot"
-	case "full":
-		return "Auto-backup"
-	default:
-		return humanLabel(sched)
+	out := strings.Join(kept, ". ")
+	if hadDot && !strings.HasSuffix(out, ".") && !strings.HasSuffix(out, "!") && !strings.HasSuffix(out, "?") {
+		out += "."
 	}
+	return out
 }
 
-// formatBackupScheduleCompact returns ultra-concise schedule tags for 3-column Status cards.
+func rewriteProgramSlashSpan(s string) string {
+	progSubcmds := []string{
+		"install", "check", "update", "pin", "unpin", "remove", "reset",
+		"verify", "history", "log", "show", "list", "env", "environment", "resolve",
+	}
+	progClauseStop := []string{
+		"to", "or", "and", "then", "so", "before", "after", "when", "if",
+		"for", "with", "in", "on", "from", "again", "once", "until", "which",
+	}
+	progActionVerbs := []string{
+		"pins", "installs", "reinstalls", "repairs", "uses", "updates",
+		"retries", "deletes", "lists", "shows", "says", "succeeds", "takes", "would",
+	}
+
+	for scanFrom := 0; scanFrom < len(s); {
+		rel := strings.IndexByte(s[scanFrom:], '/')
+		if rel < 0 {
+			break
+		}
+		i := scanFrom + rel
+		if i > 0 && !isSlashStartBoundary(s[i-1]) {
+			scanFrom = i + 1
+			continue
+		}
+		cmdEnd := i + 1
+		for cmdEnd < len(s) && ((s[cmdEnd] >= 'a' && s[cmdEnd] <= 'z') || (s[cmdEnd] >= 'A' && s[cmdEnd] <= 'Z')) {
+			cmdEnd++
+		}
+		if cmdEnd == i+1 || (cmdEnd < len(s) && !isSlashEndBoundary(s[cmdEnd])) {
+			scanFrom = cmdEnd
+			continue
+		}
+		cmd := strings.ToLower(s[i+1 : cmdEnd])
+		if cmd != "programs" && cmd != "packages" {
+			scanFrom = cmdEnd
+			continue
+		}
+
+		cmdStart := i
+		argsEnd := cmdEnd
+		hasBacktick := cmdStart > 0 && s[cmdStart-1] == '`'
+		if hasBacktick {
+			cmdStart--
+		}
+
+		subcmd := ""
+		hp := false
+		if tok, np, thp, ok := readNextToken(s, argsEnd); ok && slices.Contains(progSubcmds, strings.ToLower(tok)) {
+			subcmd = strings.ToLower(tok)
+			argsEnd = np
+			hp = thp
+			for !hp {
+				nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+				if !nok {
+					break
+				}
+				lowNT := strings.ToLower(nt)
+				if slices.Contains(progClauseStop, lowNT) || slices.Contains(progActionVerbs, lowNT) {
+					break
+				}
+				argsEnd = nnp
+				hp = nhp
+			}
+		}
+		if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+			argsEnd++
+		}
+
+		leadWord, leadStart := findPrecedingLead(s[:cmdStart])
+		spanStart := cmdStart
+		includeLead := func() {
+			if leadWord != "" {
+				spanStart = leadStart
+			}
+		}
+		isPrepLead := leadWord == "with" || leadWord == "via" || leadWord == "using" ||
+			leadWord == "in" || leadWord == "under" || leadWord == "from" || leadWord == "at"
+		isVerbLead := leadWord == "run" || leadWord == "use" || leadWord == "try" ||
+			leadWord == "send" || leadWord == "open"
+		afterUntil := false
+		if leadWord == "" {
+			prevTrim := strings.TrimRight(s[:cmdStart], " \t")
+			if strings.HasSuffix(strings.ToLower(prevTrim), "until") {
+				cut := len(prevTrim) - len("until")
+				if cut == 0 || isSlashStartBoundary(prevTrim[cut-1]) {
+					afterUntil = true
+				}
+			}
+		}
+
+		afterTok, afterPos, afterHP, hasAfter := "", argsEnd, false, false
+		if !hp {
+			afterTok, afterPos, afterHP, hasAfter = readNextToken(s, argsEnd)
+		}
+		lowAfter := strings.ToLower(afterTok)
+
+		var repl string
+		switch {
+		case afterUntil:
+			switch subcmd {
+			case "install":
+				repl = "installing it"
+			case "update":
+				repl = "updating it"
+			case "check":
+				repl = "running Check"
+			default:
+				repl = "Programs"
+			}
+		case isVerbLead:
+			includeLead()
+			switch subcmd {
+			case "check":
+				repl = "run Check"
+			case "install":
+				repl = "run Install"
+			case "update":
+				repl = "run Update"
+			case "verify":
+				repl = "run Verify"
+			case "pin":
+				repl = "pin a version"
+			case "history", "log":
+				repl = "open Logs"
+			default:
+				repl = "open Programs"
+			}
+		case isPrepLead:
+			includeLead()
+			switch subcmd {
+			case "check":
+				repl = "with Check"
+			case "install":
+				if strings.Contains(strings.ToLower(s[:spanStart]), "install") {
+					repl = "in Programs"
+				} else {
+					repl = "using Install"
+				}
+			case "update":
+				if strings.Contains(strings.ToLower(s[:spanStart]), "update") {
+					repl = "in Programs"
+				} else {
+					repl = "using Update"
+				}
+			case "pin":
+				repl = "by pinning a version"
+			default:
+				if leadWord == "from" {
+					repl = "from Programs"
+				} else {
+					repl = "in Programs"
+				}
+			}
+		case subcmd == "pin" && hasAfter && lowAfter == "pins":
+			argsEnd = afterPos
+			repl = "pin"
+			if !afterHP {
+				if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+					lowNT := strings.ToLower(nt)
+					if lowNT == "one" {
+						argsEnd = nnp
+						repl = "pin a version before installing"
+					} else if lowNT == "another" && !nhp {
+						if vt, vnp, _, vok := readNextToken(s, nnp); vok && strings.EqualFold(vt, "version") {
+							argsEnd = vnp
+							repl = "pin another version to switch"
+						}
+					}
+				}
+			}
+		case subcmd == "check" && hasAfter && (lowAfter == "repairs" || lowAfter == "reinstalls" || lowAfter == "retries"):
+			argsEnd = afterPos
+			switch lowAfter {
+			case "repairs":
+				repl = "run Check to repair"
+			case "reinstalls":
+				repl = "run Check to reinstall"
+			default:
+				repl = "run Check to retry"
+			}
+		case subcmd == "install" && hasAfter && (lowAfter == "installs" || lowAfter == "reinstalls" || lowAfter == "uses"):
+			argsEnd = afterPos
+			switch lowAfter {
+			case "installs":
+				repl = "use Install to install"
+			case "reinstalls":
+				repl = "use Install to reinstall"
+			default:
+				repl = "use Install to use"
+			}
+		case subcmd == "update" && hasAfter && (lowAfter == "updates" || lowAfter == "reinstalls"):
+			argsEnd = afterPos
+			if lowAfter == "updates" {
+				repl = "use Update to update"
+			} else {
+				repl = "use Update to reinstall"
+			}
+		case subcmd == "verify" && hasAfter && lowAfter == "deletes":
+			argsEnd = afterPos
+			repl = "run Verify to delete"
+		case subcmd == "history":
+			if hasAfter && lowAfter == "says" {
+				argsEnd = afterPos
+				repl = "Logs shows"
+			} else {
+				repl = "Logs"
+			}
+		case subcmd == "log":
+			repl = "Logs"
+		case subcmd == "" && hasAfter && lowAfter == "lists":
+			repl = "Programs"
+			if !afterHP {
+				if nt, nnp, nhp, nok := readNextToken(s, afterPos); nok && strings.EqualFold(nt, "the") && !nhp {
+					if pt, pnp, _, pok := readNextToken(s, nnp); pok && strings.EqualFold(pt, "programs") {
+						argsEnd = pnp
+						repl = "see the Programs list"
+					}
+				}
+			}
+		default:
+			switch subcmd {
+			case "check":
+				repl = "Check"
+			case "install":
+				repl = "Install"
+			case "update":
+				repl = "Update"
+			case "verify":
+				repl = "Verify"
+			case "pin":
+				repl = "pin a version"
+			default:
+				repl = "Programs"
+			}
+		}
+
+		if isSentenceStart(s[:spanStart]) {
+			repl = capitalizeFirst(repl)
+		}
+		s = s[:spanStart] + repl + s[argsEnd:]
+		scanFrom = spanStart + len(repl)
+	}
+
+	if strings.Contains(s, "/") {
+		return rewriteSlashFindingText(s, nil)
+	}
+	return cleanFindingPunctuation(s)
+}
+
+// formatBackupScheduleCompact returns concise schedule tags for Backups headers.
 func formatBackupScheduleCompact(raw string) string {
 	sched := strings.TrimSpace(state.CleanText(raw))
 	switch strings.ToLower(sched) {
@@ -228,28 +911,18 @@ func formatBackupScheduleCompact(raw string) string {
 	}
 }
 
-// compactUpdateVersion returns a concise version label without dirty-tree suffixes
-// so narrow 3-column Updates cards display version and channel untruncated.
-func compactUpdateVersion(b *updatev1.Build) string {
-	if b == nil {
-		return "unknown"
-	}
-	raw := strings.TrimSpace(state.CleanText(cmp.Or(b.GetShown(), b.GetVersion())))
-	if raw == "" {
-		return "unknown"
-	}
-	raw = strings.TrimPrefix(raw, "v")
-	if idx := strings.IndexAny(raw, "+ ("); idx > 0 {
-		raw = strings.TrimSpace(raw[:idx])
-	}
-	return cmp.Or(raw, "unknown")
-}
-
 func cleanSetupCopy(s string) string {
 	s = state.CleanText(s)
-	s = strings.ReplaceAll(s, "in /providers", "in Providers")
-	s = strings.ReplaceAll(s, "/providers", "Providers")
-	return s
+	if s == "" || !strings.Contains(s, "/") {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if strings.Contains(line, "/") {
+			lines[i] = rewriteSlashFindingText(line, nil)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func isCJKRune(r rune) bool {
@@ -349,7 +1022,7 @@ func humanLogTitle(name, title string) string {
 	case "icebath", "icebath.log":
 		return "Server log"
 	case "warnings and errors":
-		return "Warnings & errors"
+		return "Warnings and errors"
 	}
 	return cmp.Or(label, name)
 }
@@ -628,8 +1301,58 @@ func condenseStatusValue(val string) string {
 	return val
 }
 
-// extractSettingsSlashHint parses an inline "/settings <key>" hint out of descriptive copy
-// and returns cleaned prose along with the setting key for a direct Settings link.
+// isSettingsCTAPhrase reports whether a clause before/after "/settings <key>" exists solely
+// to direct the user to run that slash command.
+func isSettingsCTAPhrase(before, after string) bool {
+	b := strings.ToLower(strings.TrimSpace(before))
+	for range 2 {
+		trimmed := false
+		for _, lead := range []string{"with", "in", "via", "under", "from", "at", "using", "run", "use", "open", "see", "send"} {
+			if strings.HasSuffix(b, " "+lead) {
+				b = strings.TrimSpace(b[:len(b)-len(lead)-1])
+				trimmed = true
+				break
+			}
+			if b == lead {
+				b = ""
+				trimmed = true
+				break
+			}
+		}
+		if !trimmed {
+			break
+		}
+	}
+	b = strings.TrimRight(b, " \t,;:-")
+	a := strings.ToLower(strings.Trim(strings.TrimSpace(after), ".,;:!?"))
+	validBefore := false
+	switch b {
+	case "", "turn on", "turn it on", "turn this on", "turn them on",
+		"switch on", "switch it on", "switch this on",
+		"enable", "enable it", "enable this", "enable them",
+		"configure", "configure it", "configure this",
+		"set", "set it", "set this", "change", "change it", "change this",
+		"adjust", "adjust it", "update", "update it", "check", "check it",
+		"edit", "edit it",
+		"you can turn it on", "you can enable it", "you can configure it",
+		"you can set it", "you can change it",
+		"to turn it on", "to enable it", "to configure it":
+		validBefore = true
+	}
+	if !validBefore {
+		return false
+	}
+	switch a {
+	case "", "to continue", "to enable", "to enable it", "to turn it on",
+		"to use it", "to use this", "to configure", "to configure it", "first":
+		return true
+	}
+	return false
+}
+
+// extractSettingsSlashHint parses an inline "/settings <key>" hint out of descriptive copy,
+// strips pure CTA sentences whose sole purpose is invoking that command, and returns cleaned prose
+// along with the setting key for a direct Settings link.
 func extractSettingsSlashHint(raw string) (cleaned, settingKey string) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
@@ -650,36 +1373,122 @@ func extractSettingsSlashHint(raw string) (cleaned, settingKey string) {
 	if key == "" {
 		return text, ""
 	}
-	before := strings.TrimRight(text[:idx], " \t")
-	for _, lead := range []string{"run", "use", "open", "via", "in", "with", "under", "from", "see"} {
-		bLow := strings.ToLower(before)
-		if strings.HasSuffix(bLow, " "+lead) {
-			before = strings.TrimRight(before[:len(before)-len(lead)-1], " \t")
-			break
-		}
-		if bLow == lead {
-			before = ""
-			break
+	origEndedDot := strings.HasSuffix(text, ".")
+	trailingPunct := ""
+	if p := strings.TrimLeft(token[len(key):], ")]'\"`"); len(p) > 0 && strings.ContainsRune(".!?", rune(p[0])) {
+		trailingPunct = p[:1]
+	}
+
+	// Drop parenthetical hints such as "(see /settings foo.bar)".
+	if openIdx := strings.LastIndex(text[:idx], "("); openIdx >= 0 && !strings.Contains(text[openIdx:idx], ")") {
+		closeRel := strings.Index(text[idx+len("/settings "):], ")")
+		if closeRel >= 0 {
+			closeIdx := idx + len("/settings ") + closeRel
+			beforeParen := strings.TrimRight(text[:openIdx], " \t")
+			afterParen := strings.TrimLeft(text[closeIdx+1:], " \t")
+			if strings.HasPrefix(afterParen, ".") || strings.HasPrefix(afterParen, ",") || strings.HasPrefix(afterParen, ";") {
+				cleaned = beforeParen + afterParen
+			} else if beforeParen != "" && afterParen != "" {
+				cleaned = beforeParen + " " + afterParen
+			} else {
+				cleaned = beforeParen + afterParen
+			}
+			cleaned = strings.TrimSpace(strings.Join(strings.Fields(cleaned), " "))
+			return cleaned, key
 		}
 	}
-	rest := strings.TrimLeft(after[end:], " \t")
-	rest = strings.TrimLeft(rest, ".,;:")
-	rest = strings.TrimSpace(rest)
-	before = strings.TrimRight(before, " \t,;:-(")
-	switch {
-	case before != "" && rest != "":
-		cleaned = before + " " + rest
-	case before != "":
-		cleaned = before
-	default:
-		cleaned = rest
+
+	// Isolate the sentence or semicolon clause containing "/settings <key>".
+	clauseStart := 0
+	for _, sep := range []string{". ", "! ", "? ", "; "} {
+		if pos := strings.LastIndex(text[:idx], sep); pos >= 0 && pos+len(sep) > clauseStart {
+			clauseStart = pos + len(sep)
+		}
 	}
-	cleaned = strings.TrimSpace(strings.Join(strings.Fields(cleaned), " "))
+	afterPos := idx + len("/settings ") + end
+	clauseEnd := len(text)
+	if trailingPunct != "" {
+		clauseEnd = afterPos
+	} else {
+		for _, sep := range []string{". ", "! ", "? ", "; "} {
+			if rel := strings.Index(text[afterPos:], sep); rel >= 0 && afterPos+rel+1 < clauseEnd {
+				clauseEnd = afterPos + rel + 1
+			}
+		}
+	}
+
+	prefix := strings.TrimSpace(text[:clauseStart])
+	sentBefore := strings.TrimSpace(text[clauseStart:idx])
+	sentAfter := strings.TrimSpace(text[afterPos:clauseEnd])
+	suffix := strings.TrimSpace(text[clauseEnd:])
+
+	if isSettingsCTAPhrase(sentBefore, sentAfter) {
+		if strings.HasSuffix(prefix, ";") {
+			prefix = strings.TrimRight(prefix, "; ")
+			if suffix == "" && origEndedDot {
+				prefix += "."
+			}
+		}
+		switch {
+		case prefix != "" && suffix != "":
+			cleaned = prefix + " " + suffix
+		case prefix != "":
+			cleaned = prefix
+		default:
+			cleaned = suffix
+		}
+		cleaned = strings.TrimSpace(strings.Join(strings.Fields(cleaned), " "))
+		return cleaned, key
+	}
+
+	// Keep informative sentences intact by replacing the raw slash command with "Settings".
+	bLow := strings.ToLower(sentBefore)
+	repl := "Settings"
+	if strings.HasSuffix(bLow, " with") {
+		sentBefore = strings.TrimRight(sentBefore[:len(sentBefore)-len(" with")], " \t")
+		repl = "in Settings"
+	} else if bLow == "with" {
+		sentBefore = ""
+		repl = "In Settings"
+	}
+	rebuilt := strings.TrimSpace(sentBefore + " " + repl)
+	if trailingPunct != "" {
+		rebuilt += trailingPunct
+	}
+	if sentAfter != "" {
+		if strings.HasPrefix(sentAfter, ".") || strings.HasPrefix(sentAfter, ",") || strings.HasPrefix(sentAfter, ";") {
+			rebuilt += sentAfter
+		} else {
+			rebuilt += " " + sentAfter
+		}
+	}
+	parts := make([]string, 0, 3)
+	if prefix != "" {
+		parts = append(parts, prefix)
+	}
+	if rebuilt != "" {
+		parts = append(parts, rebuilt)
+	}
+	if suffix != "" {
+		parts = append(parts, suffix)
+	}
+	cleaned = strings.TrimSpace(strings.Join(parts, " "))
 	return cleaned, key
 }
 
-// extractSetupSlashHint parses an inline "/setup" or "/setup <step>" command out of status copy
-// so status rows render clean prose alongside a direct Setup button.
+// capitalizeFirst uppercases the first rune of s when it starts with a lowercase letter.
+func capitalizeFirst(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes)
+}
+
+// extractSetupSlashHint parses an inline "/setup" or "/setup <subcmd>" command out of status copy
+// so status rows render clean prose alongside a direct Setup link.
 func extractSetupSlashHint(raw string) (cleaned, setupArg string) {
 	text := strings.TrimSpace(raw)
 	if text == "" {
@@ -694,19 +1503,42 @@ func extractSetupSlashHint(raw string) (cleaned, setupArg string) {
 	if endCmd < len(text) && !unicode.IsSpace(rune(text[endCmd])) && !strings.ContainsRune(".,;:!?()[]'\"`", rune(text[endCmd])) {
 		return text, ""
 	}
+
+	subcmds := []string{"start", "model", "resume", "rerun", "skip", "blank", "status", "reset", "finish", "continue", "again", "modes", "next", "test", "reviewed", "unskip"}
+	stopWords := []string{"to", "from", "for", "in", "on", "with", "and", "or", "at", "by", "as", "if", "when", "then"}
+
 	after := text[endCmd:]
 	arg := ""
 	restAfter := after
 	trimmedAfter := strings.TrimLeft(after, " \t")
-	if strings.HasPrefix(strings.ToLower(trimmedAfter), "model") {
-		tokEnd := len("model")
-		if tokEnd == len(trimmedAfter) || unicode.IsSpace(rune(trimmedAfter[tokEnd])) || strings.ContainsRune(".,;:!?()[]'\"`", rune(trimmedAfter[tokEnd])) {
-			arg = "model"
-			restAfter = trimmedAfter[tokEnd:]
+	if trimmedAfter != "" && !strings.ContainsRune(".,;:!?()[]'\"`", rune(trimmedAfter[0])) {
+		tokEnd := 0
+		for tokEnd < len(trimmedAfter) && !unicode.IsSpace(rune(trimmedAfter[tokEnd])) && !strings.ContainsRune(".,;:!?()[]'\"`", rune(trimmedAfter[tokEnd])) {
+			tokEnd++
+		}
+		tok := trimmedAfter[:tokEnd]
+		lowTok := strings.ToLower(tok)
+		rem := trimmedAfter[tokEnd:]
+		remTrim := strings.TrimSpace(rem)
+		atBoundary := remTrim == "" || strings.ContainsRune(".,;:!?)", rune(remTrim[0]))
+		if slices.Contains(subcmds, lowTok) || (atBoundary && !slices.Contains(stopWords, lowTok)) {
+			arg = lowTok
+			restAfter = rem
 		}
 	}
+
+	// Drop parenthetical hints such as "(run /setup start)".
+	if openIdx := strings.LastIndex(text[:idx], "("); openIdx >= 0 && !strings.Contains(text[openIdx:idx], ")") {
+		if closeRel := strings.Index(restAfter, ")"); closeRel >= 0 {
+			beforeParen := strings.TrimRight(text[:openIdx], " \t")
+			afterParen := strings.TrimSpace(restAfter[closeRel+1:])
+			cleaned = strings.TrimSpace(strings.Join(strings.Fields(beforeParen+" "+afterParen), " "))
+			return cleaned, cmp.Or(arg, "setup")
+		}
+	}
+
 	before := strings.TrimRight(text[:idx], " \t")
-	for _, lead := range []string{"run", "use", "try", "open", "via", "in", "with"} {
+	for _, lead := range []string{"run", "use", "try", "open", "via", "in", "with", "send"} {
 		bLow := strings.ToLower(before)
 		if strings.HasSuffix(bLow, " "+lead) {
 			before = strings.TrimRight(before[:len(before)-len(lead)-1], " \t")
@@ -719,20 +1551,3468 @@ func extractSetupSlashHint(raw string) (cleaned, setupArg string) {
 	}
 	rest := strings.TrimSpace(strings.TrimLeft(restAfter, " \t.,;:"))
 	before = strings.TrimRight(before, " \t,;:-(")
+
+	restLow := strings.ToLower(strings.TrimRight(rest, ".!?"))
+	if strings.Contains(restLow, "/setup") {
+		rest = ""
+		restLow = ""
+	}
+	beforeComplete := strings.HasSuffix(before, ".") || strings.HasSuffix(before, "!") || strings.HasSuffix(before, "?")
 	switch {
+	case before != "" && beforeComplete && (rest == "" || strings.HasPrefix(restLow, "to ")):
+		cleaned = before
 	case before != "" && rest != "":
 		cleaned = before + " " + rest
 	case before != "":
 		cleaned = before
-	case rest != "":
-		cleaned = rest
-	case arg == "model":
-		cleaned = "Configure a model in Setup."
+	case restLow == "" || restLow == "to continue" || restLow == "to finish" || restLow == "to get started":
+		if arg == "model" {
+			cleaned = "Configure a model in Setup."
+		} else {
+			cleaned = "Finish setup to continue."
+		}
+	case strings.HasPrefix(restLow, "to "):
+		if arg == "model" {
+			cleaned = "Configure a model in Setup."
+		} else {
+			cleaned = "Finish setup " + rest
+		}
 	default:
-		cleaned = "Complete configuration in Setup."
+		cleaned = capitalizeFirst(rest)
 	}
 	cleaned = strings.TrimSpace(strings.Join(strings.Fields(cleaned), " "))
 	return cleaned, cmp.Or(arg, "setup")
+}
+
+// cleanPauseNotice strips raw /unpause slash syntax from Emergency Stop notices and status copy.
+func cleanPauseNotice(raw string) string {
+	s := strings.TrimSpace(state.CleanText(raw))
+	if s == "" || !strings.Contains(strings.ToLower(s), "/unpause") {
+		return s
+	}
+	for _, drop := range []string{
+		" Run /unpause to resume.",
+		"Run /unpause to resume.",
+		" /unpause lifts it.",
+		"/unpause lifts it.",
+		" Run /unpause from your icebath client.",
+		"Run /unpause from your icebath client.",
+	} {
+		s = strings.ReplaceAll(s, drop, "")
+	}
+	s = strings.ReplaceAll(s, "until /unpause", "while paused")
+	s = strings.ReplaceAll(s, "after /unpause", "once resumed")
+	s = strings.ReplaceAll(s, "Resume it with /unpause", "Resume in Emergency Stop")
+	s = strings.ReplaceAll(s, "with /unpause", "in Emergency Stop")
+	s = strings.ReplaceAll(s, "/unpause", "Resume")
+	s = strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+	return s
+}
+
+// cleanStatusCopy strips raw /setup, /unpause, /path setup, and other known slash commands
+// from Status report copy and returns clean text plus an optional inline navigation action.
+func cleanStatusCopy(raw string) (cleaned string, action docNavAction) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", docNavAction{}
+	}
+	var act docNavAction
+	if cleanedSetup, arg := extractSetupSlashHint(s); arg != "" {
+		s = cleanedSetup
+		if arg == "model" {
+			act = docNavAction{kind: "workspace", label: "Open Providers", target: "providers"}
+		} else {
+			act = docNavAction{kind: "system", label: "Open Setup", target: "setup"}
+		}
+	} else if strings.Contains(strings.ToLower(s), "/unpause") {
+		s = cleanPauseNotice(s)
+		if s == "" {
+			s = "Emergency stop is active."
+		}
+		act = docNavAction{kind: "system", label: "Open Emergency Stop", target: "pause"}
+	} else if low := strings.ToLower(s); strings.Contains(low, "/path setup") || strings.Contains(low, "icebath path setup") {
+		act = docNavAction{kind: "system", label: "Open Doctor", target: "doctor"}
+		if strings.EqualFold(s, "/path setup configures your shells.") || strings.EqualFold(s, "run icebath path setup to configure your shells.") {
+			return "Run Fix in Doctor to configure your shells.", act
+		}
+		if strings.Contains(low, "icebath path setup") {
+			for _, pair := range [][2]string{
+				{"Run icebath path setup to configure your shells.", "Run Fix in Doctor to configure your shells."},
+				{"run icebath path setup to configure your shells.", "Run Fix in Doctor to configure your shells."},
+				{"Run icebath path setup", "Run Fix in Doctor"},
+				{"run icebath path setup", "run Fix in Doctor"},
+				{"icebath path setup", "Fix in Doctor"},
+			} {
+				s = strings.ReplaceAll(s, pair[0], pair[1])
+			}
+			s = strings.TrimSpace(strings.Join(strings.Fields(s), " "))
+		}
+	}
+	if strings.Contains(s, "/") {
+		s = rewriteSlashFindingText(s, func(found docNavAction) {
+			if act.kind == "" && !(found.kind == "system" && found.target == "status") {
+				act = found
+			}
+		})
+	}
+	return s, act
+}
+
+type slashNavDest struct {
+	kind     string // "system", "workspace", "settings"
+	target   string
+	viewName string
+}
+
+// slashNavTable is the single shared routing table mapping slash commands to native TUI views,
+// used by both rewriteSlashFindingText and resolveSlashNavAction.
+var slashNavTable = map[string]slashNavDest{
+	"settings": {kind: "settings", viewName: "Settings"},
+
+	// System views
+	"setup":             {kind: "system", target: "setup", viewName: "Setup"},
+	"status":            {kind: "system", target: "status", viewName: "Status"},
+	"system":            {kind: "system", target: "status", viewName: "Status"},
+	"autoprune":         {kind: "system", target: "status", viewName: "Status"},
+	"doctor":            {kind: "system", target: "doctor", viewName: "Doctor"},
+	"path":              {kind: "system", target: "doctor", viewName: "Doctor"},
+	"profiles":          {kind: "system", target: "profiles", viewName: "Profiles"},
+	"profile":           {kind: "system", target: "profiles", viewName: "Profiles"},
+	"pause":             {kind: "system", target: "pause", viewName: "Emergency Stop"},
+	"unpause":           {kind: "system", target: "pause", viewName: "Emergency Stop"},
+	"approvals":         {kind: "system", target: "approvals", viewName: "Approvals"},
+	"yolo":              {kind: "system", target: "approvals", viewName: "Approvals"},
+	"audit":             {kind: "system", target: "audit", viewName: "Audit"},
+	"security":          {kind: "system", target: "audit", viewName: "Audit"},
+	"security-guidance": {kind: "system", target: "audit", viewName: "Audit"},
+	"vault":             {kind: "system", target: "vault", viewName: "Vault"},
+	"secrets":           {kind: "system", target: "secrets", viewName: "Secrets"},
+	"secret":            {kind: "system", target: "secrets", viewName: "Secrets"},
+	"bitwarden":         {kind: "system", target: "secrets", viewName: "Secrets"},
+	"onepassword":       {kind: "system", target: "secrets", viewName: "Secrets"},
+	"sandbox":           {kind: "system", target: "sandbox", viewName: "Sandbox"},
+	"terminal":          {kind: "system", target: "sandbox", viewName: "Sandbox"},
+	"backends":          {kind: "system", target: "sandbox", viewName: "Sandbox"},
+	"tools":             {kind: "system", target: "tools", viewName: "Tools"},
+	"programs":          {kind: "system", target: "programs", viewName: "Programs"},
+	"packages":          {kind: "system", target: "programs", viewName: "Programs"},
+	"service":           {kind: "system", target: "service", viewName: "Service"},
+	"daemon":            {kind: "system", target: "service", viewName: "Service"},
+	"restart":           {kind: "system", target: "service", viewName: "Service"},
+	"update":            {kind: "system", target: "updates", viewName: "Updates"},
+	"updates":           {kind: "system", target: "updates", viewName: "Updates"},
+	"backup":            {kind: "system", target: "backups", viewName: "Backups"},
+	"backups":           {kind: "system", target: "backups", viewName: "Backups"},
+	"snapshot":          {kind: "system", target: "backups", viewName: "Backups"},
+	"server":            {kind: "system", target: "server", viewName: "Server"},
+	"remote":            {kind: "system", target: "server", viewName: "Server"},
+	"peers":             {kind: "system", target: "peers", viewName: "Peers"},
+	"peer":              {kind: "system", target: "peers", viewName: "Peers"},
+	"logs":              {kind: "system", target: "logs", viewName: "Logs"},
+	"rpc":               {kind: "system", target: "rpc", viewName: "RPC Explorer"},
+
+	// Settings sections
+	"disk-cleanup":          {kind: "settings", target: "disk_cleanup", viewName: "Disk Cleanup"},
+	"storage":               {kind: "settings", target: "sessions.sqlite", viewName: "Session Storage"},
+	"monitoring":            {kind: "settings", target: "monitoring", viewName: "Monitoring"},
+	"debug":                 {kind: "settings", target: "debug", viewName: "Debug Report"},
+	"codex":                 {kind: "settings", target: "codex_app", viewName: "Codex App"},
+	"codexapp":              {kind: "settings", target: "codex_app", viewName: "Codex App"},
+	"web":                   {kind: "settings", target: "web", viewName: "Web Search"},
+	"language":              {kind: "settings", target: "languages", viewName: "Language Settings"},
+	"desktop":               {kind: "settings", target: "bot_desktop", viewName: "Desktop"},
+	"heapdump":              {kind: "settings", target: "diagnostics", viewName: "Diagnostics"},
+	"trajectory":            {kind: "settings", target: "trajectories", viewName: "Trajectories"},
+	"pet":                   {kind: "workspace", target: "widgets", viewName: "Widgets"},
+	"pets":                  {kind: "workspace", target: "widgets", viewName: "Widgets"},
+	"hatch":                 {kind: "workspace", target: "widgets", viewName: "Widgets"},
+	"langfuse":              {kind: "settings", target: "langfuse", viewName: "Langfuse"},
+	"nemorelay":             {kind: "settings", target: "nemo_relay", viewName: "NeMo Relay"},
+	"teams-pipeline":        {kind: "settings", target: "teams_pipeline", viewName: "Teams Meetings"},
+	"spotify":               {kind: "settings", target: "tools.spotify", viewName: "Spotify"},
+	"computer":              {kind: "settings", target: "tools.computer_use", viewName: "Computer Use"},
+	"design":                {kind: "settings", target: "skills.design", viewName: "Design Skills"},
+	"hallmark-install":      {kind: "settings", target: "skills.design", viewName: "Design Skills"},
+	"hallmark-install-hook": {kind: "settings", target: "skills.design", viewName: "Design Skills"},
+
+	// Workspace views
+	"providers":   {kind: "workspace", target: "providers", viewName: "Providers"},
+	"provider":    {kind: "workspace", target: "providers", viewName: "Providers"},
+	"model":       {kind: "workspace", target: "providers", viewName: "Providers"},
+	"models":      {kind: "workspace", target: "providers", viewName: "Providers"},
+	"local":       {kind: "workspace", target: "local", viewName: "Local Models"},
+	"llamacpp":    {kind: "workspace", target: "local", viewName: "Local Models"},
+	"voice":       {kind: "workspace", target: "voice", viewName: "Voice"},
+	"speech":      {kind: "workspace", target: "voice", viewName: "Voice"},
+	"recognition": {kind: "workspace", target: "voice", viewName: "Voice"},
+	"wake":        {kind: "workspace", target: "voice", viewName: "Voice"},
+	"cron":        {kind: "workspace", target: "cron", viewName: "Cron"},
+	"loops":       {kind: "workspace", target: "loops", viewName: "Loops"},
+	"loop":        {kind: "workspace", target: "loops", viewName: "Loops"},
+	"batch":       {kind: "workspace", target: "batches", viewName: "Batches"},
+	"batches":     {kind: "workspace", target: "batches", viewName: "Batches"},
+	"kanban":      {kind: "workspace", target: "kanban", viewName: "Kanban"},
+	"tasks":       {kind: "workspace", target: "kanban", viewName: "Kanban"},
+	"webhooks":    {kind: "workspace", target: "webhooks", viewName: "Webhooks"},
+	"webhook":     {kind: "workspace", target: "webhooks", viewName: "Webhooks"},
+	"runs":        {kind: "workspace", target: "runs", viewName: "Runs"},
+	"runner":      {kind: "workspace", target: "runs", viewName: "Runs"},
+	"services":    {kind: "workspace", target: "runs", viewName: "Runs"},
+	"channels":    {kind: "workspace", target: "chatapps", viewName: "Chat Apps"},
+	"channel":     {kind: "workspace", target: "chatapps", viewName: "Chat Apps"},
+	"chatapps":    {kind: "workspace", target: "chatapps", viewName: "Chat Apps"},
+	"gateways":    {kind: "workspace", target: "chatapps", viewName: "Chat Apps"},
+	"gateway":     {kind: "workspace", target: "chatapps", viewName: "Chat Apps"},
+	"pairing":     {kind: "workspace", target: "pairing", viewName: "Pairing"},
+	"pair":        {kind: "workspace", target: "pairing", viewName: "Pairing"},
+	"rooms":       {kind: "workspace", target: "rooms", viewName: "Rooms"},
+	"room":        {kind: "workspace", target: "rooms", viewName: "Rooms"},
+	"bots":        {kind: "workspace", target: "bots", viewName: "Bots"},
+	"bot":         {kind: "workspace", target: "bots", viewName: "Bots"},
+	"mcp":         {kind: "workspace", target: "mcp", viewName: "MCP"},
+	"mcp-events":  {kind: "workspace", target: "mcp", viewName: "MCP"},
+	"reload-mcp":  {kind: "workspace", target: "mcp", viewName: "MCP"},
+	"skills":      {kind: "workspace", target: "skills", viewName: "Skills"},
+	"skill":       {kind: "workspace", target: "skills", viewName: "Skills"},
+	"extensions":  {kind: "workspace", target: "extensions", viewName: "Extensions"},
+	"extension":   {kind: "workspace", target: "extensions", viewName: "Extensions"},
+	"plugins":     {kind: "workspace", target: "extensions", viewName: "Extensions"},
+	"plugin":      {kind: "workspace", target: "extensions", viewName: "Extensions"},
+	"widgets":     {kind: "workspace", target: "widgets", viewName: "Widgets"},
+	"widget":      {kind: "workspace", target: "widgets", viewName: "Widgets"},
+	"weather":     {kind: "workspace", target: "widgets", viewName: "Widgets"},
+	"ticker":      {kind: "workspace", target: "widgets", viewName: "Widgets"},
+	"hooks":       {kind: "workspace", target: "hooks", viewName: "Hooks"},
+	"hook":        {kind: "workspace", target: "hooks", viewName: "Hooks"},
+	"lsp":         {kind: "workspace", target: "lsp", viewName: "LSP"},
+	"projects":    {kind: "workspace", target: "projects", viewName: "Projects"},
+	"project":     {kind: "workspace", target: "projects", viewName: "Projects"},
+	"worktrees":   {kind: "workspace", target: "projects", viewName: "Projects"},
+	"worktree":    {kind: "workspace", target: "projects", viewName: "Projects"},
+	"memory":      {kind: "workspace", target: "memory", viewName: "Memory"},
+	"notes":       {kind: "workspace", target: "memory", viewName: "Memory"},
+	"browser":     {kind: "workspace", target: "browser", viewName: "Browser"},
+	"media":       {kind: "workspace", target: "media", viewName: "Media"},
+	"image":       {kind: "workspace", target: "media", viewName: "Media"},
+	"images":      {kind: "workspace", target: "media", viewName: "Media"},
+	"video":       {kind: "workspace", target: "media", viewName: "Media"},
+	"videos":      {kind: "workspace", target: "media", viewName: "Media"},
+
+	// Prose-only mappings (kind empty avoids dead Doctor nav buttons where no dedicated view exists)
+	"goal":        {viewName: "Tasks"},
+	"egress":      {viewName: "Key Proxy"},
+	"relay":       {viewName: "Relay"},
+	"rollback":    {viewName: "Checkpoints"},
+	"checkpoints": {viewName: "Checkpoints"},
+	"migrate":     {viewName: "Migration"},
+	"meet":        {viewName: "Google Meet"},
+}
+
+func settingsNavLabel(sec, key string) string {
+	if key != "" {
+		return "Open Setting"
+	}
+	if lbl := humanLabel(sec); lbl != "" {
+		return "Open " + lbl
+	}
+	return "Open Settings"
+}
+
+type docNavAction struct {
+	kind    string // "workspace", "settings", "system"
+	label   string
+	section string
+	key     string
+	target  string
+}
+
+type cleanedFinding struct {
+	detail  string
+	fix     string
+	actions []docNavAction
+}
+
+func addDocNavAction(dst *[]docNavAction, act docNavAction) {
+	if act.kind == "" {
+		return
+	}
+	for i, cur := range *dst {
+		if cur.kind != act.kind {
+			continue
+		}
+		if act.kind == "settings" {
+			if cur.section == "" && cur.key == "" && (act.section != "" || act.key != "") {
+				(*dst)[i] = act
+				return
+			}
+			if cur.key == "" && act.key != "" && (cur.section == "" || cur.section == act.section) {
+				(*dst)[i] = act
+				return
+			}
+			if act.section == "" && act.key == "" {
+				return
+			}
+			if act.key == "" && cur.section == act.section {
+				return
+			}
+			if cur.section == act.section && cur.key == act.key {
+				return
+			}
+			continue
+		}
+		if cur.target != act.target {
+			continue
+		}
+		return
+	}
+	*dst = append(*dst, act)
+}
+
+func isSlashStartBoundary(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '(' || b == '[' || b == '\'' || b == '"' || b == '`'
+}
+
+func isSlashEndBoundary(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || strings.ContainsRune(".,;:!?)]'\"`", rune(b))
+}
+
+func isSentenceStart(prefix string) bool {
+	t := strings.TrimRight(prefix, " \t\n")
+	if t == "" {
+		return true
+	}
+	last := t[len(t)-1]
+	return last == '.' || last == '!' || last == '?' || last == ':'
+}
+
+func findPrecedingLead(prefix string) (leadWord string, leadStart int) {
+	trimmedEnd := len(prefix)
+	for trimmedEnd > 0 && (prefix[trimmedEnd-1] == ' ' || prefix[trimmedEnd-1] == '\t') {
+		trimmedEnd--
+	}
+	if trimmedEnd == 0 {
+		return "", len(prefix)
+	}
+	wordStart := trimmedEnd
+	for wordStart > 0 && ((prefix[wordStart-1] >= 'a' && prefix[wordStart-1] <= 'z') || (prefix[wordStart-1] >= 'A' && prefix[wordStart-1] <= 'Z')) {
+		wordStart--
+	}
+	if wordStart == trimmedEnd {
+		return "", len(prefix)
+	}
+	if wordStart > 0 && !isSlashStartBoundary(prefix[wordStart-1]) {
+		return "", len(prefix)
+	}
+	w := strings.ToLower(prefix[wordStart:trimmedEnd])
+	switch w {
+	case "in", "under", "from", "at", "via", "with", "using", "run", "use", "try", "send", "open", "let":
+		return w, wordStart
+	}
+	return "", len(prefix)
+}
+
+func hasPrecedingHTTPMethod(prefix string) bool {
+	trimmedEnd := len(prefix)
+	for trimmedEnd > 0 && (prefix[trimmedEnd-1] == ' ' || prefix[trimmedEnd-1] == '\t' || prefix[trimmedEnd-1] == '`' || prefix[trimmedEnd-1] == '\'' || prefix[trimmedEnd-1] == '"') {
+		trimmedEnd--
+	}
+	if trimmedEnd == 0 {
+		return false
+	}
+	wordStart := trimmedEnd
+	for wordStart > 0 && ((prefix[wordStart-1] >= 'a' && prefix[wordStart-1] <= 'z') || (prefix[wordStart-1] >= 'A' && prefix[wordStart-1] <= 'Z')) {
+		wordStart--
+	}
+	if wordStart == trimmedEnd {
+		return false
+	}
+	if wordStart > 0 && !isSlashStartBoundary(prefix[wordStart-1]) {
+		return false
+	}
+	switch prefix[wordStart:trimmedEnd] {
+	case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD":
+		return true
+	}
+	return false
+}
+
+func prevWordBefore(prefix string) string {
+	trimmedEnd := len(prefix)
+	for trimmedEnd > 0 && (prefix[trimmedEnd-1] == ' ' || prefix[trimmedEnd-1] == '\t' || prefix[trimmedEnd-1] == '`' || prefix[trimmedEnd-1] == '\'' || prefix[trimmedEnd-1] == '"') {
+		trimmedEnd--
+	}
+	if trimmedEnd == 0 {
+		return ""
+	}
+	wordStart := trimmedEnd
+	for wordStart > 0 && ((prefix[wordStart-1] >= 'a' && prefix[wordStart-1] <= 'z') || (prefix[wordStart-1] >= 'A' && prefix[wordStart-1] <= 'Z')) {
+		wordStart--
+	}
+	if wordStart == trimmedEnd {
+		return ""
+	}
+	if wordStart > 0 && !isSlashStartBoundary(prefix[wordStart-1]) {
+		return ""
+	}
+	return strings.ToLower(prefix[wordStart:trimmedEnd])
+}
+
+func isLiteralURLPathSlash(s string, slashIdx, cmdEnd int, cmd string) bool {
+	if tok, _, _, ok := readNextToken(s, cmdEnd); ok {
+		switch strings.ToLower(tok) {
+		case "path", "endpoint", "prefix", "suffix":
+			return true
+		}
+	}
+	switch prevWordBefore(s[:slashIdx]) {
+	case "path", "endpoint", "prefix", "suffix":
+		return true
+	}
+	sentStart := slashIdx
+	for sentStart > 0 {
+		ch := s[sentStart-1]
+		if ch == '.' || ch == '!' || ch == '?' || ch == '\n' {
+			break
+		}
+		sentStart--
+	}
+	sentEnd := cmdEnd
+	for sentEnd < len(s) {
+		ch := s[sentEnd]
+		if ch == '.' || ch == '!' || ch == '?' || ch == '\n' {
+			break
+		}
+		sentEnd++
+	}
+	sentLow := strings.ToLower(s[sentStart:sentEnd])
+	if strings.Contains(sentLow, "{token}") || strings.Contains(sentLow, "token will be appended") || strings.Contains(sentLow, "will be appended") {
+		return true
+	}
+	if cmd == "bot" && (strings.Contains(sentLow, "bot api") || strings.Contains(sentLow, "base url") || strings.Contains(sentLow, "endpoint") || strings.Contains(sentLow, "url") || strings.Contains(sentLow, "appended")) {
+		return true
+	}
+	return false
+}
+
+func readAnglePlaceholder(s string, pos int) (nextPos int, hadPunct bool, ok bool) {
+	start := pos
+	for start < len(s) && (s[start] == ' ' || s[start] == '\t') {
+		start++
+	}
+	if start >= len(s) || s[start] != '<' {
+		return pos, false, false
+	}
+	closeRel := strings.IndexByte(s[start:], '>')
+	if closeRel <= 1 {
+		return pos, false, false
+	}
+	end := start + closeRel + 1
+	if strings.ContainsAny(s[start:end], "\n") {
+		return pos, false, false
+	}
+	if end < len(s) && strings.ContainsRune(",;!?)]'\"`.", rune(s[end])) {
+		hadPunct = true
+	}
+	return end, hadPunct, true
+}
+
+func isSlashExtraArg(tok string) bool {
+	if strings.HasPrefix(tok, "--") && len(tok) > 2 {
+		return true
+	}
+	if strings.HasPrefix(tok, "<") && strings.HasSuffix(tok, ">") && len(tok) > 2 {
+		return true
+	}
+	if eq := strings.IndexByte(tok, '='); eq > 0 && eq < len(tok)-1 {
+		for i := 0; i < eq; i++ {
+			b := tok[i]
+			if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-') {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func readNextToken(s string, pos int) (tok string, nextPos int, hadPunct bool, ok bool) {
+	start := pos
+	for start < len(s) && (s[start] == ' ' || s[start] == '\t') {
+		start++
+	}
+	if start >= len(s) || strings.ContainsRune(".,;:!?)]", rune(s[start])) {
+		return "", pos, false, false
+	}
+	end := start
+	for end < len(s) && s[end] != ' ' && s[end] != '\t' && s[end] != '\n' {
+		end++
+	}
+	raw := s[start:end]
+	trimEnd := len(raw)
+	for trimEnd > 0 {
+		ch := raw[trimEnd-1]
+		if strings.ContainsRune(",;!?)]'\"`", rune(ch)) {
+			trimEnd--
+			hadPunct = true
+			continue
+		}
+		if ch == '.' && (trimEnd < 2 || raw[trimEnd-2] != '.') {
+			trimEnd--
+			hadPunct = true
+			continue
+		}
+		break
+	}
+	if trimEnd == 0 {
+		return "", pos, false, false
+	}
+	tok = strings.TrimLeft(raw[:trimEnd], "'\"`")
+	if tok == "" {
+		return "", pos, false, false
+	}
+	return tok, start + trimEnd, hadPunct, true
+}
+
+func isLowerIdentToken(tok string) bool {
+	if tok == "" || tok[0] < 'a' || tok[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(tok); i++ {
+		c := tok[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isSettingKeyToken(tok string) bool {
+	if !strings.Contains(tok, ".") || strings.HasPrefix(tok, ".") || strings.HasSuffix(tok, ".") {
+		return false
+	}
+	if strings.Contains(tok, "://") || strings.Contains(tok, "..") {
+		return false
+	}
+	if !((tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z')) {
+		return false
+	}
+	for i := 1; i < len(tok); i++ {
+		c := tok[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func isDotfileIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func cleanFindingPunctuation(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	for _, pair := range [][2]string{
+		{" ,", ","},
+		{" ;", ";"},
+		{" :", ":"},
+		{" !", "!"},
+		{" ?", "?"},
+		{" )", ")"},
+		{"( ", "("},
+	} {
+		s = strings.ReplaceAll(s, pair[0], pair[1])
+	}
+	var dotBuf strings.Builder
+	dotBuf.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' && i+1 < len(s) && s[i+1] == '.' {
+			if i+2 >= len(s) || !isDotfileIdentByte(s[i+2]) {
+				continue
+			}
+		}
+		dotBuf.WriteByte(s[i])
+	}
+	s = dotBuf.String()
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '.' {
+			j := i
+			for j < len(s) && s[j] == '.' {
+				j++
+			}
+			if j-i == 2 {
+				b.WriteByte('.')
+			} else {
+				b.WriteString(s[i:j])
+			}
+			i = j
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func scrubSlashText(raw string) string {
+	cleaned := strings.TrimSpace(state.CleanText(raw))
+	if cleaned == "" {
+		return ""
+	}
+	return cmp.Or(rewriteSlashFindingText(cleaned, nil), cleaned)
+}
+
+func scrubSlashError(err error) string {
+	raw := state.ErrorMessage(err)
+	return cmp.Or(rewriteSlashFindingText(raw, nil), raw)
+}
+
+func rewriteSlashFindingText(raw string, onAction func(docNavAction)) string {
+	s := strings.TrimSpace(state.CleanText(raw))
+	if s == "" || !strings.Contains(s, "/") {
+		return s
+	}
+	proseStop := []string{
+		"to", "for", "from", "in", "on", "at", "by", "as", "if", "or", "and", "with",
+		"when", "then", "so", "that", "which", "where", "is", "are", "was", "be",
+		"can", "cannot", "may", "will", "should", "before", "after", "but", "not", "into",
+		"onto", "about", "here", "there", "first", "instead", "check", "valid", "all",
+		"under", "says", "say", "shows", "uses", "does", "have", "has", "lists", "keeps",
+		"takes", "shares", "refers", "searches", "opening", "other", "allows",
+		"adds", "counts", "removes", "sets", "runs", "starts", "stops", "clears",
+		"opens", "closes", "restores", "dismisses", "checks", "toggles", "enables",
+		"disables", "updates", "deletes", "creates", "prints", "writes", "reads",
+		"returns", "gives", "lets", "makes", "needs", "requires", "puts", "drops",
+		"sends", "marks", "hides", "resets", "reloads", "cancels", "restarts",
+		"applies", "installs", "uninstalls", "changes", "brings", "finds", "found",
+		"modifies", "rebuilds", "reclaims",
+	}
+	settingsSecondWords := []string{
+		"chat", "apps", "app", "models", "list", "cache", "report",
+		"lifecycle", "agents", "cleanup", "battery", "exit",
+		"assistant", "business", "sessions", "titles", "mode",
+		"loops", "headers", "output", "window", "kept", "allow",
+		"storage", "tools", "server", "relay", "proxy", "voice",
+	}
+	clauseStop := []string{"to", "or", "and", "then", "so", "before", "after", "when", "if", "for", "with", "in", "on", "from"}
+	providerSubcmds := []string{
+		"add", "connect", "enable", "disable", "address", "timeouts", "limits",
+		"remove", "list", "login", "logout", "signout", "auth", "key", "keys",
+		"refresh", "test", "check", "status", "set", "edit", "show",
+	}
+	setupSubcmds := []string{
+		"start", "finish", "again", "resume", "rerun", "model", "skip", "unskip",
+		"blank", "status", "reset", "continue", "modes", "next", "test", "reviewed",
+	}
+	voiceSubcmds := []string{"on", "off", "tts", "stt", "wake", "status", "list", "set", "test", "live", "here", "provider", "install", "key", "phrase"}
+	approvalSubcmds := []string{"list", "status", "allow", "deny", "ask", "clear", "reset", "set", "channel", "rules"}
+	toolSubcmds := []string{"install", "update", "check", "verify", "remove", "reset", "list", "enable", "disable", "status", "info", "all", "pin", "unpin", "show", "history", "log"}
+	toolActionVerbs := []string{"pins", "installs", "reinstalls", "repairs", "uses", "updates", "retries", "deletes", "lists", "shows", "says", "succeeds"}
+	serverSubcmds := []string{"connect", "disconnect", "link", "check", "status", "clear", "show", "set"}
+	peersSubcmds := []string{"list", "ls", "add", "set", "remove", "rm", "check", "run", "runs", "status", "stop", "forget", "help"}
+	peersValueFlags := []string{"--key", "--address", "--url", "--profile", "--note", "--session"}
+	updateSubcmds := []string{"check", "apply", "restart", "settle", "status", "channel", "channels", "history", "plan", "fleet", "show"}
+	profileSubcmds := []string{"list", "ls", "create", "new", "switch", "use", "rename", "delete", "rm", "remove", "show", "status", "default", "opening", "start"}
+	backupSubcmds := []string{"list", "ls", "create", "restore", "remove", "rm", "verify", "mend", "show", "status", "snapshots", "archives", "schedule"}
+	modelSubcmds := []string{"list", "set", "reset", "status", "show", "switch", "default", "clear", "pick", "choose"}
+	toggleBareCmds := []string{"autoprune", "videos", "video", "images", "image", "langfuse", "nemorelay", "teams-pipeline"}
+	toggleNamedCmds := []string{"secrets", "secret", "chatapps", "channels", "channel", "vault", "extensions", "extension", "design"}
+	onProseTargets := []string{
+		"this", "the", "your", "a", "an", "that", "profile", "profiles",
+		"each", "every", "local", "remote", "my", "our", "its", "their",
+		"these", "those", "another", "other", "startup", "boot", "disk",
+		"host", "port", "demand",
+	}
+	viewSubcmds := []string{
+		"list", "status", "check", "install", "start", "stop", "restart", "remove",
+		"reload", "unlock", "lock", "create", "snapshot", "restore", "add", "edit",
+		"set", "clear", "enable", "disable", "switch", "tail", "show", "open",
+		"configure", "apply", "update", "pull", "download", "connect", "disconnect",
+		"models", "files", "read", "follow", "verify", "reset",
+		"use", "prepare", "scan", "repair", "run", "fix", "dismiss", "pause", "resume",
+		"settle", "continue", "order", "ack", "drop", "resend", "crash", "validate",
+		"value", "sign-in", "test", "sign", "rotate", "unpause", "messages",
+	}
+
+	for scanFrom := 0; scanFrom < len(s); {
+		rel := strings.IndexByte(s[scanFrom:], '/')
+		if rel < 0 {
+			break
+		}
+		i := scanFrom + rel
+		if i > 0 && !isSlashStartBoundary(s[i-1]) {
+			scanFrom = i + 1
+			continue
+		}
+		if hasPrecedingHTTPMethod(s[:i]) {
+			scanFrom = i + 1
+			continue
+		}
+		cmdEnd := i + 1
+		for cmdEnd < len(s) && ((s[cmdEnd] >= 'a' && s[cmdEnd] <= 'z') || (s[cmdEnd] >= 'A' && s[cmdEnd] <= 'Z') || s[cmdEnd] == '-') {
+			cmdEnd++
+		}
+		for cmdEnd > i+1 && s[cmdEnd-1] == '-' {
+			cmdEnd--
+		}
+		if cmdEnd == i+1 || (cmdEnd < len(s) && !isSlashEndBoundary(s[cmdEnd])) {
+			scanFrom = max(cmdEnd, i+1)
+			continue
+		}
+		cmd := strings.ToLower(s[i+1 : cmdEnd])
+		if isLiteralURLPathSlash(s, i, cmdEnd, cmd) {
+			scanFrom = cmdEnd
+			continue
+		}
+		dest, ok := slashNavTable[cmd]
+		if !ok {
+			scanFrom = cmdEnd
+			continue
+		}
+
+		cmdStart := i
+		argsEnd := cmdEnd
+		hasBacktick := cmdStart > 0 && s[cmdStart-1] == '`'
+		if hasBacktick {
+			cmdStart--
+		}
+
+		var act docNavAction
+		var repl string
+		leadWord, leadStart := findPrecedingLead(s[:cmdStart])
+		spanStart := cmdStart
+		includeLead := func() {
+			if leadWord != "" {
+				spanStart = leadStart
+			}
+		}
+		isPrepLead := leadWord == "with" || leadWord == "via" || leadWord == "using" ||
+			leadWord == "in" || leadWord == "under" || leadWord == "from" || leadWord == "at"
+		isVerbLead := leadWord == "run" || leadWord == "use" || leadWord == "try" ||
+			leadWord == "send" || leadWord == "open"
+
+		switch cmd {
+		case "providers", "provider":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(providerSubcmds, strings.ToLower(tok)) {
+					argsEnd = np
+					if !hp {
+						if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+							lowNT := strings.ToLower(nt)
+							if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+								argsEnd = nnp
+								hp = nhp
+								if lowNT == "key" && !hp {
+									if vt, vnp, vhp, vok := readNextToken(s, argsEnd); vok {
+										lowVT := strings.ToLower(vt)
+										if !slices.Contains(clauseStop, lowVT) && !slices.Contains(proseStop, lowVT) {
+											argsEnd = vnp
+											hp = vhp
+										}
+									}
+								}
+								for !hp {
+									et, enp, ehp, eok := readNextToken(s, argsEnd)
+									if !eok {
+										break
+									}
+									lowET := strings.ToLower(et)
+									if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+										break
+									}
+									if lowET == "key" {
+										argsEnd = enp
+										hp = ehp
+										if !hp {
+											if vt, vnp, vhp, vok := readNextToken(s, argsEnd); vok {
+												lowVT := strings.ToLower(vt)
+												if !slices.Contains(clauseStop, lowVT) && !slices.Contains(proseStop, lowVT) {
+													argsEnd = vnp
+													hp = vhp
+												}
+											}
+										}
+										continue
+									}
+									if isSlashExtraArg(et) || strings.Contains(et, "://") {
+										argsEnd = enp
+										hp = ehp
+										continue
+									}
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			tail := strings.ToLower(strings.TrimLeft(s[argsEnd:], " \t"))
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Providers"
+				} else {
+					repl = "in Providers"
+				}
+			case isVerbLead:
+				includeLead()
+				if strings.HasPrefix(tail, "to ") {
+					repl = "open Providers"
+				} else if tail == "" || strings.ContainsRune(".,;:!?)", rune(tail[0])) {
+					repl = "connect a provider in Providers"
+				} else {
+					repl = "use Providers"
+				}
+			default:
+				repl = "Providers"
+			}
+
+		case "settings":
+			sec, key := "", ""
+			if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+				lowTok := strings.ToLower(tok)
+				if isSettingKeyToken(tok) {
+					key = tok
+					if before, _, hasDot := strings.Cut(tok, "."); hasDot {
+						sec = strings.ToLower(before)
+					}
+					argsEnd = np
+				} else if isLowerIdentToken(tok) && !slices.Contains(proseStop, lowTok) {
+					sec = lowTok
+					argsEnd = np
+					if !hp {
+						if nt, nnp, _, nok := readNextToken(s, argsEnd); nok && isLowerIdentToken(nt) {
+							lowNT := strings.ToLower(nt)
+							if !slices.Contains(proseStop, lowNT) && !slices.Contains(clauseStop, lowNT) && slices.Contains(settingsSecondWords, lowNT) {
+								sec = lowTok + "_" + lowNT
+								argsEnd = nnp
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: settingsNavLabel(sec, key), section: sec, key: key}
+			secTitle := ""
+			if key == "" && sec != "" {
+				secTitle = humanLabel(sec)
+			}
+			switch {
+			case leadWord == "with" || leadWord == "via" || leadWord == "using":
+				includeLead()
+				if key != "" {
+					repl = "in Settings (" + key + ")"
+				} else if secTitle != "" {
+					repl = "in Settings › " + secTitle
+				} else {
+					repl = "in Settings"
+				}
+			case leadWord == "in" || leadWord == "under" || leadWord == "from" || leadWord == "at":
+				if key != "" {
+					repl = "Settings (" + key + ")"
+				} else if secTitle != "" {
+					repl = "Settings › " + secTitle
+				} else {
+					repl = "Settings"
+				}
+			case isVerbLead:
+				includeLead()
+				if key != "" {
+					repl = "update " + key + " in Settings"
+				} else if secTitle != "" {
+					repl = "open Settings › " + secTitle
+				} else {
+					repl = "open Settings"
+				}
+			default:
+				if key != "" {
+					repl = key + " in Settings"
+				} else if secTitle != "" {
+					repl = "Settings › " + secTitle
+				} else {
+					repl = "Settings"
+				}
+			}
+
+		case "model", "models":
+			consumedModelArgs := false
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					isSub := slices.Contains(modelSubcmds, lowTok)
+					isFlagOrID := strings.HasPrefix(tok, "--") || strings.ContainsAny(tok, "/:") || (strings.HasPrefix(tok, "<") && strings.HasSuffix(tok, ">"))
+					if isSub || isFlagOrID {
+						consumedModelArgs = true
+						argsEnd = np
+						for !hp {
+							nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+							if !nok {
+								break
+							}
+							lowNT := strings.ToLower(nt)
+							ntFlagOrID := strings.HasPrefix(nt, "--") || strings.ContainsAny(nt, "/:") || (strings.HasPrefix(nt, "<") && strings.HasSuffix(nt, ">"))
+							if ntFlagOrID || (isSub && (lowTok == "set" || lowTok == "switch" || lowTok == "default") && !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT)) {
+								argsEnd = nnp
+								hp = nhp
+								isSub = false
+								continue
+							}
+							break
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			tail := strings.ToLower(strings.TrimLeft(s[argsEnd:], " \t"))
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Providers"
+				} else {
+					repl = "in Providers"
+				}
+			case isVerbLead:
+				includeLead()
+				if strings.HasPrefix(tail, "to ") {
+					repl = "open Providers"
+				} else {
+					repl = "choose a model in Providers"
+				}
+			default:
+				if !consumedModelArgs && cmd == "model" {
+					preTrim := strings.TrimRight(s[:spanStart], " \t")
+					if len(preTrim) >= 5 && strings.EqualFold(preTrim[len(preTrim)-5:], "after") &&
+						(len(preTrim) == 5 || isSlashStartBoundary(preTrim[len(preTrim)-6])) {
+						spanStart = len(preTrim) - 5
+						repl = "in Providers"
+					} else {
+						repl = "Providers"
+					}
+				} else {
+					repl = "Providers"
+				}
+			}
+
+		case "path":
+			subcmd := ""
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && strings.EqualFold(tok, "setup") {
+					subcmd = "setup"
+					argsEnd = np
+					for !hp {
+						et, enp, ehp, eok := readNextToken(s, argsEnd)
+						if !eok {
+							break
+						}
+						lowET := strings.ToLower(et)
+						if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) || !isSlashExtraArg(et) {
+							break
+						}
+						argsEnd = enp
+						hp = ehp
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			tailTrim := strings.TrimLeft(s[argsEnd:], " \t")
+			tailLow := strings.ToLower(tailTrim)
+			if isVerbLead {
+				for _, phrase := range []string{"from an icebath client", "in your icebath client"} {
+					if strings.HasPrefix(tailLow, phrase) {
+						afterPhrase := len(s) - len(tailTrim) + len(phrase)
+						if afterPhrase == len(s) || isSlashEndBoundary(s[afterPhrase]) {
+							argsEnd = afterPhrase
+							tailTrim = strings.TrimLeft(s[argsEnd:], " \t")
+							tailLow = strings.ToLower(tailTrim)
+							break
+						}
+					}
+				}
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Doctor"
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via Doctor"
+				} else {
+					repl = "in Doctor"
+				}
+			case isVerbLead:
+				includeLead()
+				if subcmd == "setup" {
+					consumedRepairClause := false
+					for _, phrase := range []string{", or repair this finding", "or repair this finding"} {
+						if strings.HasPrefix(tailLow, phrase) {
+							afterPhrase := len(s) - len(tailTrim) + len(phrase)
+							if afterPhrase == len(s) || isSlashEndBoundary(s[afterPhrase]) {
+								argsEnd = afterPhrase
+								consumedRepairClause = true
+								break
+							}
+						}
+					}
+					if consumedRepairClause {
+						repl = "run Fix in Doctor to repair this finding"
+					} else {
+						repl = "run Fix in Doctor"
+					}
+				} else {
+					repl = "open Doctor"
+				}
+			case subcmd == "setup":
+				if strings.HasPrefix(tailLow, "configures") {
+					afterWord := len(s) - len(tailTrim) + len("configures")
+					if afterWord == len(s) || isSlashEndBoundary(s[afterWord]) {
+						argsEnd = afterWord
+						repl = "run Fix in Doctor to configure"
+						break
+					}
+				}
+				if tailLow == "" || strings.ContainsRune(".,;:!?)", rune(tailLow[0])) || strings.HasPrefix(tailLow, "to ") {
+					repl = "run Fix in Doctor"
+				} else {
+					repl = "shell PATH setup in Doctor"
+				}
+			default:
+				repl = "Doctor"
+			}
+
+		case "setup":
+			subcmd := ""
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(setupSubcmds, strings.ToLower(tok)) {
+					subcmd = strings.ToLower(tok)
+					argsEnd = np
+					if !hp && (subcmd == "blank" || subcmd == "reset" || subcmd == "skip" || subcmd == "unskip" || subcmd == "test") {
+						if nt, nnp, _, nok := readNextToken(s, argsEnd); nok && !slices.Contains(clauseStop, strings.ToLower(nt)) {
+							argsEnd = nnp
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			tailTrim := strings.TrimLeft(s[argsEnd:], " \t")
+			tailLow := strings.ToLower(tailTrim)
+			if subcmd == "finish" {
+				for _, phrase := range []string{"to complete it", "to complete setup", "to finish it", "to finish"} {
+					if strings.HasPrefix(tailLow, phrase) {
+						afterPhrase := len(s) - len(tailTrim) + len(phrase)
+						if afterPhrase == len(s) || isSlashEndBoundary(s[afterPhrase]) {
+							argsEnd = afterPhrase
+							break
+						}
+					}
+				}
+				if isVerbLead {
+					includeLead()
+				}
+				sentPrefix := s[:spanStart]
+				if lastEnd := strings.LastIndexAny(sentPrefix, ".!?"); lastEnd >= 0 {
+					sentPrefix = sentPrefix[lastEnd+1:]
+				}
+				if strings.Contains(strings.ToLower(sentPrefix), "setup") {
+					repl = "mark setup finished"
+				} else {
+					repl = "finish in Setup"
+				}
+			} else {
+				switch {
+				case isPrepLead:
+					includeLead()
+					if leadWord == "from" {
+						repl = "from Setup"
+					} else {
+						repl = "in Setup"
+					}
+				case isVerbLead:
+					includeLead()
+					if strings.HasPrefix(tailLow, "to ") {
+						repl = "open Setup"
+					} else {
+						repl = "open Setup to finish configuring"
+					}
+				default:
+					if subcmd == "start" && strings.HasPrefix(tailLow, "to ") {
+						repl = "open Setup"
+					} else if subcmd == "start" && (tailLow == "" || strings.ContainsRune(".,;:!?)", rune(tailLow[0]))) {
+						repl = "open Setup to finish configuring"
+					} else {
+						repl = "Setup"
+					}
+				}
+			}
+
+		case "recognition", "voice", "speech", "wake":
+			if cmd == "voice" {
+				if tok, np, _, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					if lowTok == "join" || lowTok == "leave" {
+						scanFrom = np
+						continue
+					}
+				}
+			}
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					isVoiceSub := slices.Contains(voiceSubcmds, lowTok)
+					if isVoiceSub && lowTok == "on" && !hp {
+						if nt, _, _, nok := readNextToken(s, np); nok && slices.Contains(onProseTargets, strings.ToLower(nt)) {
+							isVoiceSub = false
+						}
+					}
+					if isVoiceSub || (strings.HasPrefix(tok, "<") && strings.HasSuffix(tok, ">")) {
+						argsEnd = np
+						if isVoiceSub && !hp {
+							if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								isPlaceholder := strings.HasPrefix(nt, "<") && strings.HasSuffix(nt, ">")
+								if isPlaceholder || (lowTok != "on" && lowTok != "off" && lowTok != "status" && lowTok != "list" &&
+									(lowNT == "on" || lowNT == "off" || (!slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT)))) {
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Voice"
+				} else {
+					repl = "in Voice"
+				}
+			case isVerbLead:
+				includeLead()
+				if cmd == "recognition" {
+					repl = "configure voice recognition in Voice"
+				} else {
+					repl = "configure voice in Voice"
+				}
+			default:
+				repl = "Voice"
+			}
+
+		case "approvals":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(approvalSubcmds, strings.ToLower(tok)) {
+					argsEnd = np
+					if !hp {
+						if nt, nnp, _, nok := readNextToken(s, argsEnd); nok && !slices.Contains(clauseStop, strings.ToLower(nt)) {
+							argsEnd = nnp
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Approvals"
+				} else {
+					repl = "in Approvals"
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open Approvals"
+			default:
+				repl = "Approvals"
+			}
+
+		case "programs", "packages", "tools":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(toolSubcmds, strings.ToLower(tok)) {
+					argsEnd = np
+					for !hp {
+						nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+						if !nok {
+							break
+						}
+						lowNT := strings.ToLower(nt)
+						if slices.Contains(clauseStop, lowNT) || slices.Contains(proseStop, lowNT) || slices.Contains(toolActionVerbs, lowNT) {
+							break
+						}
+						argsEnd = nnp
+						hp = nhp
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "server", "remote":
+			subcmd := ""
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(serverSubcmds, strings.ToLower(tok)) {
+					subcmd = strings.ToLower(tok)
+					argsEnd = np
+					if !hp && (subcmd == "connect" || subcmd == "set") {
+						for !hp {
+							et, enp, ehp, eok := readNextToken(s, argsEnd)
+							if !eok {
+								break
+							}
+							lowET := strings.ToLower(et)
+							if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+								break
+							}
+							if strings.HasPrefix(et, "[") && enp < len(s) && s[enp] == ']' {
+								enp++
+								if enp < len(s) && (s[enp] == ' ' || s[enp] == '\t') {
+									ehp = false
+								}
+								argsEnd = enp
+								hp = ehp
+								continue
+							}
+							if isSlashExtraArg(et) || strings.Contains(et, "://") {
+								argsEnd = enp
+								hp = ehp
+								continue
+							}
+							break
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Server"
+				} else {
+					repl = "in Server"
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open Server"
+			case subcmd == "connect":
+				tailLow := strings.ToLower(strings.TrimLeft(s[argsEnd:], " \t"))
+				if strings.HasPrefix(tailLow, "saves") {
+					repl = "Configure in Server"
+				} else {
+					repl = "Server"
+				}
+			case subcmd == "disconnect":
+				tailLow := strings.ToLower(strings.TrimLeft(s[argsEnd:], " \t"))
+				if strings.HasPrefix(tailLow, "brings") {
+					repl = "Use Local in Server"
+				} else {
+					repl = "Server"
+				}
+			default:
+				repl = "Server"
+			}
+
+		case "peers", "peer":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(peersSubcmds, strings.ToLower(tok)) {
+					subcmd := strings.ToLower(tok)
+					argsEnd = np
+					maxPos := 0
+					switch subcmd {
+					case "set", "remove", "rm", "check", "runs", "help":
+						maxPos = 1
+					case "add", "status", "stop", "forget", "run":
+						maxPos = 2
+					}
+					posUsed := 0
+					for !hp {
+						et, enp, ehp, eok := readNextToken(s, argsEnd)
+						if !eok {
+							break
+						}
+						lowET := strings.ToLower(et)
+						if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+							break
+						}
+						if slices.Contains(peersValueFlags, lowET) {
+							argsEnd = enp
+							hp = ehp
+							if !hp {
+								if vt, vnp, vhp, vok := readNextToken(s, argsEnd); vok {
+									lowVT := strings.ToLower(vt)
+									if !strings.HasPrefix(vt, "--") && !slices.Contains(clauseStop, lowVT) && !slices.Contains(proseStop, lowVT) {
+										if strings.HasPrefix(vt, "[") && vnp < len(s) && s[vnp] == ']' {
+											vnp++
+											if vnp < len(s) && (s[vnp] == ' ' || s[vnp] == '\t') {
+												vhp = false
+											}
+										}
+										argsEnd = vnp
+										hp = vhp
+									}
+								}
+							}
+							continue
+						}
+						if strings.HasPrefix(et, "[") && enp < len(s) && s[enp] == ']' {
+							enp++
+							if enp < len(s) && (s[enp] == ' ' || s[enp] == '\t') {
+								ehp = false
+							}
+							argsEnd = enp
+							hp = ehp
+							continue
+						}
+						if isSlashExtraArg(et) || strings.Contains(et, "://") {
+							argsEnd = enp
+							hp = ehp
+							continue
+						}
+						if posUsed < maxPos {
+							posUsed++
+							argsEnd = enp
+							hp = ehp
+							continue
+						}
+						break
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			if isPrepLead {
+				tailTrim := strings.TrimLeft(s[argsEnd:], " \t")
+				tailLow := strings.ToLower(tailTrim)
+				const clientPhrase = "in your icebath client"
+				if strings.HasPrefix(tailLow, clientPhrase) {
+					afterPhrase := len(s) - len(tailTrim) + len(clientPhrase)
+					if afterPhrase == len(s) || isSlashEndBoundary(s[afterPhrase]) {
+						argsEnd = afterPhrase
+					}
+				}
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Peers"
+				} else {
+					repl = "in Peers"
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open Peers"
+			default:
+				repl = "Peers"
+			}
+
+		case "update", "updates":
+			subcmd := ""
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					if slices.Contains(updateSubcmds, lowTok) {
+						subcmd = lowTok
+						argsEnd = np
+						if !hp && (subcmd == "channel" || subcmd == "show") {
+							if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+									hp = nhp
+								}
+							}
+						}
+						for !hp {
+							et, enp, ehp, eok := readNextToken(s, argsEnd)
+							if !eok {
+								break
+							}
+							lowET := strings.ToLower(et)
+							if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) || !isSlashExtraArg(et) {
+								break
+							}
+							argsEnd = enp
+							hp = ehp
+						}
+					} else if isSlashExtraArg(tok) {
+						argsEnd = np
+						for !hp {
+							et, enp, ehp, eok := readNextToken(s, argsEnd)
+							if !eok {
+								break
+							}
+							lowET := strings.ToLower(et)
+							if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) || !isSlashExtraArg(et) {
+								break
+							}
+							argsEnd = enp
+							hp = ehp
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			tail := strings.ToLower(strings.TrimLeft(s[argsEnd:], " \t"))
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Updates"
+				} else {
+					repl = "in Updates"
+				}
+			case isVerbLead:
+				includeLead()
+				switch subcmd {
+				case "check":
+					repl = "check for updates in Updates"
+				case "restart":
+					repl = "restart in Updates"
+				case "apply":
+					repl = "apply the update in Updates"
+				case "channel":
+					if strings.HasPrefix(tail, "to switch") {
+						repl = "open Updates"
+					} else {
+						repl = "change the channel in Updates"
+					}
+				default:
+					repl = "open Updates"
+				}
+			default:
+				if subcmd == "restart" && (strings.HasPrefix(tail, "rewrites") || strings.HasPrefix(tail, "tries")) {
+					repl = "restarting in Updates"
+				} else {
+					repl = "Updates"
+				}
+			}
+
+		case "profiles", "profile":
+			subcmd := ""
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(profileSubcmds, strings.ToLower(tok)) {
+					subcmd = strings.ToLower(tok)
+					argsEnd = np
+					maxPos := 0
+					switch subcmd {
+					case "rename":
+						maxPos = 2
+					case "create", "new", "switch", "use", "delete", "rm", "remove", "show", "default", "opening", "start":
+						maxPos = 1
+					}
+					posUsed := 0
+					for !hp {
+						et, enp, ehp, eok := readNextToken(s, argsEnd)
+						if !eok {
+							break
+						}
+						lowET := strings.ToLower(et)
+						if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+							break
+						}
+						if isSlashExtraArg(et) {
+							argsEnd = enp
+							hp = ehp
+							continue
+						}
+						if posUsed < maxPos {
+							posUsed++
+							argsEnd = enp
+							hp = ehp
+							continue
+						}
+						break
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			tail := strings.ToLower(strings.TrimLeft(s[argsEnd:], " \t"))
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Profiles"
+				} else {
+					repl = "in Profiles"
+				}
+			case isVerbLead:
+				includeLead()
+				if strings.HasPrefix(tail, "to ") {
+					repl = "open Profiles"
+				} else {
+					switch subcmd {
+					case "create", "new":
+						repl = "create a profile in Profiles"
+					case "switch", "use":
+						repl = "switch profiles in Profiles"
+					case "rename":
+						repl = "rename it in Profiles"
+					case "delete", "rm", "remove":
+						repl = "delete it in Profiles"
+					default:
+						repl = "open Profiles"
+					}
+				}
+			default:
+				repl = "Profiles"
+			}
+
+		case "backup", "backups", "snapshot":
+			subcmd := ""
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok && slices.Contains(backupSubcmds, strings.ToLower(tok)) {
+					subcmd = strings.ToLower(tok)
+					argsEnd = np
+					maxPos := 0
+					switch subcmd {
+					case "restore", "remove", "rm", "verify", "show", "create":
+						maxPos = 1
+					}
+					posUsed := 0
+					for !hp {
+						et, enp, ehp, eok := readNextToken(s, argsEnd)
+						if !eok {
+							break
+						}
+						lowET := strings.ToLower(et)
+						if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+							break
+						}
+						if isSlashExtraArg(et) {
+							argsEnd = enp
+							hp = ehp
+							continue
+						}
+						if posUsed < maxPos {
+							posUsed++
+							argsEnd = enp
+							hp = ehp
+							continue
+						}
+						break
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			tail := strings.ToLower(strings.TrimLeft(s[argsEnd:], " \t"))
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Backups"
+				} else {
+					repl = "in Backups"
+				}
+			case isVerbLead:
+				includeLead()
+				if strings.HasPrefix(tail, "to ") {
+					repl = "open Backups"
+				} else {
+					switch subcmd {
+					case "restore":
+						repl = "restore it in Backups"
+					case "create":
+						repl = "create a backup in Backups"
+					default:
+						repl = "open Backups"
+					}
+				}
+			default:
+				repl = "Backups"
+			}
+
+		case "system":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "deep", "all", "full", "brief":
+						argsEnd = np
+					case "dump":
+						argsEnd = np
+						if !hp {
+							if nt, nnp, _, nok := readNextToken(s, argsEnd); nok && strings.EqualFold(nt, "keys") {
+								argsEnd = nnp
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Status"
+				} else {
+					repl = "in Status"
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open Status"
+			default:
+				repl = "Status"
+			}
+
+		case "goal":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "resume", "pause", "clear", "status", "show", "set":
+						argsEnd = np
+						for !hp {
+							et, enp, ehp, eok := readNextToken(s, argsEnd)
+							if !eok {
+								break
+							}
+							lowET := strings.ToLower(et)
+							if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) || !isSlashExtraArg(et) {
+								break
+							}
+							argsEnd = enp
+							hp = ehp
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from Tasks"
+				} else {
+					repl = "in Tasks"
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open Tasks"
+			default:
+				repl = "Tasks"
+			}
+
+		case "restart":
+			if leadWord != "let" {
+				if tok, np, _, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					if lowTok == "now" || lowTok == "cancel" {
+						argsEnd = np
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "reload-mcp":
+			if leadWord != "let" {
+				if tok, np, _, ok := readNextToken(s, argsEnd); ok && strings.EqualFold(tok, "now") {
+					argsEnd = np
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "security-guidance":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "off", "status", "rules", "help":
+						argsEnd = np
+					case "on":
+						if hp {
+							argsEnd = np
+						} else if nt, _, _, nok := readNextToken(s, np); !nok || !slices.Contains(onProseTargets, strings.ToLower(nt)) {
+							argsEnd = np
+						}
+					case "rule":
+						argsEnd = np
+						if !hp {
+							if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+									hp = nhp
+									if !hp {
+										if mt, mnp, _, mok := readNextToken(s, argsEnd); mok && (strings.EqualFold(mt, "on") || strings.EqualFold(mt, "off")) {
+											argsEnd = mnp
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "disk-cleanup":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "run", "status", "list", "help", "off":
+						argsEnd = np
+					case "on":
+						if hp {
+							argsEnd = np
+						} else if nt, _, _, nok := readNextToken(s, np); !nok || !slices.Contains(onProseTargets, strings.ToLower(nt)) {
+							argsEnd = np
+						}
+					case "track", "delete", "forget":
+						argsEnd = np
+						if !hp {
+							if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+									hp = nhp
+									if lowTok == "forget" && !hp {
+										if mt, mnp, _, mok := readNextToken(s, argsEnd); mok && strings.EqualFold(mt, "now") {
+											argsEnd = mnp
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "storage":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "repair", "rescue", "rebuild", "optimize", "status", "check", "verify", "export":
+						argsEnd = np
+					case "journal":
+						argsEnd = np
+						if !hp {
+							if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if lowNT == "delete" || lowNT == "wal" {
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "llamacpp":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "install", "models", "start", "stop", "restart", "catalog", "search", "servers", "status", "jobs", "list":
+						argsEnd = np
+					case "download", "delete", "engine", "use", "load", "unload", "check", "remove":
+						argsEnd = np
+						if !hp {
+							if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "egress":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "setup", "start", "stop", "restart", "off", "status", "reload":
+						argsEnd = np
+					case "on":
+						if hp {
+							argsEnd = np
+						} else if nt, _, _, nok := readNextToken(s, np); !nok || !slices.Contains(onProseTargets, strings.ToLower(nt)) {
+							argsEnd = np
+						}
+					case "source":
+						argsEnd = np
+						if !hp {
+							if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "relay":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "off", "list", "models", "status", "help":
+						argsEnd = np
+					case "on":
+						if hp {
+							argsEnd = np
+						} else if nt, nnp, _, nok := readNextToken(s, np); !nok || !slices.Contains(onProseTargets, strings.ToLower(nt)) {
+							argsEnd = np
+							if nok && strings.EqualFold(nt, "confirm") {
+								argsEnd = nnp
+							}
+						}
+					case "add", "remove", "rm", "limit":
+						argsEnd = np
+						maxPos := 1
+						if lowTok == "limit" {
+							maxPos = 2
+						}
+						for posUsed := 0; !hp && posUsed < maxPos; posUsed++ {
+							if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+								hp = ahp
+								continue
+							}
+							nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+							if !nok {
+								break
+							}
+							lowNT := strings.ToLower(nt)
+							if slices.Contains(clauseStop, lowNT) || slices.Contains(proseStop, lowNT) {
+								break
+							}
+							argsEnd = nnp
+							hp = nhp
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "rollback":
+			if leadWord != "let" {
+				hp := false
+				if tok, np, thp, ok := readNextToken(s, argsEnd); ok && (strings.EqualFold(tok, "diff") || isSlashExtraArg(tok)) {
+					argsEnd = np
+					hp = thp
+					for !hp {
+						et, enp, ehp, eok := readNextToken(s, argsEnd)
+						if !eok || !isSlashExtraArg(et) {
+							break
+						}
+						argsEnd = enp
+						hp = ehp
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "migrate":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					maxPos := -1
+					switch lowTok {
+					case "list", "status", "help":
+						maxPos = 0
+					case "plan", "run", "again", "undo", "clean", "prompt":
+						maxPos = 1
+					case "paste":
+						maxPos = 2
+					}
+					if maxPos >= 0 {
+						argsEnd = np
+						posUsed := 0
+						for !hp {
+							et, enp, ehp, eok := readNextToken(s, argsEnd)
+							if !eok {
+								break
+							}
+							lowET := strings.ToLower(et)
+							if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+								break
+							}
+							if isSlashExtraArg(et) {
+								argsEnd = enp
+								hp = ehp
+								continue
+							}
+							if posUsed < maxPos {
+								posUsed++
+								argsEnd = enp
+								hp = ehp
+								continue
+							}
+							break
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "meet":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					switch strings.ToLower(tok) {
+					case "signin", "signed", "signout", "status", "join", "leave", "say", "transcript":
+						argsEnd = np
+						for !hp {
+							et, enp, ehp, eok := readNextToken(s, argsEnd)
+							if !eok || !isSlashExtraArg(et) {
+								break
+							}
+							argsEnd = enp
+							hp = ehp
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "services":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "list", "status", "help":
+						argsEnd = np
+					case "up", "down", "once", "restart":
+						argsEnd = np
+						if !hp {
+							if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+								hp = ahp
+							} else if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+									hp = nhp
+								}
+							}
+						}
+						if !hp {
+							if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+							} else if pt, pnp, _, pok := readNextToken(s, argsEnd); pok {
+								isDigits := len(pt) > 0
+								for k := 0; k < len(pt); k++ {
+									if pt[k] < '0' || pt[k] > '9' {
+										isDigits = false
+										break
+									}
+								}
+								if isDigits || isSlashExtraArg(pt) {
+									argsEnd = pnp
+								}
+							}
+						}
+					case "wait":
+						argsEnd = np
+						for posUsed := 0; !hp && posUsed < 3; posUsed++ {
+							if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+								hp = ahp
+								continue
+							}
+							nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+							if !nok {
+								break
+							}
+							lowNT := strings.ToLower(nt)
+							if slices.Contains(clauseStop, lowNT) || slices.Contains(proseStop, lowNT) {
+								break
+							}
+							argsEnd = nnp
+							hp = nhp
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "monitoring":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "status", "events", "test", "token", "help":
+						argsEnd = np
+					case "measures":
+						argsEnd = np
+						if !hp {
+							if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+							} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "debug":
+			if leadWord != "let" {
+				hp := false
+				if tok, np, thp, ok := readNextToken(s, argsEnd); ok {
+					if strings.HasPrefix(tok, "@") && len(tok) > 1 {
+						argsEnd = np
+						hp = thp
+						if !hp {
+							tok, np, thp, ok = readNextToken(s, argsEnd)
+						} else {
+							ok = false
+						}
+					}
+					if ok {
+						lowTok := strings.ToLower(tok)
+						switch lowTok {
+						case "full", "local":
+							argsEnd = np
+							hp = thp
+							if !hp {
+								if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+									isDigits := len(nt) > 0
+									for k := 0; k < len(nt); k++ {
+										if nt[k] < '0' || nt[k] > '9' {
+											isDigits = false
+											break
+										}
+									}
+									if isDigits {
+										argsEnd = nnp
+									}
+								}
+							}
+						case "share", "pending", "pastes", "help":
+							argsEnd = np
+						case "delete":
+							argsEnd = np
+							hp = thp
+							for !hp {
+								if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+									argsEnd = anp
+									hp = ahp
+									continue
+								}
+								nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+								if !nok {
+									break
+								}
+								lowNT := strings.ToLower(nt)
+								if slices.Contains(clauseStop, lowNT) || slices.Contains(proseStop, lowNT) {
+									break
+								}
+								argsEnd = nnp
+								hp = nhp
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "bitwarden":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "status", "projects", "help":
+						argsEnd = np
+					case "setup", "token":
+						argsEnd = np
+						if !hp {
+							if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+							} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "onepassword":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "status", "accounts", "token", "help":
+						argsEnd = np
+					case "setup":
+						argsEnd = np
+						if !hp {
+							if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+							} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "codex", "codexapp":
+			if leadWord != "let" {
+				if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					switch lowTok {
+					case "status", "account", "extras", "install", "signout", "help":
+						argsEnd = np
+					case "signin":
+						argsEnd = np
+						if !hp {
+							if nt, nnp, _, nok := readNextToken(s, argsEnd); nok && strings.EqualFold(nt, "device") {
+								argsEnd = nnp
+							}
+						}
+					case "on", "off":
+						matchedToggle := lowTok == "off"
+						if lowTok == "on" {
+							if hp {
+								matchedToggle = true
+							} else if nt, _, _, nok := readNextToken(s, np); !nok || !slices.Contains(onProseTargets, strings.ToLower(nt)) {
+								matchedToggle = true
+							}
+						}
+						if matchedToggle {
+							argsEnd = np
+							if !hp {
+								if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+									argsEnd = anp
+									hp = ahp
+									if !hp {
+										if mt, mnp, _, mok := readNextToken(s, argsEnd); mok && strings.EqualFold(mt, "here") {
+											argsEnd = mnp
+										}
+									}
+								} else if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+									lowNT := strings.ToLower(nt)
+									if lowNT == "here" {
+										argsEnd = nnp
+									} else if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+										argsEnd = nnp
+										hp = nhp
+										if !hp {
+											if mt, mnp, _, mok := readNextToken(s, argsEnd); mok && strings.EqualFold(mt, "here") {
+												argsEnd = mnp
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "web":
+			if leadWord != "let" {
+				hp := false
+				if tok, np, thp, ok := readNextToken(s, argsEnd); ok {
+					if strings.HasPrefix(tok, "@") && len(tok) > 1 {
+						argsEnd = np
+						hp = thp
+						if !hp {
+							tok, np, thp, ok = readNextToken(s, argsEnd)
+						} else {
+							ok = false
+						}
+					}
+					if ok {
+						lowTok := strings.ToLower(tok)
+						switch {
+						case lowTok == "status" || lowTok == "list" || lowTok == "free" || lowTok == "auto":
+							argsEnd = np
+						case strings.HasPrefix(tok, "<") && strings.HasSuffix(tok, ">"):
+							argsEnd = np
+							hp = thp
+							if !hp {
+								if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+									switch strings.ToLower(nt) {
+									case "both", "search", "pages":
+										argsEnd = nnp
+									}
+								}
+							}
+						case !thp && !slices.Contains(clauseStop, lowTok) && !slices.Contains(proseStop, lowTok):
+							if nt, nnp, _, nok := readNextToken(s, np); nok {
+								switch strings.ToLower(nt) {
+								case "both", "search", "pages":
+									argsEnd = nnp
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "language":
+			if leadWord != "let" {
+				if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+					argsEnd = anp
+				} else if tok, np, _, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					if lowTok == "auto" || lowTok == "automatic" {
+						argsEnd = np
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target, key: "language.use"}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "checkpoints":
+			if leadWord != "let" {
+				hp := false
+				if tok, np, thp, ok := readNextToken(s, argsEnd); ok {
+					if strings.HasPrefix(tok, "@") && len(tok) > 1 {
+						argsEnd = np
+						hp = thp
+						if !hp {
+							tok, np, thp, ok = readNextToken(s, argsEnd)
+						} else {
+							ok = false
+						}
+					}
+					if ok {
+						lowTok := strings.ToLower(tok)
+						switch lowTok {
+						case "status", "help":
+							argsEnd = np
+						case "clear", "clear-legacy":
+							argsEnd = np
+							hp = thp
+							for !hp {
+								et, enp, ehp, eok := readNextToken(s, argsEnd)
+								if !eok || !isSlashExtraArg(et) {
+									break
+								}
+								argsEnd = enp
+								hp = ehp
+							}
+						case "prune":
+							argsEnd = np
+							hp = thp
+							for !hp {
+								et, enp, ehp, eok := readNextToken(s, argsEnd)
+								if !eok {
+									break
+								}
+								lowET := strings.ToLower(et)
+								if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+									break
+								}
+								if lowET == "--retention-days" || lowET == "--max-size-mb" {
+									argsEnd = enp
+									hp = ehp
+									if !hp {
+										if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+											argsEnd = anp
+											hp = ahp
+										} else if vt, vnp, vhp, vok := readNextToken(s, argsEnd); vok {
+											lowVT := strings.ToLower(vt)
+											if !slices.Contains(clauseStop, lowVT) && !slices.Contains(proseStop, lowVT) {
+												argsEnd = vnp
+												hp = vhp
+											}
+										}
+									}
+									continue
+								}
+								if lowET == "orphans" {
+									argsEnd = enp
+									hp = ehp
+									for !hp {
+										if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+											if strings.HasPrefix(s[anp:], "...") {
+												anp += 3
+												ahp = anp < len(s) && strings.ContainsRune(",;!?)]'\"`.", rune(s[anp]))
+											}
+											argsEnd = anp
+											hp = ahp
+											continue
+										}
+										vt, vnp, vhp, vok := readNextToken(s, argsEnd)
+										if !vok {
+											break
+										}
+										lowVT := strings.ToLower(vt)
+										if slices.Contains(clauseStop, lowVT) || slices.Contains(proseStop, lowVT) {
+											break
+										}
+										argsEnd = vnp
+										hp = vhp
+									}
+									continue
+								}
+								if isSlashExtraArg(et) {
+									argsEnd = enp
+									hp = ehp
+									continue
+								}
+								break
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "desktop":
+			if leadWord != "let" {
+				hp := false
+				if tok, np, thp, ok := readNextToken(s, argsEnd); ok {
+					if strings.HasPrefix(tok, "@") && len(tok) > 1 {
+						argsEnd = np
+						hp = thp
+						if !hp {
+							tok, np, thp, ok = readNextToken(s, argsEnd)
+						} else {
+							ok = false
+						}
+					}
+					if ok {
+						lowTok := strings.ToLower(tok)
+						switch lowTok {
+						case "status", "start", "shot", "install", "switch", "keep", "help":
+							argsEnd = np
+						case "stop", "release":
+							argsEnd = np
+							hp = thp
+							if !hp {
+								if nt, nnp, _, nok := readNextToken(s, argsEnd); nok && strings.EqualFold(nt, "force") {
+									argsEnd = nnp
+								}
+							}
+						case "take":
+							argsEnd = np
+							hp = thp
+							if !hp {
+								if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+									argsEnd = anp
+								} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok && strings.HasPrefix(nt, "[") && nnp < len(s) && s[nnp] == ']' {
+									argsEnd = nnp + 1
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		case "heapdump":
+			if leadWord != "let" {
+				if tok, np, _, ok := readNextToken(s, argsEnd); ok {
+					lowTok := strings.ToLower(tok)
+					if lowTok == "list" || lowTok == "help" {
+						argsEnd = np
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+
+		default:
+			if leadWord == "let" {
+				if cmd == "doctor" {
+					if tok, np, hp, ok := readNextToken(s, argsEnd); ok && strings.EqualFold(tok, "fix") && !hp {
+						if nt, _, _, nok := readNextToken(s, np); nok {
+							lowNT := strings.ToLower(nt)
+							switch lowNT {
+							case "it", "them", "this", "that", "the", "a", "an", "your", "its", "my", "our", "these", "those":
+							default:
+								if !slices.Contains(clauseStop, lowNT) {
+									argsEnd = np
+								}
+							}
+						}
+					}
+				}
+			} else if tok, np, hp, ok := readNextToken(s, argsEnd); ok {
+				lowTok := strings.ToLower(tok)
+				if cmd == "vault" && lowTok == "key" {
+					argsEnd = np
+					if !hp {
+						if mt, mnp, mhp, mok := readNextToken(s, argsEnd); mok && strings.EqualFold(mt, "move") {
+							argsEnd = mnp
+							hp = mhp
+							if !hp {
+								if tt, tnp, thp, tok2 := readNextToken(s, argsEnd); tok2 {
+									lowTT := strings.ToLower(tt)
+									if lowTT == "keychain" || lowTT == "file" || (strings.HasPrefix(tt, "<") && strings.HasSuffix(tt, ">")) {
+										argsEnd = tnp
+										hp = thp
+									}
+								}
+							}
+						}
+					}
+				} else if cmd == "mcp" && lowTok == "tools" {
+					argsEnd = np
+					if !hp {
+						if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+							lowNT := strings.ToLower(nt)
+							if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+								argsEnd = nnp
+								hp = nhp
+								if !hp {
+									if mt, mnp, mhp, mok := readNextToken(s, argsEnd); mok {
+										lowMT := strings.ToLower(mt)
+										if lowMT == "on" || lowMT == "off" || lowMT == "on|off" {
+											argsEnd = mnp
+											hp = mhp
+											for !hp {
+												et, enp, ehp, eok := readNextToken(s, argsEnd)
+												if !eok {
+													break
+												}
+												lowET := strings.ToLower(et)
+												if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) {
+													break
+												}
+												argsEnd = enp
+												hp = ehp
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				} else if (cmd == "extensions" || cmd == "extension") && (lowTok == "project" || lowTok == "pack") && !hp {
+					if mt, mnp, mhp, mok := readNextToken(s, np); mok {
+						lowMT := strings.ToLower(mt)
+						matchedMulti := (lowTok == "project" && (lowMT == "off" || lowMT == "allow" || lowMT == "on")) ||
+							(lowTok == "pack" && (lowMT == "install" || lowMT == "update" || lowMT == "remove"))
+						if matchedMulti {
+							argsEnd = mnp
+							hp = mhp
+							if !hp {
+								if tt, tnp, thp, tok2 := readNextToken(s, argsEnd); tok2 {
+									lowTT := strings.ToLower(tt)
+									allowAllArg := lowTok == "pack" && lowTT == "all"
+									if allowAllArg || (!slices.Contains(clauseStop, lowTT) && !slices.Contains(proseStop, lowTT)) {
+										argsEnd = tnp
+										hp = thp
+										for !hp {
+											et, enp, ehp, eok := readNextToken(s, argsEnd)
+											if !eok {
+												break
+											}
+											lowET := strings.ToLower(et)
+											if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) || !isSlashExtraArg(et) {
+												break
+											}
+											argsEnd = enp
+											hp = ehp
+										}
+									}
+								}
+							}
+						}
+					}
+				} else if (cmd == "skills" || cmd == "skill") && lowTok == "pending" {
+					argsEnd = np
+				} else if cmd == "mcp" && lowTok == "serve" {
+					argsEnd = np
+				} else if cmd == "mcp-events" && lowTok == "forget" {
+					argsEnd = np
+					if !hp {
+						if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+							argsEnd = anp
+						} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+							lowNT := strings.ToLower(nt)
+							if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+								argsEnd = nnp
+							}
+						}
+					}
+				} else if cmd == "trajectory" && (lowTok == "jobs" || lowTok == "compress" || lowTok == "save") {
+					argsEnd = np
+					if !hp && (lowTok == "save" || lowTok == "compress") {
+						if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+							lowNT := strings.ToLower(nt)
+							if (lowTok == "save" && (lowNT == "on" || lowNT == "off")) ||
+								(lowTok == "compress" && !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT)) {
+								argsEnd = nnp
+							}
+						}
+					}
+				} else if cmd == "hatch" && (lowTok == "discard" || lowTok == "keep" || lowTok == "another" || lowTok == "pick") {
+					argsEnd = np
+					if !hp && lowTok == "pick" {
+						if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+							argsEnd = anp
+						} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+							lowNT := strings.ToLower(nt)
+							if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+								argsEnd = nnp
+							}
+						}
+					}
+				} else if (cmd == "pet" || cmd == "pets") && (lowTok == "index" || lowTok == "info" || lowTok == "rename" || lowTok == "export") {
+					argsEnd = np
+					if !hp {
+						for !hp {
+							if anp, ahp, aok := readAnglePlaceholder(s, argsEnd); aok {
+								argsEnd = anp
+								hp = ahp
+								continue
+							}
+							nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+							if !nok {
+								break
+							}
+							lowNT := strings.ToLower(nt)
+							if slices.Contains(clauseStop, lowNT) || slices.Contains(proseStop, lowNT) {
+								break
+							}
+							argsEnd = nnp
+							hp = nhp
+							if lowTok == "index" || lowTok == "info" {
+								break
+							}
+						}
+					}
+				} else if cmd == "langfuse" && lowTok == "flush" {
+					argsEnd = np
+				} else if cmd == "nemorelay" && (lowTok == "reinstall" || lowTok == "log" || lowTok == "plugins" || lowTok == "keep") {
+					argsEnd = np
+					if !hp && (lowTok == "keep" || lowTok == "log") {
+						if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+							argsEnd = anp
+						} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+							lowNT := strings.ToLower(nt)
+							if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+								argsEnd = nnp
+							}
+						}
+					}
+				} else if cmd == "teams-pipeline" && (lowTok == "jobs" || lowTok == "job" || lowTok == "maintain" || lowTok == "token" || lowTok == "ask" || lowTok == "unsubscribe") {
+					argsEnd = np
+					if !hp && lowTok != "unsubscribe" {
+						if anp, _, aok := readAnglePlaceholder(s, argsEnd); aok {
+							argsEnd = anp
+						} else if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+							lowNT := strings.ToLower(nt)
+							if !slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT) {
+								argsEnd = nnp
+							}
+						}
+					}
+				} else if cmd == "spotify" && (lowTok == "signin" || lowTok == "signout" || lowTok == "devices") {
+					argsEnd = np
+				} else if cmd == "computer" && (lowTok == "health" || lowTok == "grant" || lowTok == "permissions") {
+					argsEnd = np
+				} else if cmd == "design" && lowTok == "engine" {
+					argsEnd = np
+					if !hp {
+						if nt, nnp, _, nok := readNextToken(s, argsEnd); nok {
+							switch strings.ToLower(nt) {
+							case "install", "status", "remove", "update":
+								argsEnd = nnp
+							}
+						}
+					}
+				} else if (cmd == "hallmark-install" || cmd == "hallmark-install-hook") && isSlashExtraArg(tok) {
+					argsEnd = np
+					for !hp {
+						nt, nnp, nhp, nok := readNextToken(s, argsEnd)
+						if !nok || !isSlashExtraArg(nt) {
+							break
+						}
+						argsEnd = nnp
+						hp = nhp
+					}
+				} else if cmd == "kanban" && (lowTok == "specify" || lowTok == "decompose") {
+					argsEnd = np
+				} else if (cmd == "rooms" || cmd == "room") && lowTok == "continue" {
+					argsEnd = np
+				} else {
+					isViewSub := slices.Contains(viewSubcmds, lowTok)
+					isToggleBare := false
+					isToggleNamed := false
+					if !isViewSub {
+						isBareCmd := slices.Contains(toggleBareCmds, cmd)
+						isNamedCmd := !isBareCmd && slices.Contains(toggleNamedCmds, cmd)
+						if isBareCmd || isNamedCmd {
+							matchedToggle := false
+							switch lowTok {
+							case "off", "later":
+								matchedToggle = true
+							case "on":
+								// Avoid consuming prose "on this/the/your/profile..." prepositional phrases.
+								if hp {
+									matchedToggle = true
+								} else if nt, _, _, nok := readNextToken(s, np); !nok || !slices.Contains(onProseTargets, strings.ToLower(nt)) {
+									matchedToggle = true
+								}
+							}
+							if matchedToggle {
+								isToggleBare = isBareCmd
+								isToggleNamed = isNamedCmd
+							}
+						}
+					}
+					if isViewSub || isToggleBare || isToggleNamed {
+						argsEnd = np
+						if !hp && (isViewSub || isToggleNamed) {
+							if nt, nnp, nhp, nok := readNextToken(s, argsEnd); nok {
+								lowNT := strings.ToLower(nt)
+								allowAllArg := isViewSub && lowNT == "all" && (lowTok == "update" || lowTok == "check" || lowTok == "install" || lowTok == "remove" || lowTok == "repair")
+								if allowAllArg || (!slices.Contains(clauseStop, lowNT) && !slices.Contains(proseStop, lowNT)) {
+									argsEnd = nnp
+									hp = nhp
+									for !hp {
+										et, enp, ehp, eok := readNextToken(s, argsEnd)
+										if !eok {
+											break
+										}
+										lowET := strings.ToLower(et)
+										if slices.Contains(clauseStop, lowET) || slices.Contains(proseStop, lowET) || !isSlashExtraArg(et) {
+											break
+										}
+										argsEnd = enp
+										hp = ehp
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if hasBacktick && argsEnd < len(s) && s[argsEnd] == '`' {
+				argsEnd++
+			}
+			if dest.kind == "settings" {
+				act = docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}
+			} else if dest.kind != "" {
+				act = docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}
+			}
+			switch {
+			case isPrepLead:
+				includeLead()
+				if leadWord == "from" {
+					repl = "from " + dest.viewName
+				} else if prevWordBefore(s[:spanStart]) == "in" {
+					repl = "via " + dest.viewName
+				} else {
+					repl = "in " + dest.viewName
+				}
+			case isVerbLead:
+				includeLead()
+				repl = "open " + dest.viewName
+			default:
+				repl = dest.viewName
+			}
+		}
+
+		if onAction != nil && act.kind != "" {
+			onAction(act)
+		}
+		if isSentenceStart(s[:spanStart]) {
+			repl = capitalizeFirst(repl)
+		}
+		s = s[:spanStart] + repl + s[argsEnd:]
+		scanFrom = spanStart + len(repl)
+	}
+
+	return cleanFindingPunctuation(s)
+}
+
+// cleanDoctorFinding rewrites raw CLI slash commands in Doctor and Security Audit findings into
+// plain TUI prose and extracts deduplicated inline navigation actions.
+func cleanDoctorFinding(detail, fix string) cleanedFinding {
+	var out cleanedFinding
+	addAct := func(act docNavAction) {
+		addDocNavAction(&out.actions, act)
+	}
+	out.detail = rewriteSlashFindingText(detail, addAct)
+	out.fix = rewriteSlashFindingText(fix, addAct)
+	return out
+}
+
+func cleanDoctorFindingWithHeading(text, detail, fix string) (string, cleanedFinding) {
+	cf := cleanDoctorFinding(detail, fix)
+	heading := cmp.Or(rewriteSlashFindingText(text, func(act docNavAction) {
+		addDocNavAction(&cf.actions, act)
+	}), state.CleanText(text))
+	return heading, cf
+}
+
+func formatDoctorRepairMsg(rep *doctorv1.Repair) (string, bool) {
+	if errText := scrubSlashText(rep.GetError()); errText != "" {
+		lbl := cmp.Or(scrubSlashText(rep.GetSaid()), rep.GetRef())
+		if lbl != "" {
+			return "Repair failed (" + lbl + "): " + errText, true
+		}
+		return "Repair failed: " + errText, true
+	}
+	return "Repaired: " + cmp.Or(scrubSlashText(rep.GetSaid()), rep.GetRef(), "completed"), false
+}
+
+func appendFindingMetaActions(actions []docNavAction, setting, slash string) []docNavAction {
+	if setting = strings.TrimSpace(setting); setting != "" {
+		sec, key := "", setting
+		if before, _, hasDot := strings.Cut(setting, "."); hasDot {
+			sec = strings.ToLower(before)
+		} else {
+			sec = strings.ToLower(setting)
+			key = ""
+		}
+		addDocNavAction(&actions, docNavAction{
+			kind:    "settings",
+			label:   settingsNavLabel(sec, key),
+			section: sec,
+			key:     key,
+		})
+	}
+	if slash = strings.TrimSpace(slash); slash != "" {
+		_ = rewriteSlashFindingText(slash, func(act docNavAction) {
+			addDocNavAction(&actions, act)
+		})
+	}
+	return actions
+}
+
+func docNavActionEnabled(act docNavAction, p sysSubProps) bool {
+	switch act.kind {
+	case "workspace":
+		return p.openWorkspace != nil
+	case "settings":
+		return p.openSettings != nil
+	case "system":
+		return p.onSelect != nil
+	}
+	return false
+}
+
+func buildDocNavBtn(id string, act docNavAction, p sysSubProps, th m.Theme) m.Node {
+	if !docNavActionEnabled(act, p) {
+		return nil
+	}
+	return flushTextBtn(id, act.label, th.Primary, func() {
+		runDocNavAction(act, p)
+	})
+}
+
+func runDocNavAction(act docNavAction, p sysSubProps) bool {
+	if !docNavActionEnabled(act, p) {
+		return false
+	}
+	switch act.kind {
+	case "workspace":
+		p.openWorkspace(cmp.Or(act.target, "providers"))
+		return true
+	case "settings":
+		p.openSettings(act.section, act.key)
+		return true
+	case "system":
+		p.onSelect(act.target)
+		return true
+	}
+	return false
+}
+
+// resolveSlashNavAction maps a slash command to a dedicated Workspace, System, or Settings view.
+func resolveSlashNavAction(raw string) (docNavAction, bool) {
+	s := strings.TrimSpace(raw)
+	if !strings.HasPrefix(s, "/") {
+		return docNavAction{}, false
+	}
+	var matched docNavAction
+	found := false
+	_ = rewriteSlashFindingText(s, func(act docNavAction) {
+		if !found && act.kind != "" {
+			matched = act
+			found = true
+		}
+	})
+	if found && matched.kind != "" {
+		return matched, true
+	}
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return docNavAction{}, false
+	}
+	cmd := strings.ToLower(strings.TrimPrefix(fields[0], "/"))
+	dest, ok := slashNavTable[cmd]
+	if !ok || dest.kind == "" {
+		return docNavAction{}, false
+	}
+	if dest.kind == "settings" {
+		if dest.target != "" {
+			return docNavAction{kind: "settings", label: "Open " + dest.viewName, section: dest.target}, true
+		}
+		return docNavAction{kind: "settings", label: "Open Settings"}, true
+	}
+	return docNavAction{kind: dest.kind, label: "Open " + dest.viewName, target: dest.target}, true
+}
+
+// condenseAdvisoryAbout shortens long "Also known as ..." CVE alias walls to 2 aliases plus "(+N more)".
+func condenseAdvisoryAbout(raw string) string {
+	s := state.CleanText(raw)
+	const marker = "Also known as "
+	idx := strings.Index(s, marker)
+	if idx < 0 {
+		return s
+	}
+	rest := s[idx+len(marker):]
+	endRel := strings.IndexByte(rest, '.')
+	aliasPart := rest
+	tail := ""
+	if endRel >= 0 {
+		aliasPart = rest[:endRel]
+		tail = rest[endRel+1:]
+	}
+	normalized := strings.ReplaceAll(aliasPart, ", and ", ", ")
+	rawParts := strings.Split(normalized, ",")
+	var aliases []string
+	for _, part := range rawParts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if len(rawParts) == 1 && strings.Contains(part, " and ") {
+			for _, sub := range strings.Split(part, " and ") {
+				if sub = strings.TrimSpace(sub); sub != "" {
+					aliases = append(aliases, sub)
+				}
+			}
+			continue
+		}
+		part = strings.TrimPrefix(part, "and ")
+		if part != "" {
+			aliases = append(aliases, part)
+		}
+	}
+	if len(aliases) <= 2 {
+		return s
+	}
+	condensed := fmt.Sprintf("Also known as %s, %s (+%d more).", aliases[0], aliases[1], len(aliases)-2)
+	prefix := strings.TrimRight(s[:idx], " ")
+	tail = strings.TrimLeft(tail, " ")
+	parts := make([]string, 0, 3)
+	if prefix != "" {
+		parts = append(parts, prefix)
+	}
+	parts = append(parts, condensed)
+	if tail != "" {
+		parts = append(parts, tail)
+	}
+	return strings.Join(parts, " ")
+}
+
+// appendMetaUnique appends cand to parts unless an equivalent segment already exists
+// (ignoring case and trailing punctuation).
+func appendMetaUnique(parts []string, cand string) []string {
+	cand = strings.TrimSpace(cand)
+	norm := strings.TrimRight(strings.ToLower(cand), ".!? ")
+	if norm == "" {
+		return parts
+	}
+	for _, existing := range parts {
+		if strings.TrimRight(strings.ToLower(strings.TrimSpace(existing)), ".!? ") == norm {
+			return parts
+		}
+	}
+	return append(parts, cand)
+}
+
+// formatSnapshotRowLabel formats a backup snapshot row cleanly without repeating schedule/label tags
+// or appending the redundant UTC timestamp slug when a valid timestamp is already shown.
+func formatSnapshotRowLabel(sn *backupv1.Snapshot) string {
+	if sn == nil {
+		return ""
+	}
+	var parts []string
+	hasMade := false
+	if ts := sn.GetMade(); ts != nil && ts.IsValid() {
+		parts = append(parts, ts.AsTime().Local().Format("2006-01-02 15:04"))
+		hasMade = true
+	}
+	lbl := state.CleanText(sn.GetLabel())
+	rsn := state.CleanText(sn.GetReason())
+	similarTag := func(a, b string) bool {
+		la := strings.ToLower(strings.TrimSpace(a))
+		lb := strings.ToLower(strings.TrimSpace(b))
+		if la == "" || lb == "" {
+			return false
+		}
+		if la == lb {
+			return true
+		}
+		shorter, longer := la, lb
+		if len(lb) < len(la) {
+			shorter, longer = lb, la
+		}
+		return len(shorter) >= 4 && strings.HasPrefix(longer, shorter)
+	}
+	if lbl != "" {
+		parts = append(parts, humanLabel(lbl))
+	}
+	if rsn != "" && !similarTag(lbl, rsn) {
+		parts = append(parts, humanLabel(rsn))
+	}
+	if !hasMade {
+		if id := strings.TrimSpace(sn.GetId()); id != "" {
+			parts = append(parts, id)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// doctorResultRank returns the severity sort key for a doctor check result:
+// FAIL (0), WARN (1), NOTE (2), PASS (3), DISMISSED (4).
+func doctorResultRank(res *doctorv1.Result) int {
+	if res == nil {
+		return 3
+	}
+	rank := 4
+	hasAny := false
+	for _, rep := range res.GetRepairs() {
+		hasAny = true
+		if state.CleanText(rep.GetError()) != "" {
+			return 0
+		}
+		if rank > 3 {
+			rank = 3
+		}
+	}
+	for _, f := range res.GetFindings() {
+		hasAny = true
+		if f.GetDismissed() {
+			continue
+		}
+		switch f.GetStatus() {
+		case doctorv1.Status_STATUS_FAIL:
+			return 0
+		case doctorv1.Status_STATUS_WARN:
+			if rank > 1 {
+				rank = 1
+			}
+		case doctorv1.Status_STATUS_NOTE:
+			if rank > 2 {
+				rank = 2
+			}
+		default:
+			if rank > 3 {
+				rank = 3
+			}
+		}
+	}
+	if !hasAny {
+		return 3
+	}
+	return rank
+}
+
+var humanLabelBrands = map[string]string{
+	"imessage": "iMessage",
+	"macos":    "macOS",
+	"ios":      "iOS",
+	"whatsapp": "WhatsApp",
+	"github":   "GitHub",
+	"openai":   "OpenAI",
+	"oauth":    "OAuth",
+	"api":      "API",
+	"mcp":      "MCP",
+	"lsp":      "LSP",
+	"tui":      "TUI",
+	"ssh":      "SSH",
+	"http":     "HTTP",
+	"sql":      "SQL",
+	"url":      "URL",
+	"tts":      "TTS",
+	"stt":      "STT",
 }
 
 func humanLabel(raw string) string {
@@ -740,6 +5020,10 @@ func humanLabel(raw string) string {
 		return r == '-' || r == '_' || r == '/' || unicode.IsSpace(r)
 	})
 	for i, part := range parts {
+		if branded, ok := humanLabelBrands[strings.ToLower(part)]; ok {
+			parts[i] = branded
+			continue
+		}
 		runes := []rune(part)
 		if len(runes) > 0 {
 			runes[0] = unicode.ToUpper(runes[0])
@@ -777,7 +5061,7 @@ func severityColor(th m.Theme, severity string) m.Color {
 		return th.Error
 	case "medium", "warn", "warning":
 		return th.Warning
-	case "low", "info":
+	case "low", "info", "advisory":
 		return th.Primary
 	default:
 		return th.FGSecondary
@@ -801,6 +5085,41 @@ func (b *streamCancelBox) replace(fn context.CancelFunc) {
 
 func (b *streamCancelBox) stop() {
 	b.replace(nil)
+}
+
+type inFlightSet struct {
+	mu     sync.Mutex
+	seq    uint64
+	active map[string]uint64
+}
+
+func (s *inFlightSet) tryEnter(key string) (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active != nil {
+		if _, exists := s.active[key]; exists {
+			return 0, false
+		}
+	} else {
+		s.active = make(map[string]uint64)
+	}
+	s.seq++
+	s.active[key] = s.seq
+	return s.seq, true
+}
+
+func (s *inFlightSet) leave(key string, tok uint64) {
+	s.mu.Lock()
+	if s.active != nil && s.active[key] == tok {
+		delete(s.active, key)
+	}
+	s.mu.Unlock()
+}
+
+func (s *inFlightSet) reset() {
+	s.mu.Lock()
+	s.active = nil
+	s.mu.Unlock()
 }
 
 // stripURLPassword removes any embedded userinfo credentials from a server URL before displaying or pre-filling inputs.
@@ -839,26 +5158,6 @@ func sysFormatBytes(n int64) string {
 	}
 }
 
-type pendingPkgAction struct {
-	verb    string
-	label   string
-	role    m.ColorRole
-	name    string
-	title   string
-	confirm string
-}
-
-type pendingBackupRestore struct {
-	kind      string // "snapshot" or "archive"
-	target    string // snapshot ID or archive path
-	label     string
-	trust     bool
-	others    bool
-	untrusted bool
-	key       string
-	windows   int32
-}
-
 type pendingProfRetry struct {
 	kind    string // "rename" or "delete"
 	oldName string
@@ -866,131 +5165,72 @@ type pendingProfRetry struct {
 	windows int32
 }
 
-type pkgActionChipProps struct {
-	label   string
-	role    m.ColorRole
-	rowSel  bool
-	rowFoc  bool
-	busy    bool
-	compact bool
-	onClick func()
+type setupPendingFocus struct {
+	id     string
+	stepID string
+	seq    uint64
+	force  bool
 }
 
-// pkgActionChipComp renders a non-focusable hoverable action chip inside managed program rows
-// so pressing Tab exits VirtualList cleanly while mouse hover and clicks stay responsive.
-var pkgActionChipComp = m.Component(func(c *m.Ctx, p pkgActionChipProps) m.Node {
-	th := m.UseTheme(c)
-	hovered, setHovered := m.UseState(c, false)
-	var rowBG m.Color
-	if p.rowSel {
-		if p.rowFoc {
-			rowBG = th.FGHighlightBG
-		} else {
-			rowBG = unfocusedSelBG(th)
+func setupStepsHasID(steps []*setupv1.Step, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, st := range steps {
+		if st.GetId() == id {
+			return true
 		}
 	}
+	return false
+}
 
-	var bg m.Color
-	fg := th.FGSecondary
-	padX := 0
-	switch p.role {
-	case m.RolePrimary:
-		padX = 2
-		if p.compact {
-			padX = 1
-		}
-		bg = m.Mix(th.BG, th.Primary, 0.14)
-		fg = th.Primary
-		if rowBG.IsSet() {
-			bg = m.Mix(rowBG, th.Primary, 0.22)
-		}
-		if p.rowSel && p.rowFoc {
-			fg = th.FGHighlightStrong
-		}
-	case m.RoleWarning:
-		padX = 2
-		if p.compact {
-			padX = 1
-		}
-		bg = m.Mix(th.BG, th.Warning, 0.14)
-		fg = th.Warning
-		if rowBG.IsSet() {
-			bg = m.Mix(rowBG, th.Warning, 0.22)
-		}
-		if p.rowSel && p.rowFoc {
-			fg = th.FGHighlightStrong
-		}
-	case m.RoleDanger:
-		bg = rowBG
-		fg = m.Mix(th.FGSecondary, th.Error, 0.85)
-		if p.rowSel && p.rowFoc {
-			fg = th.Error
-		}
-	default:
-		bg = rowBG
-		fg = th.FGSecondary
-		if p.rowSel && p.rowFoc {
-			fg = th.FGHighlight
+func visibleSetupSteps(plan *setupv1.PlanResponse) []*setupv1.Step {
+	if plan == nil {
+		return nil
+	}
+	var steps []*setupv1.Step
+	for _, st := range plan.GetSteps() {
+		if st.GetState() != setupv1.StepState_STEP_STATE_HIDDEN && !st.GetFound().GetAbsent() {
+			steps = append(steps, st)
 		}
 	}
+	return steps
+}
 
-	if p.busy {
-		if p.role == m.RolePrimary || p.role == m.RoleWarning {
-			bg = m.Mix(th.BG, th.BGSecondary, 0.40)
-		} else {
-			bg = rowBG
+func resolveSetupStep(steps []*setupv1.Step, selectedID string) (int, *setupv1.Step) {
+	for i, st := range steps {
+		if st.GetId() == selectedID {
+			return i, st
 		}
-		fg = th.FGDisabled
-	} else if hovered {
-		switch p.role {
-		case m.RolePrimary:
-			bg = m.Mix(th.BGSecondary, th.Primary, 0.28)
-		case m.RoleWarning:
-			bg = m.Mix(th.BGSecondary, th.Warning, 0.28)
-		case m.RoleDanger:
-			bg = m.Mix(th.BGSecondary, th.Error, 0.24)
-		default:
-			if rowBG.IsSet() {
-				bg = m.Mix(rowBG, th.Primary, 0.18)
-			} else {
-				bg = m.Mix(th.BG, th.BGSecondary, 0.90)
-			}
+	}
+	if len(steps) == 0 {
+		return 0, nil
+	}
+	for i, st := range steps {
+		if st.GetNeeded() && !st.GetFound().GetDone() && st.GetState() != setupv1.StepState_STEP_STATE_DONE && st.GetState() != setupv1.StepState_STEP_STATE_GONE && st.GetState() != setupv1.StepState_STEP_STATE_SKIPPED {
+			return i, st
 		}
-		fg = th.FGHighlightStrong
 	}
+	return 0, steps[0]
+}
 
-	st := m.NewStyle().Fixed().H(1).Row().Align(m.AlignCenter).PadXY(padX, 0)
-	txtSt := m.NewStyle().FGColor(fg).NoWrapText()
-	if bg.IsSet() {
-		st = st.BGColor(bg)
-		txtSt = txtSt.BGColor(bg)
+func resolveSetupCurID(plan *setupv1.PlanResponse, selectedID string) string {
+	_, cur := resolveSetupStep(visibleSetupSteps(plan), selectedID)
+	if cur == nil {
+		return ""
 	}
-	if !p.busy {
-		st = st.CursorShape(m.MouseShapePointer)
-	}
-	return m.Box(m.Props{
-		Style:        st,
-		OnMouseEnter: func(*m.MouseEvent) { setHovered(true) },
-		OnMouseLeave: func(*m.MouseEvent) { setHovered(false) },
-		OnClick: func(ev *m.MouseEvent) {
-			ev.StopPropagation()
-			if !p.busy && p.onClick != nil {
-				p.onClick()
-			}
-		},
-	}, m.Text(p.label, txtSt))
-})
+	return cur.GetId()
+}
 
-func pkgActionChip(label string, role m.ColorRole, rowSel, rowFoc, busy, compact bool, onClick func()) m.Node {
-	return pkgActionChipComp(pkgActionChipProps{
-		label:   label,
-		role:    role,
-		rowSel:  rowSel,
-		rowFoc:  rowFoc,
-		busy:    busy,
-		compact: compact,
-		onClick: onClick,
-	})
+func setupPickOptionMatches(o *configv1.Option, pq string) bool {
+	if pq == "" {
+		return true
+	}
+	rawTitle := state.CleanText(o.GetTitle())
+	rawDesc := oneLineSummary(o.GetDescription())
+	safeTitle := safePickerTitle(rawTitle, rawDesc, o.GetValue())
+	hay := strings.ToLower(safeTitle + " " + rawTitle + " " + o.GetValue() + " " + rawDesc + " " + o.GetGroup() + " " + o.GetBadge())
+	return strings.Contains(hay, pq)
 }
 
 // 1. Setup Wizard (SetupService: Start, Plan, Mark, Prove, Skip, PreviewBlank, ApplyBlank + inline ConfigService.Options picker)
@@ -998,86 +5238,464 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
 	appHandle := m.UseApp(c)
+	uiModalOpen := useAnyUIModalOpen(c)
+	profileSwitchSeq := useSysProfileSwitchSeq(c, p.app)
+	rollbackSeq := useSysSwitchRollbackSeq(c, p.app)
 	L := p.layout
 
-	plan, setPlan := m.UseState(c, (*setupv1.PlanResponse)(nil))
-	selectedID, setSelectedID := m.UseState(c, "")
-	proving, setProving := m.UseState(c, false)
-	proveRes, setProveRes := m.UseState(c, (*setupv1.ProveResponse)(nil))
-	busy, setBusy := m.UseState(c, false)
-	loading, setLoading := m.UseState(c, false)
-	loadErr, setLoadErr := m.UseState(c, "")
+	type sysSetupState struct {
+		gen                 uint64
+		planSeq             uint64
+		actSeq              uint64
+		blankSeq            uint64
+		blankApplySeq       uint64
+		proveSeq            uint64
+		plan                *setupv1.PlanResponse
+		selectedID          string
+		proving             bool
+		proveRes            *setupv1.ProveResponse
+		action              string
+		loading             bool
+		loaded              bool
+		rollbackResync      bool
+		err                 string
+		blankOpen           bool
+		blankLoading        bool
+		blankApplying       bool
+		blankRollbackResync bool
+		blankResp           *setupv1.BlankResponse
+		blankErr            string
+		narrowPane          string
+		pendingFocus        setupPendingFocus
+	}
+
+	type sysSetupPickState struct {
+		gen            uint64
+		seq            uint64
+		saveSeq        uint64
+		opts           []*configv1.Option
+		optKey         string
+		loading        bool
+		rollbackResync bool
+		err            string
+		note           string
+		idx            int
+		setting        *configv1.Setting
+		saving         bool
+		rev            uint64
+	}
+
+	setupState, updateSetupState := m.UseUpdater(c, sysSetupState{narrowPane: "steps"})
+	plan := setupState.plan
+	selectedID := setupState.selectedID
+	proving := setupState.proving
+	proveRes := setupState.proveRes
+	setupAction := setupState.action
+	busy := setupAction != ""
+	loading := setupState.loading
+	planLoaded := setupState.loaded
+	setupRollbackResync := setupState.rollbackResync
+	loadErr := setupState.err
+	blankOpen := setupState.blankOpen
+	blankLoading := setupState.blankLoading
+	blankApplying := setupState.blankApplying
+	blankRollbackResync := setupState.blankRollbackResync
+	blankResp := setupState.blankResp
+	blankErr := setupState.blankErr
+	narrowPane := setupState.narrowPane
+	pendingFocus := setupState.pendingFocus
+	focusPromRef := m.UseRef(c, &sysFocusPromoter{})
 
 	// Inline setting option picker state for steps with Step.Setting != "" (such as language.use).
-	pickOpts, setPickOpts := m.UseState(c, []*configv1.Option(nil))
-	pickLoading, setPickLoading := m.UseState(c, false)
-	pickErr, setPickErr := m.UseState(c, "")
-	pickNote, setPickNote := m.UseState(c, "")
+	pickState, updatePickState := m.UseUpdater(c, sysSetupPickState{})
+	pickOpts := pickState.opts
+	pickOptKey := pickState.optKey
+	pickLoading := pickState.loading
+	pickRollbackResync := pickState.rollbackResync
+	pickErr := pickState.err
+	pickNote := pickState.note
+	pickIdx := pickState.idx
+	pickSaving := pickState.saving
+	pickRev := pickState.rev
+	pickSetting := pickState.setting
 	pickFilter, setPickFilter := m.UseState(c, "")
-	pickIdx, setPickIdx := m.UseState(c, 0)
-	pickSaving, setPickSaving := m.UseState(c, false)
-	pickRev, setPickRev := m.UseState(c, uint64(0))
-	pickSetting, setPickSetting := m.UseState(c, (*configv1.Setting)(nil))
+	pickFilterRef := m.UseRef(c, &atomic.Value{})
+	pickFilterRef.Current.Store(pickFilter)
 	pickFilterFocused, setPickFilterFocused := m.UseState(c, false)
 	pickFilterFocusedRef := m.UseRef(c, false)
 	pickListFocused, setPickListFocused := m.UseState(c, false)
+	pickListFocusedRef := m.UseRef(c, false)
 	stepsListFocusedRef := m.UseRef(c, false)
+	stepsPaneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	detailFocusedRef := m.UseRef(c, &atomic.Bool{})
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	setupScopeRef := m.UseRef(c, &atomic.Uint64{})
+	planSeqRef := m.UseRef(c, &atomic.Uint64{})
+	blankSeqRef := m.UseRef(c, &atomic.Uint64{})
+	blankApplySeqRef := m.UseRef(c, &atomic.Uint64{})
 	pickSeqRef := m.UseRef(c, &atomic.Uint64{})
+	pickSaveSeqRef := m.UseRef(c, &atomic.Uint64{})
+	proveSeqRef := m.UseRef(c, &atomic.Uint64{})
+	setupActSeqRef := m.UseRef(c, &atomic.Uint64{})
+	prevPickScopeRef := m.UseRef(c, "")
+	prevProfileRef := m.UseRef(c, p.profile)
+	prevProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLinkRevRef := m.UseRef(c, p.linkRev)
+	prevLayoutProfileRef := m.UseRef(c, p.profile)
+	prevLayoutProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLayoutLinkRevRef := m.UseRef(c, p.linkRev)
+	linkStepsFocusedRef := m.UseRef(c, false)
+	linkDetailFocusedRef := m.UseRef(c, false)
+	hasInlinePickerRef := m.UseRef(c, false)
+	const setupDetailFocusSentinel = "__setup_detail_focus__"
+	curIDRef := m.UseRef(c, &atomic.Value{})
+	selectedIDRef := m.UseRef(c, &atomic.Value{})
+	selectedIDRef.Current.Store(selectedID)
+	m.UseEffect(c, func() m.Cleanup {
+		return func() {
+			setupScopeRef.Current.Add(1)
+			planSeqRef.Current.Add(1)
+			blankSeqRef.Current.Add(1)
+			blankApplySeqRef.Current.Add(1)
+			pickSeqRef.Current.Add(1)
+			pickSaveSeqRef.Current.Add(1)
+			proveSeqRef.Current.Add(1)
+			setupActSeqRef.Current.Add(1)
+		}
+	}, m.OnMount)
 
-	// Blank slate preview/apply state.
-	blankOpen, setBlankOpen := m.UseState(c, false)
-	blankLoading, setBlankLoading := m.UseState(c, false)
-	blankApplying, setBlankApplying := m.UseState(c, false)
-	blankResp, setBlankResp := m.UseState(c, (*setupv1.BlankResponse)(nil))
-	blankErr, setBlankErr := m.UseState(c, "")
+	blankLoadingRef := m.UseRef(c, &atomic.Bool{})
 	blankRequestedRef := m.UseRef(c, &atomic.Bool{})
-	narrowPane, setNarrowPane := m.UseState(c, "steps")
 	pendingFocusIDRef := m.UseRef(c, "")
+	pendingFocusIDRef.Current = pendingFocus.id
+	applyPendingFocus := func(prev setupPendingFocus, id, stepID string, force bool) setupPendingFocus {
+		if id == "" {
+			return setupPendingFocus{seq: prev.seq}
+		}
+		return setupPendingFocus{id: id, stepID: stepID, seq: prev.seq + 1, force: force}
+	}
+	setPendingFocusWithForce := func(id, stepID string, force bool) {
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			prev.pendingFocus = applyPendingFocus(prev.pendingFocus, id, stepID, force)
+			return prev
+		})
+	}
+	setPendingFocus := func(id, stepID string) {
+		setPendingFocusWithForce(id, stepID, false)
+	}
+	clearPendingFocusSeq := func(seq uint64) {
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.pendingFocus.seq == seq {
+				prev.pendingFocus = setupPendingFocus{seq: prev.pendingFocus.seq}
+			}
+			return prev
+		})
+	}
+	setPickIdx := func(i int) {
+		updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+			prev.idx = i
+			return prev
+		})
+	}
 
 	winH := win.H
 	if winH <= 0 {
 		winH = 28
 	}
-	winW := win.W
-	if winW <= 0 {
-		winW = 180
-	}
+	effW := sysEffectiveW(p.paneW, win.W)
 	shortH := win.H > 0 && win.H <= 32
-	narrowSingle := win.W > 0 && win.W < 100 && winH <= 34
+	narrowSingle := effW < 92
+	prevNarrowSingleRef := m.UseRef(c, narrowSingle)
+	narrowSingleRef := m.UseRef(c, &atomic.Bool{})
+	narrowSingleRef.Current.Store(narrowSingle)
+	narrowPaneRef := m.UseRef(c, &atomic.Value{})
+	narrowPaneRef.Current.Store(narrowPane)
+	getNarrowPane := func() string {
+		if v, ok := narrowPaneRef.Current.Load().(string); ok {
+			return v
+		}
+		return "steps"
+	}
 
-	reload := func() {
+	offline := p.app.Client() == nil
+	scopePendingReset := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq || prevLinkRevRef.Current != p.linkRev
+
+	isBlankStepID := func(id string) bool {
+		low := strings.ToLower(strings.TrimSpace(id))
+		return low == "blank" || low == "blank-slate" || low == "blank_slate"
+	}
+
+	reload := func(notifyOffline bool) {
+		reqSwitchSeq := profileSwitchSeq
 		cli := p.app.Client()
 		if cli == nil {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				scope := setupScopeRef.Current.Load()
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope {
+						return prev
+					}
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					return prev
+				})
+			}
+			if notifyOffline {
+				p.app.Notify("error", "Setup", "Not connected to server.")
+			}
 			return
 		}
-		setLoading(true)
-		setLoadErr("")
+		scope := setupScopeRef.Current.Load()
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope {
+						return prev
+					}
+					prev.loading = false
+					prev.rollbackResync = true
+					return prev
+				})
+			}
+			return
+		}
+		seq := planSeqRef.Current.Add(1)
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.planSeq = seq
+			prev.loading = true
+			prev.err = ""
+			prev.rollbackResync = false
+			return prev
+		})
 		go func() {
-			defer setLoading(false)
+			committed := false
+			abortedSwitch := false
+			defer func() {
+				if !committed && setupScopeRef.Current.Load() == scope && planSeqRef.Current.Load() == seq {
+					if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							updateSetupState(func(prev sysSetupState) sysSetupState {
+								if prev.gen != scope || prev.planSeq != seq {
+									return prev
+								}
+								prev.loading = false
+								prev.rollbackResync = true
+								return prev
+							})
+						}
+						return
+					}
+					updateSetupState(func(prev sysSetupState) sysSetupState {
+						if prev.gen != scope || prev.planSeq != seq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.rollbackResync = true
+							}
+							return prev
+						}
+						prev.loading = false
+						prev.loaded = true
+						return prev
+					})
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			r, err := setupv1connect.NewSetupServiceClient(cli.Conn()).Plan(ctx, &setupv1.PlanRequest{})
+			if setupScopeRef.Current.Load() != scope || planSeqRef.Current.Load() != seq {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
 			if err != nil {
-				setLoadErr(state.ErrorMessage(err))
-			} else if r != nil {
-				setPlan(r)
+				errMsg := rewriteSlashFindingText(state.ErrorMessage(err), nil)
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.planSeq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.err = errMsg
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					return prev
+				})
+				return
+			}
+			if r != nil {
+				liveCurID, _ := curIDRef.Current.Load().(string)
+				curSelectedID, _ := selectedIDRef.Current.Load().(string)
+				nextCurID := resolveSetupCurID(r, curSelectedID)
+				closeBlank := false
+				if nextCurID == liveCurID {
+					blankRequestedRef.Current.Store(false)
+				} else if !isBlankStepID(nextCurID) && !blankRequestedRef.Current.Load() {
+					closeBlank = true
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.planSeq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.err = ""
+					prev.plan = r
+					if closeBlank {
+						prev.blankOpen = false
+						prev.blankRollbackResync = false
+					}
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					return prev
+				})
 			}
 		}()
 	}
-	m.UseEffect(c, func() m.Cleanup {
-		blankRequestedRef.Current.Store(false)
-		reload()
-		return nil
-	}, p.linkRev, p.profile)
 
-	var steps []*setupv1.Step
-	if plan != nil {
-		for _, st := range plan.GetSteps() {
-			if st.GetState() != setupv1.StepState_STEP_STATE_HIDDEN && !st.GetFound().GetAbsent() {
-				steps = append(steps, st)
-			}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if prevLayoutProfileRef.Current != p.profile || prevLayoutProfileSwitchSeqRef.Current != profileSwitchSeq || prevLayoutLinkRevRef.Current != p.linkRev {
+			prevLayoutProfileRef.Current = p.profile
+			prevLayoutProfileSwitchSeqRef.Current = profileSwitchSeq
+			prevLayoutLinkRevRef.Current = p.linkRev
+			linkStepsFocusedRef.Current = linkStepsFocusedRef.Current || stepsPaneFocusedRef.Current.Load() || stepsListFocusedRef.Current
+			linkDetailFocusedRef.Current = linkDetailFocusedRef.Current || detailFocusedRef.Current.Load() || pickFilterFocusedRef.Current || pickListFocusedRef.Current
 		}
-	}
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	resetPendingThisCommit := false
+	m.UseEffect(c, func() m.Cleanup {
+		profileChanged := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq
+		linkChanged := !profileChanged && prevLinkRevRef.Current != p.linkRev
+		prevProfileRef.Current = p.profile
+		prevProfileSwitchSeqRef.Current = profileSwitchSeq
+		prevLinkRevRef.Current = p.linkRev
+		wasStepsFocused := stepsPaneFocusedRef.Current.Load() || stepsListFocusedRef.Current || linkStepsFocusedRef.Current
+		wasDetailFocused := detailFocusedRef.Current.Load() || pickFilterFocusedRef.Current || pickListFocusedRef.Current || linkDetailFocusedRef.Current
+		linkStepsFocusedRef.Current = false
+		linkDetailFocusedRef.Current = false
+		wasFocused := wasStepsFocused || wasDetailFocused
+		isOfflineNow := p.app.Client() == nil
+		newGen := setupScopeRef.Current.Add(1)
+		newPlanSeq := planSeqRef.Current.Add(1)
+		newBlankSeq := blankSeqRef.Current.Add(1)
+		newBlankApplySeq := blankApplySeqRef.Current.Add(1)
+		newProveSeq := proveSeqRef.Current.Add(1)
+		newActSeq := setupActSeqRef.Current.Add(1)
+		newPickSeq := pickSeqRef.Current.Add(1)
+		newPickSaveSeq := pickSaveSeqRef.Current.Add(1)
+		blankRequestedRef.Current.Store(false)
+		blankLoadingRef.Current.Store(false)
+		resetPendingThisCommit = true
+		pendingFocusIDRef.Current = ""
+		var nextFocusID, nextFocusStepID string
+		nextFocusForce := false
+		if profileChanged {
+			stepsPaneFocusedRef.Current.Store(false)
+			detailFocusedRef.Current.Store(false)
+			focusPromRef.Current.cancel()
+			pickFilterRef.Current.Store("")
+			setPickFilter("")
+			if wasFocused {
+				nextFocusForce = true
+				if isOfflineNow {
+					nextFocusID = "setup-refresh"
+				} else {
+					nextFocusID = "setup-steps-list"
+				}
+			}
+		} else if linkChanged && isOfflineNow && wasFocused {
+			nextFocusID = "setup-refresh"
+			nextFocusForce = true
+		} else if linkChanged && wasDetailFocused && (blankOpen || hasInlinePickerRef.Current) && (!narrowSingle || narrowPane == "detail") {
+			curIDVal, _ := curIDRef.Current.Load().(string)
+			nextFocusID = setupDetailFocusSentinel
+			nextFocusStepID = curIDVal
+			nextFocusForce = true
+		}
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			next := prev
+			next.gen = newGen
+			next.planSeq = newPlanSeq
+			next.actSeq = newActSeq
+			next.blankSeq = newBlankSeq
+			next.blankApplySeq = newBlankApplySeq
+			next.proveSeq = newProveSeq
+			next.blankResp = nil
+			next.blankErr = ""
+			next.blankLoading = false
+			next.blankApplying = false
+			next.rollbackResync = false
+			next.blankRollbackResync = false
+			if isOfflineNow {
+				next.blankOpen = false
+			}
+			next.action = ""
+			next.proving = false
+			next.proveRes = nil
+			next.pendingFocus = applyPendingFocus(prev.pendingFocus, nextFocusID, nextFocusStepID, nextFocusForce)
+			if profileChanged {
+				next.plan = nil
+				next.loading = false
+				next.loaded = false
+				next.err = ""
+				next.selectedID = ""
+				next.narrowPane = "steps"
+				next.blankOpen = false
+			}
+			return next
+		})
+		updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+			next := prev
+			next.gen = newGen
+			next.seq = newPickSeq
+			next.saveSeq = newPickSaveSeq
+			next.saving = false
+			next.rollbackResync = false
+			if profileChanged {
+				next.opts = nil
+				next.optKey = ""
+				next.loading = false
+				next.err = ""
+				next.note = ""
+				next.idx = 0
+				next.setting = nil
+			}
+			return next
+		})
+		reload(false)
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	steps := visibleSetupSteps(plan)
 
 	doneCount := 0
 	reqUndone := 0
@@ -1091,27 +5709,7 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	}
 	hasRequiredUndone := reqUndone > 0
 
-	selIdx := 0
-	var cur *setupv1.Step
-	for i, st := range steps {
-		if st.GetId() == selectedID {
-			selIdx = i
-			cur = st
-			break
-		}
-	}
-	if cur == nil && len(steps) > 0 {
-		for i, st := range steps {
-			if st.GetNeeded() && !st.GetFound().GetDone() && st.GetState() != setupv1.StepState_STEP_STATE_DONE && st.GetState() != setupv1.StepState_STEP_STATE_GONE && st.GetState() != setupv1.StepState_STEP_STATE_SKIPPED {
-				selIdx = i
-				cur = st
-				break
-			}
-		}
-		if cur == nil {
-			cur = steps[0]
-		}
-	}
+	selIdx, cur := resolveSetupStep(steps, selectedID)
 
 	curID := ""
 	curSetting := ""
@@ -1119,279 +5717,1564 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		curID = cur.GetId()
 		curSetting = strings.TrimSpace(cur.GetSetting())
 	}
-	hasInlinePicker := curSetting != "" && (pickLoading || len(pickOpts) > 0 || pickErr != "")
+	curIDRef.Current.Store(curID)
+	pickKeyMatches := curSetting != "" && pickOptKey == curSetting
+	var curPickOpts []*configv1.Option
+	curPickNote := ""
+	var curPickSetting *configv1.Setting
+	curPickErr := ""
+	if pickKeyMatches {
+		curPickOpts = pickOpts
+		curPickNote = pickNote
+		curPickSetting = pickSetting
+		curPickErr = pickErr
+	}
+	pickHasErrorOnly := curPickErr != "" && len(curPickOpts) == 0
+	hasInlinePicker := curSetting != "" && ((pickLoading && (pickOptKey == "" || pickOptKey == curSetting)) || (pickKeyMatches && (len(curPickOpts) > 0 || curPickErr != "")))
+	hasInlinePickerRef.Current = hasInlinePicker
 
 	m.UseKey(c, func(ev *m.KeyEvent) {
-		if hasInlinePicker && !anyUIModalOpen() && !pickFilterFocusedRef.Current && !ev.PropagationStopped() && !ev.DefaultPrevented() && ev.Key == m.KeyRune && ev.Rune == '/' && ev.Mod == m.ModNone {
-			ev.StopPropagation()
-			ev.PreventDefault()
-			if narrowSingle && narrowPane != "detail" {
-				pendingFocusIDRef.Current = "setup-pick-filter"
-				setNarrowPane("detail")
+		if anyUIModalOpen() || ev.PropagationStopped() || ev.DefaultPrevented() {
+			return
+		}
+		if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+			if !paneFocusedRef.Current.Load() {
 				return
 			}
+			if narrowSingle && narrowPane == "detail" && !(pickFilterFocusedRef.Current && pickFilter != "") {
+				ev.StopPropagation()
+				ev.PreventDefault()
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					prev.narrowPane = "steps"
+					prev.pendingFocus = applyPendingFocus(prev.pendingFocus, "setup-steps-list", "", false)
+					return prev
+				})
+			}
+			return
+		}
+		if (!narrowSingle || narrowPane == "detail") && hasInlinePicker && !pickHasErrorOnly && !pickFilterFocusedRef.Current && ev.Key == m.KeyRune && ev.Rune == '/' && ev.Mod == m.ModNone {
+			ev.StopPropagation()
+			ev.PreventDefault()
 			if appHandle.SetFocus != nil {
 				appHandle.SetFocus("setup-pick-filter")
 			}
 		}
 	})
 
-	// Resolve deferred focus targets after switching narrow Setup panes.
 	m.UseEffect(c, func() m.Cleanup {
-		target := pendingFocusIDRef.Current
-		if target == "" || appHandle.SetFocus == nil {
-			return nil
-		}
-		if narrowSingle {
-			if target == "setup-steps-list" && narrowPane == "detail" {
-				return nil
+		if p.onSubContext != nil {
+			switch {
+			case narrowSingle && narrowPane == "detail" && hasInlinePicker && !pickHasErrorOnly && !pickFilterFocused:
+				p.onSubContext("setup:detail:picker")
+			case !narrowSingle && hasInlinePicker && !pickHasErrorOnly && !pickFilterFocused:
+				p.onSubContext("setup:picker")
+			case narrowSingle && narrowPane == "detail":
+				p.onSubContext("setup:detail")
+			default:
+				p.onSubContext("")
 			}
-			if target != "setup-steps-list" && narrowPane != "detail" {
-				return nil
-			}
 		}
-		pendingFocusIDRef.Current = ""
-		appHandle.SetFocus(target)
 		return nil
-	}, narrowSingle, narrowPane)
+	}, narrowSingle, narrowPane, hasInlinePicker, pickHasErrorOnly, pickFilterFocused)
 
 	// Load inline ConfigService.Options and setting metadata whenever the active Setup step targets a setting key.
+	pickReloadedThisCommit := false
 	m.UseEffect(c, func() m.Cleanup {
+		scope := fmt.Sprintf("%d\x00%s\x00%d\x00%s", p.linkRev, p.profile, profileSwitchSeq, curSetting)
+		scopeChanged := prevPickScopeRef.Current != scope
+		prevPickScopeRef.Current = scope
+		gen := setupScopeRef.Current.Load()
 		seq := pickSeqRef.Current.Add(1)
 		if curSetting == "" {
-			setPickOpts(nil)
-			setPickSetting(nil)
-			setPickErr("")
-			setPickNote("")
-			setPickLoading(false)
+			updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+				if prev.gen != gen {
+					return prev
+				}
+				prev.seq = seq
+				prev.opts = nil
+				prev.optKey = ""
+				prev.setting = nil
+				prev.note = ""
+				prev.err = ""
+				prev.loading = false
+				prev.rollbackResync = false
+				return prev
+			})
 			return nil
 		}
+		reqSwitchSeq := profileSwitchSeq
 		cli := p.app.Client()
 		if cli == nil {
+			key := curSetting
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.seq = seq
+					if scopeChanged {
+						prev.opts = nil
+						prev.setting = nil
+						prev.note = ""
+						prev.err = ""
+					}
+					prev.optKey = key
+					prev.loading = false
+					prev.rollbackResync = false
+					return prev
+				})
+			}
+			return nil
+		}
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.seq = seq
+					if scopeChanged {
+						prev.opts = nil
+						prev.optKey = ""
+						prev.setting = nil
+						prev.note = ""
+						prev.err = ""
+					}
+					prev.loading = false
+					prev.rollbackResync = true
+					return prev
+				})
+			}
 			return nil
 		}
 		key := curSetting
-		setPickLoading(true)
-		setPickErr("")
+		pickReloadedThisCommit = true
+		updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.seq = seq
+			if scopeChanged {
+				prev.opts = nil
+				prev.optKey = ""
+				prev.setting = nil
+				prev.note = ""
+			}
+			prev.err = ""
+			prev.loading = true
+			prev.rollbackResync = false
+			return prev
+		})
 		go func() {
+			committed := false
+			abortedSwitch := false
 			defer func() {
-				if pickSeqRef.Current.Load() == seq {
-					setPickLoading(false)
+				if !committed && setupScopeRef.Current.Load() == gen && pickSeqRef.Current.Load() == seq {
+					if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+								if prev.gen != gen || prev.seq != seq {
+									return prev
+								}
+								prev.loading = false
+								prev.rollbackResync = true
+								return prev
+							})
+						}
+						return
+					}
+					updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+						if prev.gen != gen || prev.seq != seq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.rollbackResync = true
+							}
+							return prev
+						}
+						prev.loading = false
+						return prev
+					})
 				}
 			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			cfgSvc := configv1connect.NewConfigServiceClient(cli.Conn())
 			getResp, _ := cfgSvc.Get(ctx, &configv1.GetRequest{Key: key})
-			resp, err := cfgSvc.Options(ctx, &configv1.OptionsRequest{Key: key})
-			if pickSeqRef.Current.Load() != seq {
+			if setupScopeRef.Current.Load() != gen || pickSeqRef.Current.Load() != seq {
 				return
 			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			resp, err := cfgSvc.Options(ctx, &configv1.OptionsRequest{Key: key})
+			if setupScopeRef.Current.Load() != gen || pickSeqRef.Current.Load() != seq {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			var nextSetting *configv1.Setting
 			if getResp != nil {
-				setPickSetting(getResp.GetSetting())
-			} else {
-				setPickSetting(nil)
+				nextSetting = getResp.GetSetting()
 			}
 			if err != nil {
-				setPickErr(state.ErrorMessage(err))
-				setPickOpts(nil)
+				errMsg := rewriteSlashFindingText(state.ErrorMessage(err), nil)
+				committed = true
+				updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+					if prev.gen != gen || prev.seq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.setting = nextSetting
+					prev.err = errMsg
+					prev.opts = nil
+					prev.note = ""
+					prev.optKey = key
+					prev.loading = false
+					prev.rollbackResync = false
+					return prev
+				})
 				return
 			}
+			var nextOpts []*configv1.Option
+			nextNote := ""
+			nextIdx := -1
 			if resp != nil {
-				opts := resp.GetOptions()
-				setPickOpts(opts)
-				setPickNote(state.CleanText(resp.GetNote()))
-				for i, o := range opts {
+				nextOpts = resp.GetOptions()
+				nextNote = rewriteSlashFindingText(resp.GetNote(), nil)
+				pq := ""
+				if v, ok := pickFilterRef.Current.Load().(string); ok {
+					pq = strings.ToLower(strings.TrimSpace(v))
+				}
+				filteredIdx := 0
+				for _, o := range nextOpts {
+					if !setupPickOptionMatches(o, pq) {
+						continue
+					}
 					if o.GetCurrent() {
-						setPickIdx(i)
+						nextIdx = filteredIdx
 						break
 					}
+					filteredIdx++
 				}
 			}
+			committed = true
+			updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+				if prev.gen != gen || prev.seq != seq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.loading = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+					}
+					return prev
+				}
+				prev.setting = nextSetting
+				prev.err = ""
+				prev.opts = nextOpts
+				prev.note = nextNote
+				prev.optKey = key
+				if nextIdx >= 0 {
+					prev.idx = nextIdx
+				}
+				prev.loading = false
+				prev.rollbackResync = false
+				return prev
+			})
 		}()
 		return nil
-	}, curSetting, p.linkRev, p.profile, pickRev)
+	}, curSetting, p.linkRev, p.profile, profileSwitchSeq, pickRev)
 
-	loadBlankPreview := func() {
+	loadBlankPreview := func(notifyOffline bool) {
+		reqSwitchSeq := profileSwitchSeq
 		cli := p.app.Client()
 		if cli == nil {
+			if notifyOffline {
+				p.app.Notify("error", "Blank Slate", "Not connected to server.")
+			}
 			return
 		}
-		setBlankOpen(true)
-		setBlankLoading(true)
-		setBlankErr("")
+		scope := setupScopeRef.Current.Load()
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				blankLoadingRef.Current.Store(false)
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope {
+						return prev
+					}
+					prev.blankLoading = false
+					prev.blankRollbackResync = true
+					return prev
+				})
+			}
+			return
+		}
+		seq := blankSeqRef.Current.Add(1)
+		blankLoadingRef.Current.Store(true)
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.blankSeq = seq
+			prev.blankOpen = true
+			prev.blankLoading = true
+			prev.blankErr = ""
+			prev.blankRollbackResync = false
+			return prev
+		})
 		go func() {
-			defer setBlankLoading(false)
+			committed := false
+			abortedSwitch := false
+			defer func() {
+				if blankSeqRef.Current.Load() == seq {
+					blankLoadingRef.Current.Store(false)
+				}
+				if !committed && setupScopeRef.Current.Load() == scope && blankSeqRef.Current.Load() == seq {
+					if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							updateSetupState(func(prev sysSetupState) sysSetupState {
+								if prev.gen != scope || prev.blankSeq != seq {
+									return prev
+								}
+								prev.blankLoading = false
+								prev.blankRollbackResync = true
+								return prev
+							})
+						}
+						return
+					}
+					updateSetupState(func(prev sysSetupState) sysSetupState {
+						if prev.gen != scope || prev.blankSeq != seq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.blankLoading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.blankRollbackResync = true
+							}
+							return prev
+						}
+						prev.blankLoading = false
+						return prev
+					})
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			r, err := setupv1connect.NewSetupServiceClient(cli.Conn()).PreviewBlank(ctx, &setupv1.PreviewBlankRequest{})
-			if err != nil {
-				setBlankErr(state.ErrorMessage(err))
+			if setupScopeRef.Current.Load() != scope || blankSeqRef.Current.Load() != seq {
 				return
 			}
-			setBlankResp(r)
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			if blankSeqRef.Current.Load() == seq {
+				blankLoadingRef.Current.Store(false)
+			}
+			if err != nil {
+				errMsg := rewriteSlashFindingText(state.ErrorMessage(err), nil)
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.blankSeq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.blankLoading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.blankRollbackResync = true
+						}
+						return prev
+					}
+					prev.blankErr = errMsg
+					prev.blankLoading = false
+					prev.blankRollbackResync = false
+					return prev
+				})
+				return
+			}
+			committed = true
+			updateSetupState(func(prev sysSetupState) sysSetupState {
+				if prev.gen != scope || prev.blankSeq != seq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.blankLoading = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.blankRollbackResync = true
+					}
+					return prev
+				}
+				prev.blankErr = ""
+				prev.blankResp = r
+				prev.blankLoading = false
+				prev.blankRollbackResync = false
+				return prev
+			})
 		}()
 	}
 
-	applyBlankSlate := func() {
-		cli := p.app.Client()
-		if cli == nil || blankApplying {
+	computePostSetupFocus := func(stepID string, fromLeftPane bool) (string, string) {
+		if !paneFocusedRef.Current.Load() {
+			return "", ""
+		}
+		if fromLeftPane {
+			if !stepsPaneFocusedRef.Current.Load() {
+				return "", ""
+			}
+			if narrowSingleRef.Current.Load() && getNarrowPane() == "detail" {
+				return "", ""
+			}
+			return "setup-steps-list", ""
+		}
+		if !detailFocusedRef.Current.Load() {
+			return "", ""
+		}
+		if narrowSingleRef.Current.Load() && getNarrowPane() != "detail" {
+			return "", ""
+		}
+		return setupDetailFocusSentinel, stepID
+	}
+
+	queueFallbackFocus := func(prev *sysSetupState, stepID string, fromLeftPane bool) {
+		if prev.pendingFocus.id != "" {
 			return
 		}
-		setBlankApplying(true)
+		if focusID, focusStepID := computePostSetupFocus(stepID, fromLeftPane); focusID != "" {
+			prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+		}
+	}
+
+	applyBlankSlate := func() {
+		if scopePendingReset {
+			return
+		}
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Blank Slate", "Not connected to server.")
+			return
+		}
+		if blankApplying {
+			return
+		}
+		paneFocusedRef.Current.Store(true)
+		detailFocusedRef.Current.Store(true)
+		scope := setupScopeRef.Current.Load()
+		seq := blankApplySeqRef.Current.Add(1)
+		bseq := blankSeqRef.Current.Add(1)
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.blankApplySeq = seq
+			prev.blankSeq = bseq
+			prev.blankApplying = true
+			return prev
+		})
 		go func() {
-			defer setBlankApplying(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 20*time.Second)
-			defer cancel()
-			r, err := setupv1connect.NewSetupServiceClient(cli.Conn()).ApplyBlank(ctx, &setupv1.ApplyBlankRequest{})
-			if err != nil {
-				p.app.Notify("error", "Blank Slate", state.ErrorMessage(err))
+			committed := false
+			abortedPostMutation := false
+			defer func() {
+				if !committed && setupScopeRef.Current.Load() == scope {
+					applyMatch := blankApplySeqRef.Current.Load() == seq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if applyMatch || resync {
+						updateSetupState(func(prev sysSetupState) sysSetupState {
+							if prev.gen != scope {
+								return prev
+							}
+							if applyMatch && prev.blankApplySeq == seq {
+								prev.blankApplying = false
+								if !resync && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+									queueFallbackFocus(&prev, "", false)
+								}
+							}
+							if resync {
+								prev.rollbackResync = true
+								if prev.blankOpen {
+									prev.blankRollbackResync = true
+								}
+								queueFallbackFocus(&prev, "", false)
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || setupScopeRef.Current.Load() != scope || blankApplySeqRef.Current.Load() != seq {
 				return
 			}
-			setBlankResp(r)
+			ctx, cancel := context.WithTimeout(p.app.Context(), 20*time.Second)
+			defer cancel()
+			svc := setupv1connect.NewSetupServiceClient(cli.Conn())
+			r, err := svc.ApplyBlank(ctx, &setupv1.ApplyBlankRequest{})
+			if setupScopeRef.Current.Load() != scope {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if blankApplySeqRef.Current.Load() != seq {
+				return
+			}
+			if err != nil {
+				p.app.Notify("error", "Blank Slate", rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				return
+			}
 			note := "Applied blank slate."
 			if r != nil && r.GetSaid() != "" {
 				note = cleanSetupCopy(r.GetSaid())
 			}
 			p.app.Notify("success", "Blank Slate", note)
-			reload()
+			focusID, focusStepID := computePostSetupFocus("", false)
+			pseq := planSeqRef.Current.Add(1)
+			pctx, pcancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			planResp, perr := svc.Plan(pctx, &setupv1.PlanRequest{})
+			pcancel()
+			if setupScopeRef.Current.Load() != scope {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if blankApplySeqRef.Current.Load() != seq {
+				return
+			}
+			if perr == nil && planResp != nil && planSeqRef.Current.Load() == pseq {
+				liveCurID, _ := curIDRef.Current.Load().(string)
+				curSelectedID, _ := selectedIDRef.Current.Load().(string)
+				nextCurID := resolveSetupCurID(planResp, curSelectedID)
+				closeBlank := false
+				if nextCurID == liveCurID {
+					blankRequestedRef.Current.Store(false)
+				} else if !isBlankStepID(nextCurID) && !blankRequestedRef.Current.Load() {
+					closeBlank = true
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.blankApplySeq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.blankApplying = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							queueFallbackFocus(&prev, "", false)
+						}
+						return prev
+					}
+					prev.blankApplying = false
+					if prev.blankSeq == bseq {
+						prev.blankResp = r
+						prev.blankErr = ""
+						prev.blankRollbackResync = false
+					}
+					if prev.planSeq <= pseq {
+						prev.planSeq = pseq
+						prev.plan = planResp
+						prev.err = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						if closeBlank {
+							prev.blankOpen = false
+							prev.blankRollbackResync = false
+						}
+					}
+					if focusID != "" {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			} else {
+				if (perr != nil || planResp == nil) && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reload(false)
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.blankApplySeq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.blankApplying = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							queueFallbackFocus(&prev, "", false)
+						}
+						return prev
+					}
+					prev.blankApplying = false
+					if prev.blankSeq == bseq {
+						prev.blankResp = r
+						prev.blankErr = ""
+						prev.blankRollbackResync = false
+					}
+					if focusID != "" {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			}
 		}()
 	}
 
-	isBlankStepID := func(id string) bool {
-		low := strings.ToLower(strings.TrimSpace(id))
-		return low == "blank" || low == "blank-slate" || low == "blank_slate"
-	}
-
 	// Reset step-scoped state and manage Blank Slate preview open/close in one effect on curID.
+	blankClosedThisCommit := false
+	blankReloadedThisCommit := false
 	m.UseEffect(c, func() m.Cleanup {
-		setProveRes(nil)
+		newProveSeq := proveSeqRef.Current.Add(1)
 		setPickFilter("")
+		pickFilterRef.Current.Store("")
 		setPickIdx(0)
+		pickListFocusedRef.Current = false
 		setPickListFocused(false)
+		closeBlank := false
 		if isBlankStepID(curID) {
 			blankRequestedRef.Current.Store(false)
-			loadBlankPreview()
+			blankReloadedThisCommit = true
+			loadBlankPreview(false)
 		} else if blankRequestedRef.Current.Swap(false) {
 			// Keep an explicit Blank way preview open across an immediate curID shift.
 		} else {
-			setBlankOpen(false)
+			closeBlank = true
+			blankClosedThisCommit = true
+		}
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			prev.proveSeq = newProveSeq
+			prev.proving = false
+			prev.proveRes = nil
+			if closeBlank {
+				prev.blankOpen = false
+				prev.blankRollbackResync = false
+			}
+			return prev
+		})
+		return nil
+	}, curID, p.linkRev, p.profile, profileSwitchSeq)
+
+	lastRollbackSeqRef := m.UseRef(c, rollbackSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset {
+			lastRollbackSeqRef.Current = rollbackSeq
+			return nil
+		}
+		rollbackChanged := rollbackSeq != lastRollbackSeqRef.Current
+		anyResync := setupRollbackResync || blankRollbackResync || pickRollbackResync
+		if (!rollbackChanged && !anyResync) || p.app.Client() == nil || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+			return nil
+		}
+		lastRollbackSeqRef.Current = rollbackSeq
+		if !planLoaded || setupRollbackResync || (rollbackChanged && loading) {
+			reload(false)
+		}
+		if !pickReloadedThisCommit && curSetting != "" && (pickRollbackResync || pickOptKey != curSetting || (rollbackChanged && pickLoading)) {
+			updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+				if prev.gen != setupScopeRef.Current.Load() {
+					return prev
+				}
+				prev.rollbackResync = false
+				prev.rev++
+				return prev
+			})
+		}
+		if !blankClosedThisCommit && !blankReloadedThisCommit && (blankRollbackResync || (blankOpen && ((blankResp == nil && blankErr == "") || (rollbackChanged && blankLoading)))) {
+			loadBlankPreview(false)
 		}
 		return nil
-	}, curID, p.linkRev, p.profile)
+	}, rollbackSeq, setupRollbackResync, blankRollbackResync, pickRollbackResync)
 
-	markStep := func(about string, action setupv1.MarkAction, okNote string) {
-		cli := p.app.Client()
-		if cli == nil {
+	prevPickStepRef := m.UseRef(c, curID)
+	m.UseEffect(c, func() m.Cleanup {
+		stepChanged := prevPickStepRef.Current != curID
+		prevPickStepRef.Current = curID
+		if stepChanged || !hasInlinePicker || (narrowSingle && narrowPane != "detail") {
+			pickFilterFocusedRef.Current = false
+			setPickFilterFocused(false)
+			pickListFocusedRef.Current = false
+			setPickListFocused(false)
+		}
+		return nil
+	}, curID, hasInlinePicker, narrowSingle, narrowPane)
+
+	clearPendingDetailFocus := func() {
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.pendingFocus.id == setupDetailFocusSentinel || strings.HasPrefix(prev.pendingFocus.id, "setup-way-") {
+				prev.pendingFocus = setupPendingFocus{seq: prev.pendingFocus.seq}
+			}
+			return prev
+		})
+	}
+
+	markStep := func(actionKey, about string, action setupv1.MarkAction, okNote string) {
+		if scopePendingReset {
 			return
 		}
-		setBusy(true)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Setup", "Not connected to server.")
+			return
+		}
+		if busy {
+			return
+		}
+		scope := setupScopeRef.Current.Load()
+		actSeq := setupActSeqRef.Current.Add(1)
+		pseq := planSeqRef.Current.Add(1)
+		targetStep := curID
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.planSeq = pseq
+			prev.action = actionKey
+			return prev
+		})
+		fallbackStep := targetStep
+		if action == setupv1.MarkAction_MARK_ACTION_WAY || action == setupv1.MarkAction_MARK_ACTION_FINISH {
+			fallbackStep = ""
+		}
 		go func() {
-			defer setBusy(false)
+			committed := false
+			abortedPostMutation := false
+			defer func() {
+				if !committed && setupScopeRef.Current.Load() == scope {
+					actMatch := setupActSeqRef.Current.Load() == actSeq
+					planMatch := planSeqRef.Current.Load() == pseq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || planMatch || resync {
+						updateSetupState(func(prev sysSetupState) sysSetupState {
+							if prev.gen != scope {
+								return prev
+							}
+							canFocus := action == setupv1.MarkAction_MARK_ACTION_WAY || action == setupv1.MarkAction_MARK_ACTION_FINISH || prev.selectedID == "" || prev.selectedID == targetStep
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+								if !resync && canFocus && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+									queueFallbackFocus(&prev, fallbackStep, false)
+								}
+							}
+							if planMatch && prev.planSeq == pseq {
+								prev.loading = false
+							}
+							if resync {
+								prev.rollbackResync = true
+								if prev.blankOpen || (action == setupv1.MarkAction_MARK_ACTION_WAY && strings.EqualFold(about, "blank")) {
+									prev.blankRollbackResync = true
+								}
+								if canFocus {
+									queueFallbackFocus(&prev, fallbackStep, false)
+								}
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || setupScopeRef.Current.Load() != scope || setupActSeqRef.Current.Load() != actSeq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			r, err := setupv1connect.NewSetupServiceClient(cli.Conn()).Mark(ctx, &setupv1.MarkRequest{
 				About:  about,
 				Action: action,
 			})
-			if err != nil {
-				p.app.Notify("error", "Setup", state.ErrorMessage(err))
+			if setupScopeRef.Current.Load() != scope {
 				return
 			}
-			if r != nil {
-				setPlan(r)
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if setupActSeqRef.Current.Load() != actSeq {
+				return
+			}
+			if err != nil {
+				p.app.Notify("error", "Setup", rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				return
+			}
+			focusStep := ""
+			ws := ""
+			nextSelected := ""
+			applyPlan := r != nil && planSeqRef.Current.Load() == pseq
+			curSelected := ""
+			if action != setupv1.MarkAction_MARK_ACTION_WAY {
+				curSelected, _ = selectedIDRef.Current.Load().(string)
+			}
+			sameStepLive := action == setupv1.MarkAction_MARK_ACTION_WAY || curSelected == "" || curSelected == targetStep
+			if applyPlan {
+				nextSteps := visibleSetupSteps(r)
 				if action == setupv1.MarkAction_MARK_ACTION_WAY {
-					ws := strings.TrimSpace(r.GetWayStep())
-					if ws != "" {
-						setSelectedID(ws)
+					if cand := strings.TrimSpace(r.GetWayStep()); setupStepsHasID(nextSteps, cand) {
+						ws = cand
+						focusStep = cand
+						nextSelected = cand
 					}
-					if !isBlankStepID(ws) && strings.EqualFold(about, "blank") {
-						blankRequestedRef.Current.Store(true)
-						loadBlankPreview()
+				} else if action != setupv1.MarkAction_MARK_ACTION_FINISH && sameStepLive {
+					if setupStepsHasID(nextSteps, targetStep) {
+						focusStep = targetStep
+						nextSelected = targetStep
 					}
 				}
 			}
-			if okNote != "" {
+			var focusID, focusStepID string
+			if sameStepLive {
+				focusID, focusStepID = computePostSetupFocus(focusStep, false)
+			}
+			if applyPlan {
+				closeBlank := false
+				if action == setupv1.MarkAction_MARK_ACTION_WAY {
+					liveCurID, _ := curIDRef.Current.Load().(string)
+					curSelectedID, _ := selectedIDRef.Current.Load().(string)
+					nextCurID := resolveSetupCurID(r, cmp.Or(ws, curSelectedID))
+					if strings.EqualFold(about, "blank") {
+						if isBlankStepID(nextCurID) {
+							blankRequestedRef.Current.Store(false)
+							if nextCurID == liveCurID && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+								loadBlankPreview(false)
+							}
+						} else {
+							blankRequestedRef.Current.Store(nextCurID != liveCurID)
+							if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+								loadBlankPreview(false)
+							}
+						}
+					} else {
+						blankRequestedRef.Current.Store(false)
+						if !isBlankStepID(nextCurID) {
+							closeBlank = true
+						}
+					}
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if prev.planSeq == pseq {
+							prev.loading = false
+						}
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen || (action == setupv1.MarkAction_MARK_ACTION_WAY && strings.EqualFold(about, "blank")) {
+								prev.blankRollbackResync = true
+							}
+							if action == setupv1.MarkAction_MARK_ACTION_WAY || action == setupv1.MarkAction_MARK_ACTION_FINISH || prev.selectedID == "" || prev.selectedID == targetStep {
+								queueFallbackFocus(&prev, fallbackStep, false)
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					canFocus := action == setupv1.MarkAction_MARK_ACTION_WAY || prev.selectedID == "" || prev.selectedID == targetStep
+					if focusID != "" && canFocus {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					if prev.planSeq == pseq {
+						prev.plan = r
+						prev.err = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						if nextSelected != "" && canFocus {
+							prev.selectedID = nextSelected
+						}
+						if closeBlank {
+							prev.blankOpen = false
+							prev.blankRollbackResync = false
+						}
+					}
+					return prev
+				})
+			} else {
+				closeBlank := false
+				if action == setupv1.MarkAction_MARK_ACTION_WAY {
+					if strings.EqualFold(about, "blank") {
+						blankRequestedRef.Current.Store(true)
+						if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							loadBlankPreview(false)
+						}
+					} else {
+						blankRequestedRef.Current.Store(false)
+						liveCurID, _ := curIDRef.Current.Load().(string)
+						if !isBlankStepID(liveCurID) {
+							closeBlank = true
+						}
+					}
+				}
+				if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reload(false)
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if prev.planSeq == pseq {
+							prev.loading = false
+						}
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen || (action == setupv1.MarkAction_MARK_ACTION_WAY && strings.EqualFold(about, "blank")) {
+								prev.blankRollbackResync = true
+							}
+							if action == setupv1.MarkAction_MARK_ACTION_WAY || action == setupv1.MarkAction_MARK_ACTION_FINISH || prev.selectedID == "" || prev.selectedID == targetStep {
+								queueFallbackFocus(&prev, fallbackStep, false)
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if closeBlank {
+						prev.blankOpen = false
+						prev.blankRollbackResync = false
+					}
+					canFocus := action == setupv1.MarkAction_MARK_ACTION_WAY || prev.selectedID == "" || prev.selectedID == targetStep
+					if focusID != "" && canFocus {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			}
+			if okNote != "" && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
 				p.app.Notify("success", "Setup", okNote)
 			}
 		}()
 	}
 
-	startSetup := func(rerun bool, way string) {
-		cli := p.app.Client()
-		if cli == nil {
+	startSetup := func(actionKey string, rerun bool, way string) {
+		if scopePendingReset {
 			return
 		}
-		setBusy(true)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Setup", "Not connected to server.")
+			return
+		}
+		if busy {
+			return
+		}
+		scope := setupScopeRef.Current.Load()
+		actSeq := setupActSeqRef.Current.Add(1)
+		pseq := planSeqRef.Current.Add(1)
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.planSeq = pseq
+			prev.action = actionKey
+			return prev
+		})
 		go func() {
-			defer setBusy(false)
+			committed := false
+			abortedPostMutation := false
+			defer func() {
+				if !committed && setupScopeRef.Current.Load() == scope {
+					actMatch := setupActSeqRef.Current.Load() == actSeq
+					planMatch := planSeqRef.Current.Load() == pseq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || planMatch || resync {
+						updateSetupState(func(prev sysSetupState) sysSetupState {
+							if prev.gen != scope {
+								return prev
+							}
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+								if !resync && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+									queueFallbackFocus(&prev, "", way == "")
+								}
+							}
+							if planMatch && prev.planSeq == pseq {
+								prev.loading = false
+							}
+							if resync {
+								prev.rollbackResync = true
+								if prev.blankOpen || strings.EqualFold(way, "blank") {
+									prev.blankRollbackResync = true
+								}
+								queueFallbackFocus(&prev, "", way == "")
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || setupScopeRef.Current.Load() != scope || setupActSeqRef.Current.Load() != actSeq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			r, err := setupv1connect.NewSetupServiceClient(cli.Conn()).Start(ctx, &setupv1.StartRequest{
 				Rerun: rerun,
 				Way:   way,
 			})
-			if err != nil {
-				p.app.Notify("error", "Setup", state.ErrorMessage(err))
+			if setupScopeRef.Current.Load() != scope {
 				return
 			}
-			if r != nil {
-				setPlan(r)
-				ws := strings.TrimSpace(r.GetWayStep())
-				if ws != "" {
-					setSelectedID(ws)
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if setupActSeqRef.Current.Load() != actSeq {
+				return
+			}
+			if err != nil {
+				p.app.Notify("error", "Setup", rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				return
+			}
+			focusStep := ""
+			ws := ""
+			applyPlan := r != nil && planSeqRef.Current.Load() == pseq
+			if applyPlan {
+				if cand := strings.TrimSpace(r.GetWayStep()); setupStepsHasID(visibleSetupSteps(r), cand) {
+					ws = cand
+					focusStep = cand
 				}
-				if !isBlankStepID(ws) && strings.EqualFold(way, "blank") {
+			}
+			focusID, focusStepID := computePostSetupFocus(focusStep, way == "")
+			if applyPlan {
+				liveCurID, _ := curIDRef.Current.Load().(string)
+				curSelectedID, _ := selectedIDRef.Current.Load().(string)
+				nextCurID := resolveSetupCurID(r, cmp.Or(ws, curSelectedID))
+				closeBlank := false
+				if strings.EqualFold(way, "blank") {
+					if isBlankStepID(nextCurID) {
+						blankRequestedRef.Current.Store(false)
+						if nextCurID == liveCurID && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							loadBlankPreview(false)
+						}
+					} else {
+						blankRequestedRef.Current.Store(nextCurID != liveCurID)
+						if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							loadBlankPreview(false)
+						}
+					}
+				} else {
+					blankRequestedRef.Current.Store(false)
+					if !isBlankStepID(nextCurID) {
+						closeBlank = true
+					}
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if prev.planSeq == pseq {
+							prev.loading = false
+						}
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen || strings.EqualFold(way, "blank") {
+								prev.blankRollbackResync = true
+							}
+							queueFallbackFocus(&prev, "", way == "")
+						}
+						return prev
+					}
+					prev.action = ""
+					if focusID != "" {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					if prev.planSeq == pseq {
+						prev.plan = r
+						prev.err = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						if ws != "" {
+							prev.selectedID = ws
+						}
+						if closeBlank {
+							prev.blankOpen = false
+							prev.blankRollbackResync = false
+						}
+					}
+					return prev
+				})
+			} else {
+				closeBlank := false
+				if strings.EqualFold(way, "blank") {
 					blankRequestedRef.Current.Store(true)
-					loadBlankPreview()
+					if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						loadBlankPreview(false)
+					}
+				} else {
+					blankRequestedRef.Current.Store(false)
+					liveCurID, _ := curIDRef.Current.Load().(string)
+					if !isBlankStepID(liveCurID) {
+						closeBlank = true
+					}
 				}
+				if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reload(false)
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if prev.planSeq == pseq {
+							prev.loading = false
+						}
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen || strings.EqualFold(way, "blank") {
+								prev.blankRollbackResync = true
+							}
+							queueFallbackFocus(&prev, "", way == "")
+						}
+						return prev
+					}
+					prev.action = ""
+					if closeBlank {
+						prev.blankOpen = false
+						prev.blankRollbackResync = false
+					}
+					if focusID != "" {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
 			}
 		}()
 	}
 
 	skipAll := func() {
-		cli := p.app.Client()
-		if cli == nil {
+		if scopePendingReset {
 			return
 		}
-		setBusy(true)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Setup", "Not connected to server.")
+			return
+		}
+		if busy {
+			return
+		}
+		scope := setupScopeRef.Current.Load()
+		actSeq := setupActSeqRef.Current.Add(1)
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.action = "skip-all"
+			return prev
+		})
 		go func() {
-			defer setBusy(false)
+			committed := false
+			abortedPostMutation := false
+			var pseq uint64
+			defer func() {
+				if !committed && setupScopeRef.Current.Load() == scope {
+					actMatch := setupActSeqRef.Current.Load() == actSeq
+					planMatch := pseq != 0 && planSeqRef.Current.Load() == pseq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || planMatch || resync {
+						updateSetupState(func(prev sysSetupState) sysSetupState {
+							if prev.gen != scope {
+								return prev
+							}
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+								if !resync && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+									queueFallbackFocus(&prev, "", true)
+								}
+							}
+							if planMatch && prev.planSeq <= pseq {
+								prev.loading = false
+							}
+							if resync {
+								prev.rollbackResync = true
+								if prev.blankOpen {
+									prev.blankRollbackResync = true
+								}
+								queueFallbackFocus(&prev, "", true)
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || setupScopeRef.Current.Load() != scope || setupActSeqRef.Current.Load() != actSeq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
-			if _, err := setupv1connect.NewSetupServiceClient(cli.Conn()).Skip(ctx, &setupv1.SkipRequest{}); err != nil {
-				p.app.Notify("error", "Setup", state.ErrorMessage(err))
+			svc := setupv1connect.NewSetupServiceClient(cli.Conn())
+			if _, err := svc.Skip(ctx, &setupv1.SkipRequest{}); err != nil {
+				if setupScopeRef.Current.Load() != scope {
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedPostMutation = true
+					return
+				}
+				if setupActSeqRef.Current.Load() != actSeq {
+					return
+				}
+				p.app.Notify("error", "Setup", rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				return
+			}
+			if setupScopeRef.Current.Load() != scope {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if setupActSeqRef.Current.Load() != actSeq {
 				return
 			}
 			p.app.Notify("info", "Setup", "Skipped remaining setup steps.")
-			reload()
+			pseq = planSeqRef.Current.Add(1)
+			r, perr := svc.Plan(ctx, &setupv1.PlanRequest{})
+			if setupScopeRef.Current.Load() != scope {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			focusID, focusStepID := computePostSetupFocus("", true)
+			if perr == nil && r != nil && planSeqRef.Current.Load() == pseq {
+				liveCurID, _ := curIDRef.Current.Load().(string)
+				curSelectedID, _ := selectedIDRef.Current.Load().(string)
+				nextCurID := resolveSetupCurID(r, curSelectedID)
+				closeBlank := nextCurID != liveCurID && !isBlankStepID(nextCurID) && !blankRequestedRef.Current.Load()
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if prev.actSeq == actSeq {
+							prev.action = ""
+						}
+						if prev.planSeq <= pseq {
+							prev.loading = false
+						}
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							queueFallbackFocus(&prev, "", true)
+						}
+						return prev
+					}
+					if prev.actSeq == actSeq {
+						prev.action = ""
+						if focusID != "" {
+							prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+						}
+					}
+					if prev.planSeq <= pseq {
+						prev.planSeq = pseq
+						prev.plan = r
+						prev.err = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						if closeBlank {
+							prev.blankOpen = false
+							prev.blankRollbackResync = false
+						}
+					}
+					return prev
+				})
+			} else {
+				if (perr != nil || r == nil) && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reload(false)
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							queueFallbackFocus(&prev, "", true)
+						}
+						return prev
+					}
+					prev.action = ""
+					if focusID != "" {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			}
 		}()
 	}
 
 	proveStep := func(id string) {
-		cli := p.app.Client()
-		if cli == nil || id == "" {
+		if scopePendingReset {
 			return
 		}
-		setProving(true)
-		setProveRes(nil)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Verify step", "Not connected to server.")
+			return
+		}
+		if id == "" || proving {
+			return
+		}
+		scope := setupScopeRef.Current.Load()
+		seq := proveSeqRef.Current.Add(1)
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.proveSeq = seq
+			prev.proving = true
+			prev.proveRes = nil
+			if prev.selectedID == "" {
+				prev.selectedID = id
+			}
+			return prev
+		})
 		go func() {
-			defer setProving(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
-			defer cancel()
-			r, err := setupv1connect.NewSetupServiceClient(cli.Conn()).Prove(ctx, &setupv1.ProveRequest{Step: id})
-			if err != nil {
-				p.app.Notify("error", "Verify step", state.ErrorMessage(err))
+			committed := false
+			abortedPostMutation := false
+			defer func() {
+				if !committed && setupScopeRef.Current.Load() == scope {
+					proveMatch := proveSeqRef.Current.Load() == seq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if proveMatch || resync {
+						updateSetupState(func(prev sysSetupState) sysSetupState {
+							if prev.gen != scope {
+								return prev
+							}
+							if proveMatch && prev.proveSeq == seq {
+								prev.proving = false
+								if !resync && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) && (prev.selectedID == "" || prev.selectedID == id) {
+									queueFallbackFocus(&prev, id, false)
+								}
+							}
+							if resync {
+								prev.rollbackResync = true
+								if prev.blankOpen {
+									prev.blankRollbackResync = true
+								}
+								if prev.selectedID == "" || prev.selectedID == id {
+									queueFallbackFocus(&prev, id, false)
+								}
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || setupScopeRef.Current.Load() != scope || proveSeqRef.Current.Load() != seq {
 				return
 			}
-			setProveRes(r)
-			reload()
+			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
+			defer cancel()
+			svc := setupv1connect.NewSetupServiceClient(cli.Conn())
+			r, err := svc.Prove(ctx, &setupv1.ProveRequest{Step: id})
+			if setupScopeRef.Current.Load() != scope {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if proveSeqRef.Current.Load() != seq {
+				return
+			}
+			if err != nil {
+				p.app.Notify("error", "Verify step", rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				return
+			}
+			pseq := planSeqRef.Current.Add(1)
+			pctx, pcancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			planResp, perr := svc.Plan(pctx, &setupv1.PlanRequest{})
+			pcancel()
+			if setupScopeRef.Current.Load() != scope {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if proveSeqRef.Current.Load() != seq {
+				return
+			}
+			focusID, focusStepID := computePostSetupFocus(id, false)
+			if perr == nil && planResp != nil && planSeqRef.Current.Load() == pseq {
+				liveCurID, _ := curIDRef.Current.Load().(string)
+				curSelectedID, _ := selectedIDRef.Current.Load().(string)
+				effSelectedID := cmp.Or(curSelectedID, id)
+				nextCurID := resolveSetupCurID(planResp, effSelectedID)
+				closeBlank := false
+				if nextCurID == liveCurID {
+					blankRequestedRef.Current.Store(false)
+				} else if !isBlankStepID(nextCurID) && !blankRequestedRef.Current.Load() {
+					closeBlank = true
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.proveSeq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.proving = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							if prev.selectedID == "" || prev.selectedID == id {
+								queueFallbackFocus(&prev, id, false)
+							}
+						}
+						return prev
+					}
+					prev.proving = false
+					prev.proveRes = r
+					if prev.selectedID == "" {
+						prev.selectedID = id
+					}
+					if prev.planSeq <= pseq {
+						prev.planSeq = pseq
+						prev.plan = planResp
+						prev.err = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						if closeBlank {
+							prev.blankOpen = false
+							prev.blankRollbackResync = false
+						}
+					}
+					if focusID != "" {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			} else {
+				if (perr != nil || planResp == nil) && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reload(false)
+				}
+				committed = true
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope || prev.proveSeq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.proving = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							if prev.selectedID == "" || prev.selectedID == id {
+								queueFallbackFocus(&prev, id, false)
+							}
+						}
+						return prev
+					}
+					prev.proving = false
+					prev.proveRes = r
+					if prev.selectedID == "" {
+						prev.selectedID = id
+					}
+					if focusID != "" {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			}
 		}()
 	}
 
 	applyPickOption := func(key string, opt *configv1.Option) {
+		if scopePendingReset {
+			return
+		}
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
 		cli := p.app.Client()
-		if cli == nil || key == "" || opt == nil || pickSaving {
+		if cli == nil {
+			p.app.Notify("error", cmp.Or(key, "Setup"), "Not connected to server.")
+			return
+		}
+		if key == "" || opt == nil || pickSaving || key != curSetting || pickOptKey != key {
 			return
 		}
 		if opt.GetUnavailable() {
@@ -1400,8 +7283,8 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 		var enc string
 		var err error
-		if pickSetting != nil && pickSetting.GetKey() == key {
-			enc, err = encodeEditValue(pickSetting, opt.GetValue())
+		if curPickSetting != nil && curPickSetting.GetKey() == key {
+			enc, err = encodeEditValue(curPickSetting, opt.GetValue())
 		} else {
 			enc, err = icebath.EncodeValue(opt.GetValue())
 		}
@@ -1409,61 +7292,500 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			p.app.Notify("error", key, err.Error())
 			return
 		}
-		title := safePickerTitle(state.CleanText(opt.GetTitle()), oneLineSummary(opt.GetDescription()), opt.GetValue())
+		title := safePickerTitle(state.CleanText(opt.GetTitle()), oneLineSummary(rewriteSlashFindingText(opt.GetDescription(), nil)), opt.GetValue())
 		sets := opt.GetSets()
-		setPickSaving(true)
+		stepID := curID
+		scope := setupScopeRef.Current.Load()
+		seq := pickSaveSeqRef.Current.Add(1)
+		updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+			if prev.gen != scope {
+				return prev
+			}
+			prev.saveSeq = seq
+			prev.saving = true
+			return prev
+		})
 		go func() {
-			defer setPickSaving(false)
+			committed := false
+			abortedPostMutation := false
+			defer func() {
+				if !committed && setupScopeRef.Current.Load() == scope {
+					saveMatch := pickSaveSeqRef.Current.Load() == seq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if saveMatch || resync {
+						updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+							if prev.gen != scope {
+								return prev
+							}
+							if saveMatch && prev.saveSeq == seq {
+								prev.saving = false
+							}
+							if resync {
+								prev.rollbackResync = true
+							}
+							return prev
+						})
+					}
+					if resync || (saveMatch && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)) {
+						updateSetupState(func(prev sysSetupState) sysSetupState {
+							if prev.gen != scope {
+								return prev
+							}
+							if resync {
+								prev.rollbackResync = true
+								if prev.blankOpen {
+									prev.blankRollbackResync = true
+								}
+							}
+							if prev.selectedID == "" || prev.selectedID == stepID {
+								queueFallbackFocus(&prev, stepID, false)
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || setupScopeRef.Current.Load() != scope || pickSaveSeqRef.Current.Load() != seq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			cfgSvc := configv1connect.NewConfigServiceClient(cli.Conn())
 			var note string
 			if len(sets) > 0 {
-				vals := make([]*configv1.KeyValue, 0, 1+len(sets))
-				vals = append(vals, &configv1.KeyValue{Key: key, Value: enc})
-				keys := make([]string, 0, len(sets))
-				for k := range sets {
-					keys = append(keys, k)
-				}
-				slices.Sort(keys)
-				for _, k := range keys {
-					vals = append(vals, &configv1.KeyValue{Key: k, Value: sets[k]})
-				}
+				vals := buildOptionSetAll(key, enc, "", sets)
 				resp, serr := cfgSvc.SetAll(ctx, &configv1.SetAllRequest{Values: vals})
+				if setupScopeRef.Current.Load() != scope {
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedPostMutation = true
+					return
+				}
+				if pickSaveSeqRef.Current.Load() != seq {
+					return
+				}
 				if serr != nil {
-					p.app.Notify("error", key, state.ErrorMessage(serr))
+					p.app.Notify("error", key, rewriteSlashFindingText(state.ErrorMessage(serr), nil))
 					return
 				}
 				if resp != nil {
-					note = state.CleanText(resp.GetNote())
+					note = rewriteSlashFindingText(resp.GetNote(), nil)
 				}
 			} else {
 				resp, serr := cfgSvc.Set(ctx, &configv1.SetRequest{Key: key, Value: enc})
+				if setupScopeRef.Current.Load() != scope {
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedPostMutation = true
+					return
+				}
+				if pickSaveSeqRef.Current.Load() != seq {
+					return
+				}
 				if serr != nil {
-					p.app.Notify("error", key, state.ErrorMessage(serr))
+					p.app.Notify("error", key, rewriteSlashFindingText(state.ErrorMessage(serr), nil))
 					return
 				}
 				if resp != nil {
-					note = state.CleanText(resp.GetNote())
+					note = rewriteSlashFindingText(resp.GetNote(), nil)
 				}
 			}
 			p.app.Notify("success", title, cmp.Or(note, "Saved "+key+"."))
-			setPickRev(pickRev + 1)
-			reload()
+			setupSvc := setupv1connect.NewSetupServiceClient(cli.Conn())
+			pseq := planSeqRef.Current.Add(1)
+			pctx, pcancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			planResp, perr := setupSvc.Plan(pctx, &setupv1.PlanRequest{})
+			pcancel()
+			if setupScopeRef.Current.Load() != scope {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if pickSaveSeqRef.Current.Load() != seq {
+				return
+			}
+			liveCurID, _ := curIDRef.Current.Load().(string)
+			var focusID, focusStepID string
+			if liveCurID == "" || liveCurID == stepID {
+				focusID, focusStepID = computePostSetupFocus(stepID, false)
+			}
+			if perr == nil && planResp != nil && planSeqRef.Current.Load() == pseq {
+				curSelectedID, _ := selectedIDRef.Current.Load().(string)
+				effSelectedID := cmp.Or(curSelectedID, stepID)
+				nextCurID := resolveSetupCurID(planResp, effSelectedID)
+				closeBlank := false
+				if nextCurID == liveCurID {
+					blankRequestedRef.Current.Store(false)
+				} else if !isBlankStepID(nextCurID) && !blankRequestedRef.Current.Load() {
+					closeBlank = true
+				}
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							if prev.selectedID == "" || prev.selectedID == stepID {
+								queueFallbackFocus(&prev, stepID, false)
+							}
+						}
+						return prev
+					}
+					if prev.selectedID == "" && stepID != "" {
+						prev.selectedID = stepID
+					}
+					if prev.planSeq <= pseq {
+						prev.planSeq = pseq
+						prev.plan = planResp
+						prev.err = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						if closeBlank {
+							prev.blankOpen = false
+							prev.blankRollbackResync = false
+						}
+					}
+					if focusID != "" && (prev.selectedID == "" || prev.selectedID == stepID) {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			} else {
+				if (perr != nil || planResp == nil) && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reload(false)
+				}
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					if prev.gen != scope {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.blankOpen {
+								prev.blankRollbackResync = true
+							}
+							if prev.selectedID == "" || prev.selectedID == stepID {
+								queueFallbackFocus(&prev, stepID, false)
+							}
+						}
+						return prev
+					}
+					if prev.selectedID == "" && stepID != "" {
+						prev.selectedID = stepID
+					}
+					if focusID != "" && (prev.selectedID == "" || prev.selectedID == stepID) {
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+					}
+					return prev
+				})
+			}
+			committed = true
+			updatePickState(func(prev sysSetupPickState) sysSetupPickState {
+				if prev.gen != scope || prev.saveSeq != seq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.saving = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+					}
+					return prev
+				}
+				prev.saving = false
+				prev.rev++
+				return prev
+			})
 		}()
 	}
 
 	py := max(1, L.PaneY)
 
+	detailFocusTarget := func(step *setupv1.Step) string {
+		if step == nil {
+			if narrowSingle {
+				return "setup-pane-detail"
+			}
+			if !offline && !busy && plan != nil && len(plan.GetWays()) > 0 {
+				return "setup-way-" + plan.GetWays()[0].GetId()
+			}
+			if !offline && !busy && plan != nil && !hasRequiredUndone {
+				return "setup-finish"
+			}
+			if len(steps) > 0 {
+				return "setup-steps-list"
+			}
+			return "setup-refresh"
+		}
+		stepID := step.GetId()
+		setting := strings.TrimSpace(step.GetSetting())
+		switch {
+		case blankOpen:
+			if !offline && !blankLoading && blankResp != nil {
+				return "setup-blank-apply"
+			}
+			return "setup-blank-close"
+		case stepID == curID && hasInlinePicker && !pickHasErrorOnly:
+			hasMatch := false
+			if len(curPickOpts) > 0 {
+				pq := strings.ToLower(strings.TrimSpace(pickFilter))
+				hasMatch = pq == ""
+				if !hasMatch {
+					for _, o := range curPickOpts {
+						if setupPickOptionMatches(o, pq) {
+							hasMatch = true
+							break
+						}
+					}
+				}
+			}
+			if hasMatch {
+				return "setup-pick-list-" + setting
+			}
+			return "setup-pick-filter"
+		case stepID == "model" || strings.HasPrefix(step.GetSlash(), "/provider"):
+			return "setup-open-prov"
+		case setting != "" || step.GetArea() != "":
+			return "setup-open-settings"
+		case step.GetSlash() != "":
+			cmd := strings.TrimSpace(step.GetSlash())
+			if act, ok := resolveSlashNavAction(cmd); (ok && docNavActionEnabled(act, p) && !(act.kind == "system" && act.target == "setup")) || !offline {
+				return "setup-run-slash"
+			}
+			if narrowSingle {
+				return "setup-pane-detail"
+			}
+			if len(steps) > 0 {
+				return "setup-steps-list"
+			}
+			return "setup-refresh"
+		case !offline && isBlankStepID(stepID) && !blankOpen:
+			return "setup-blank-preview"
+		case !offline && step.GetState() == setupv1.StepState_STEP_STATE_SKIPPED && (!busy || setupAction == "unskip"):
+			return "setup-unskip"
+		case !offline && step.GetState() != setupv1.StepState_STEP_STATE_DONE && step.GetState() != setupv1.StepState_STEP_STATE_GONE && !step.GetFound().GetDone() && !step.GetProved() && (!busy || setupAction == "reviewed"):
+			return "setup-reviewed"
+		default:
+			if !offline && !busy && plan != nil && !hasRequiredUndone {
+				return "setup-finish"
+			}
+			if !offline && !busy && plan != nil && len(plan.GetWays()) > 0 {
+				return "setup-way-" + plan.GetWays()[0].GetId()
+			}
+			if narrowSingle {
+				return "setup-pane-detail"
+			}
+			if len(steps) > 0 {
+				return "setup-steps-list"
+			}
+			return "setup-refresh"
+		}
+	}
+
+	setupInitialPending := !planLoaded && plan == nil && loadErr == "" && !offline
+	setupPending := loading || setupInitialPending
+	setupPrimaryTarget := func() string {
+		if narrowSingle && narrowPane == "detail" {
+			return detailFocusTarget(cur)
+		}
+		if len(steps) > 0 {
+			return "setup-steps-list"
+		}
+		return "setup-refresh"
+	}
+
+	m.UseEffect(c, func() m.Cleanup {
+		if uiModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		prom := focusPromRef.Current
+		if p.focusSeq > 0 && p.focusSeq != prom.lastSeq {
+			prom.lastSeq = p.focusSeq
+			if narrowSingle && narrowPane == "detail" {
+				prom.cancel()
+				setPendingFocus(setupDetailFocusSentinel, curID)
+				return nil
+			}
+			if setupInitialPending {
+				prom.pending = true
+				prom.autoFallbackID = "setup-refresh"
+				appHandle.SetFocus("setup-refresh")
+				return nil
+			}
+			prom.cancel()
+			appHandle.SetFocus(setupPrimaryTarget())
+			return nil
+		}
+		if prom.pending && !setupInitialPending {
+			prom.cancel()
+			if narrowSingle && narrowPane == "detail" {
+				setPendingFocus(setupDetailFocusSentinel, curID)
+				return nil
+			}
+			appHandle.SetFocus(setupPrimaryTarget())
+		}
+		return nil
+	}, p.focusSeq, setupInitialPending, planLoaded, len(steps), narrowSingle, narrowPane, uiModalOpen)
+
+	// Clear picker focus state and queue active-pane focus when narrowSingle restructures Setup.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		prevNarrow := prevNarrowSingleRef.Current
+		if prevNarrow == narrowSingle {
+			return nil
+		}
+		prevNarrowSingleRef.Current = narrowSingle
+		wasDetail := detailFocusedRef.Current.Load() || pickFilterFocusedRef.Current || pickListFocusedRef.Current
+		if prevNarrow && narrowPane == "detail" {
+			wasDetail = paneFocusedRef.Current.Load() || wasDetail
+		}
+		wasSteps := stepsPaneFocusedRef.Current.Load() || stepsListFocusedRef.Current
+		detailFocusedRef.Current.Store(false)
+		stepsPaneFocusedRef.Current.Store(false)
+		pickFilterFocusedRef.Current = false
+		setPickFilterFocused(false)
+		pickListFocusedRef.Current = false
+		setPickListFocused(false)
+		stepsListFocusedRef.Current = false
+		nextPane := narrowPane
+		if narrowSingle && wasDetail && narrowPane != "detail" {
+			nextPane = "detail"
+		} else if narrowSingle && !wasDetail && wasSteps && narrowPane == "detail" {
+			nextPane = "steps"
+		}
+		if !wasDetail && !wasSteps {
+			if nextPane != narrowPane {
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					prev.narrowPane = nextPane
+					return prev
+				})
+			}
+			return nil
+		}
+		targetDetail := (narrowSingle && (wasDetail || (!wasSteps && narrowPane == "detail"))) || (!narrowSingle && wasDetail)
+		var focusID, focusStepID string
+		if targetDetail {
+			focusID, focusStepID = setupDetailFocusSentinel, curID
+		} else if narrowSingle || len(steps) > 0 {
+			focusID = "setup-steps-list"
+		} else {
+			focusID, focusStepID = setupDetailFocusSentinel, curID
+		}
+		updateSetupState(func(prev sysSetupState) sysSetupState {
+			prev.narrowPane = nextPane
+			prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, true)
+			return prev
+		})
+		return nil
+	}, narrowSingle)
+
+	// Resolve deferred focus targets after narrow Setup pane, step, or blank preview transitions settle.
+	setupModalOpen := uiModalOpen || anyUIModalOpen()
+	setupModalClosing, setupPostModalTick := useSysModalCloseDelay(c, setupModalOpen)
+	setupOfflineTarget := "setup-refresh"
+	if narrowSingle && narrowPane == "detail" {
+		setupOfflineTarget = "setup-pane-detail"
+	}
+	useSysOfflineRefreshFocus(c, offline, setupModalOpen || setupModalClosing, paneFocusedRef, nil, func() { setPendingFocus("", "") }, setupOfflineTarget)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset || setupModalOpen || setupModalClosing {
+			return nil
+		}
+		target := pendingFocus.id
+		if target == "" || appHandle.SetFocus == nil {
+			return nil
+		}
+		if !offline && (setupRollbackResync || blankRollbackResync || pickRollbackResync) {
+			return nil
+		}
+		if narrowSingle {
+			if target == "setup-steps-list" && narrowPane == "detail" {
+				clearPendingFocusSeq(pendingFocus.seq)
+				return nil
+			}
+			if target == "setup-refresh" && narrowPane == "detail" {
+				target = detailFocusTarget(cur)
+			} else if target != "setup-steps-list" && target != "setup-refresh" && narrowPane != "detail" {
+				clearPendingFocusSeq(pendingFocus.seq)
+				return nil
+			}
+		}
+		if target == setupDetailFocusSentinel {
+			if setupAction != "" || blankApplying || proving || pickSaving || (!offline && loading) {
+				return nil
+			}
+			if wantStep := pendingFocus.stepID; wantStep != "" && curID != wantStep {
+				if setupStepsHasID(steps, wantStep) && selectedID == wantStep {
+					return nil
+				}
+			}
+			if (isBlankStepID(curID) || blankOpen) && (blankLoading || blankLoadingRef.Current.Load()) {
+				return nil
+			}
+			if curSetting != "" && p.app.Client() != nil && (pickLoading || pickOptKey != curSetting) {
+				return nil
+			}
+			target = detailFocusTarget(cur)
+		}
+		if strings.HasPrefix(target, "setup-way-") {
+			if setupAction != "" || (!offline && loading) {
+				return nil
+			}
+			wayID := strings.TrimPrefix(target, "setup-way-")
+			hasWay := false
+			if !offline && plan != nil {
+				for _, w := range plan.GetWays() {
+					if w.GetId() == wayID {
+						hasWay = true
+						break
+					}
+				}
+			}
+			if !hasWay {
+				target = detailFocusTarget(cur)
+			}
+		}
+		if target == "setup-steps-list" {
+			if setupAction != "" || (!offline && loading) {
+				return nil
+			}
+			if len(steps) == 0 {
+				if !offline && !planLoaded {
+					return nil
+				}
+				if narrowSingle {
+					target = "setup-pane-steps"
+				} else {
+					target = "setup-refresh"
+				}
+			}
+		}
+		clearPendingFocusSeq(pendingFocus.seq)
+		if pendingFocus.force && appHandle.Blur != nil {
+			appHandle.Blur()
+		}
+		appHandle.SetFocus(target)
+		return nil
+	}, pendingFocus, offline, loading, planLoaded, setupRollbackResync, blankRollbackResync, pickRollbackResync, narrowSingle, narrowPane, selectedID, curID, blankOpen, blankLoading, blankApplying, blankResp != nil, hasInlinePicker, pickLoading, pickOptKey, curPickErr, len(curPickOpts), len(steps), plan, setupAction, proving, pickSaving, uiModalOpen, scopePendingReset, setupModalClosing, setupPostModalTick)
+
 	var leftBody m.Node
 	switch {
-	case loading && len(steps) == 0:
+	case setupPending && len(steps) == 0:
 		leftBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, py)},
 			m.Spinner(m.SpinnerProps{Label: "Loading steps…"}),
 		)
 	case len(steps) == 0:
 		emptyMsg := "No setup steps available."
-		if loadErr != "" {
+		if offline {
+			emptyMsg = "Not connected to server."
+		} else if loadErr != "" {
 			emptyMsg = "Could not load setup steps."
 		}
 		leftBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, py)},
@@ -1481,7 +7803,9 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				stepsListFocusedRef.Current = true
 			},
 			OnBlurCapture: func(*m.FocusEvent) {
-				stepsListFocusedRef.Current = false
+				if !anyUIModalOpen() {
+					stepsListFocusedRef.Current = false
+				}
 			},
 			OnKeyDownCapture: func(ev *m.KeyEvent) {
 				if !stepsListFocusedRef.Current || ev.Mod != m.ModNone || (ev.Key != m.KeyEnter && ev.Key != m.KeyRight) {
@@ -1492,58 +7816,32 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				}
 				ev.StopPropagation()
 				ev.PreventDefault()
-				stepID := cur.GetId()
-				setting := strings.TrimSpace(cur.GetSetting())
-				var targetFocusID string
-				switch {
-				case hasInlinePicker:
-					hasMatch := false
-					if len(pickOpts) > 0 {
-						pq := strings.ToLower(strings.TrimSpace(pickFilter))
-						hasMatch = pq == ""
-						if !hasMatch {
-							for _, o := range pickOpts {
-								rawTitle := state.CleanText(o.GetTitle())
-								rawDesc := oneLineSummary(o.GetDescription())
-								safeTitle := safePickerTitle(rawTitle, rawDesc, o.GetValue())
-								hay := strings.ToLower(safeTitle + " " + rawTitle + " " + o.GetValue() + " " + rawDesc + " " + o.GetGroup() + " " + o.GetBadge())
-								if strings.Contains(hay, pq) {
-									hasMatch = true
-									break
-								}
-							}
-						}
-					}
-					if hasMatch {
-						targetFocusID = "setup-pick-list-" + setting
-					} else {
-						targetFocusID = "setup-pick-filter"
-					}
-				case stepID == "model" || strings.HasPrefix(cur.GetSlash(), "/provider"):
-					targetFocusID = "setup-open-prov"
-				case setting != "" || cur.GetArea() != "":
-					targetFocusID = "setup-open-settings"
-				case cur.GetSlash() != "":
-					targetFocusID = "setup-run-slash"
-				case isBlankStepID(stepID) && !blankOpen:
-					targetFocusID = "setup-blank-preview"
-				case cur.GetState() != setupv1.StepState_STEP_STATE_DONE && cur.GetState() != setupv1.StepState_STEP_STATE_GONE && !cur.GetFound().GetDone() && !cur.GetProved():
-					targetFocusID = "setup-reviewed"
-				case cur.GetState() == setupv1.StepState_STEP_STATE_SKIPPED:
-					targetFocusID = "setup-unskip"
-				default:
-					targetFocusID = "setup-finish"
-				}
+				targetID := cur.GetId()
 				if narrowSingle && narrowPane != "detail" {
-					pendingFocusIDRef.Current = targetFocusID
-					setNarrowPane("detail")
+					updateSetupState(func(prev sysSetupState) sysSetupState {
+						prev.selectedID = targetID
+						prev.narrowPane = "detail"
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, setupDetailFocusSentinel, targetID, false)
+						return prev
+					})
 					return
 				}
-				appHandle.SetFocus(targetFocusID)
+				if curSetting != "" && p.app.Client() != nil && (pickLoading || pickOptKey != curSetting) {
+					updateSetupState(func(prev sysSetupState) sysSetupState {
+						prev.selectedID = targetID
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, setupDetailFocusSentinel, targetID, false)
+						return prev
+					})
+					return
+				}
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					prev.selectedID = targetID
+					return prev
+				})
+				appHandle.SetFocus(detailFocusTarget(cur))
 			},
 		}, m.VirtualList(m.VirtualListProps[*setupv1.Step]{
 			ID:         "setup-steps-list",
-			AutoFocus:  !narrowSingle || narrowPane != "detail",
 			Items:      steps,
 			Selected:   &selIdx,
 			ItemHeight: 1,
@@ -1551,7 +7849,27 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			Style:      m.NewStyle().WPct(100).HPct(100),
 			OnSelect: func(_ int, s *setupv1.Step) {
 				blankRequestedRef.Current.Store(false)
-				setSelectedID(s.GetId())
+				sid := s.GetId()
+				clearDetail := sid != curID
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					prev.selectedID = sid
+					if clearDetail && (prev.pendingFocus.id == setupDetailFocusSentinel || strings.HasPrefix(prev.pendingFocus.id, "setup-way-")) {
+						prev.pendingFocus = setupPendingFocus{seq: prev.pendingFocus.seq}
+					}
+					return prev
+				})
+			},
+			OnActivate: func(_ int, s *setupv1.Step) {
+				blankRequestedRef.Current.Store(false)
+				sid := s.GetId()
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					prev.selectedID = sid
+					if narrowSingle {
+						prev.narrowPane = "detail"
+						prev.pendingFocus = applyPendingFocus(prev.pendingFocus, setupDetailFocusSentinel, sid, false)
+					}
+					return prev
+				})
 			},
 			RenderItem: func(s *setupv1.Step, _ int, selected, focused bool) m.Node {
 				mark := "◦"
@@ -1568,10 +7886,14 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				case s.GetNeeded():
 					mark, markCol, neutralMark = "●", th.Warning, false
 				}
-				if selected && neutralMark {
-					markCol = th.FG
-					if focused {
-						markCol = th.FGHighlightStrong
+				if selected {
+					if neutralMark {
+						markCol = th.FG
+						if focused {
+							markCol = th.FGHighlightStrong
+						}
+					} else {
+						markCol = selectedAccentFG(th, markCol, true)
 					}
 				}
 				markStyle := m.NewStyle().W(2).Fixed().FGColor(markCol).NoWrapText()
@@ -1583,17 +7905,29 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 						titleStyle = titleStyle.FGColor(th.FG)
 					}
 				}
-				content := m.HStack(
+				rowParts := []m.Node{
 					m.Text(mark, markStyle),
 					m.Text(state.CleanText(s.GetTitle()), titleStyle),
-				).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter))
+				}
+				if narrowSingle {
+					chevCol := th.FGSecondary
+					if selected && focused {
+						chevCol = th.FGHighlight
+					} else if selected {
+						chevCol = th.FGSecondaryHover
+					}
+					rowParts = append(rowParts, m.Text("›", m.NewStyle().Fixed().NoWrapText().FGColor(chevCol).PadTRBL(0, 0, 0, 1)))
+				}
+				content := m.HStack(rowParts...).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter))
 				return listRowFocus(L, th, selected, focused, rowRightPad, content)
 			},
 		}))
 	}
 
 	footerText := "Waiting for setup plan"
-	if len(steps) > 0 {
+	if offline && len(steps) == 0 {
+		footerText = "Not connected to server."
+	} else if len(steps) > 0 {
 		footerText = fmt.Sprintf("%d/%d done", doneCount, len(steps))
 		if reqUndone > 0 {
 			footerText += fmt.Sprintf(" · %d required", reqUndone)
@@ -1613,20 +7947,52 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		startVariant, startRole = m.ButtonFlat, m.RoleDefault
 	}
 
-	footerActions := m.HStack(
-		uiBtn("setup-start", startLabel, startVariant, startRole, busy, func() {
-			startSetup(started, "")
+	setupControlsDisabled := busy || offline
+	footerActions := wrapActionRow(L,
+		uiBtnLoading("setup-start", startLabel, startVariant, startRole, setupControlsDisabled, setupAction == "start", func() {
+			if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+				return
+			}
+			paneFocusedRef.Current.Store(true)
+			stepsPaneFocusedRef.Current.Store(true)
+			detailFocusedRef.Current.Store(false)
+			startSetup("start", started, "")
 		}),
-		uiBtn("setup-skip-all", "Skip All", m.ButtonText, m.RoleDefault, busy, skipAll),
-	).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems())
+		uiBtnLoading("setup-skip-all", "Skip All", m.ButtonText, m.RoleDefault, setupControlsDisabled, setupAction == "skip-all", func() {
+			if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+				return
+			}
+			paneFocusedRef.Current.Store(true)
+			stepsPaneFocusedRef.Current.Store(true)
+			detailFocusedRef.Current.Store(false)
+			skipAll()
+		}),
+	)
 
 	leftFooter := m.VStack(
 		m.Text(footerText, m.NewStyle().FGColor(th.FGSecondary).Truncate()),
 		footerActions,
 	).Gap(1).Style(m.NewStyle().WPct(100).Fixed().PadTRBL(py, L.PaneX, py, L.PaneX))
 
-	leftCol := m.Box(m.Props{Style: L.listColStyle(th)},
-		paneHeader(L, th, paneTitleText(th, "Setup Steps"), refreshBtn("setup-refresh", "Refresh", reload)),
+	leftCol := m.Box(m.Props{
+		Style: L.listColStyle(th),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			if ev != nil && ev.RelatedTarget == nil && (pendingFocusIDRef.Current == setupDetailFocusSentinel || strings.HasPrefix(pendingFocusIDRef.Current, "setup-way-")) {
+				return
+			}
+			stepsPaneFocusedRef.Current.Store(true)
+			detailFocusedRef.Current.Store(false)
+			if ev != nil && ev.RelatedTarget != nil && (ev.Target == nil || ev.Target.ID() != "setup-steps-list") {
+				clearPendingDetailFocus()
+			}
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				stepsPaneFocusedRef.Current.Store(false)
+			}
+		},
+	},
+		paneHeader(L, th, paneTitleText(th, "Setup Steps"), refreshBtn("setup-refresh", "Refresh", func() { reload(true) })),
 		leftBody,
 		m.Divider(),
 		leftFooter,
@@ -1651,8 +8017,11 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 		rightHeaderTag = statusTag(th, stLabel, stCol)
 	}
+	if offline {
+		rightHeaderTag = statusTag(th, "Disconnected", th.FGSecondary)
+	}
 
-	finishDisabled := busy || plan == nil || hasRequiredUndone
+	finishDisabled := setupControlsDisabled || plan == nil || hasRequiredUndone
 	finishVariant, finishRole := m.ButtonSolid, m.RoleSuccess
 	if finishDisabled {
 		finishVariant, finishRole = m.ButtonFlat, m.RoleDefault
@@ -1666,8 +8035,18 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 	}
 
+	rightPaneW := max(20, effW-L.ListColW)
+	if narrowSingle {
+		rightPaneW = effW
+	}
+	rightContentW := sysEditorialContentW(L, rightPaneW)
+
 	var topRightControls []m.Node
 	var topRightWidths []int
+	finishW := m.StringWidth("Finish") + 4
+	if setupAction == "finish" {
+		finishW += 2
+	}
 	if plan != nil && len(plan.GetWays()) > 0 {
 		activeWay := plan.GetWay()
 		for _, w := range plan.GetWays() {
@@ -1675,126 +8054,177 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			wayTitle := cmp.Or(state.CleanText(w.GetTitle()), humanLabel(wayID))
 			isWay := wayID == activeWay
 			topRightWidths = append(topRightWidths, m.StringWidth(wayTitle)+2)
-			topRightControls = append(topRightControls, segmentedChip("setup-way-"+wayID, wayTitle, m.Color{}, isWay, func() {
+			topRightControls = append(topRightControls, keyedNode("way-"+wayID, segmentedChipLoading("setup-way-"+wayID, wayTitle, m.Color{}, isWay, setupControlsDisabled, setupAction == "way:"+wayID, func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				if p.app.Client() == nil {
+					p.app.Notify("error", "Setup", "Not connected to server.")
+					return
+				}
 				if busy {
 					return
 				}
-				if started {
-					markStep(wayID, setupv1.MarkAction_MARK_ACTION_WAY, "Switched setup mode to "+wayTitle+".")
-				} else {
-					startSetup(false, wayID)
+				if started && isWay && !strings.EqualFold(wayID, "blank") {
+					return
 				}
-			}))
+				paneFocusedRef.Current.Store(true)
+				detailFocusedRef.Current.Store(true)
+				setPendingFocus("setup-way-"+wayID, "")
+				if started {
+					markStep("way:"+wayID, wayID, setupv1.MarkAction_MARK_ACTION_WAY, "Switched setup mode to "+wayTitle+".")
+				} else {
+					startSetup("way:"+wayID, false, wayID)
+				}
+			})))
 		}
-		topRightWidths = append(topRightWidths, 1)
-		topRightControls = append(topRightControls, m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()))
+		withPipeWidths := make([]int, 0, len(topRightWidths)+2)
+		withPipeWidths = append(withPipeWidths, topRightWidths...)
+		withPipeWidths = append(withPipeWidths, 1, finishW)
+		if rightContentW >= 78 || settingsWrapRowLines(withPipeWidths, L.GapInline, rightContentW) <= 1 {
+			topRightWidths = append(topRightWidths, 1)
+			topRightControls = append(topRightControls, m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()).Key("sep"))
+		}
 	}
-	topRightWidths = append(topRightWidths, m.StringWidth("Finish")+4)
-	topRightControls = append(topRightControls, uiBtn("setup-finish", "Finish", finishVariant, finishRole, finishDisabled, func() {
-		markStep("", setupv1.MarkAction_MARK_ACTION_FINISH, "Setup finished.")
-	}))
-
-	rightContentW := max(20, (winW-L.ListColW)-2*L.PaneX)
-	if narrowSingle {
-		rightContentW = max(20, winW-2*L.PaneX)
-	}
+	topRightWidths = append(topRightWidths, finishW)
+	topRightControls = append(topRightControls, keyedNode("finish", uiBtnLoading("setup-finish", "Finish", finishVariant, finishRole, finishDisabled, setupAction == "finish", func() {
+		if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+			return
+		}
+		paneFocusedRef.Current.Store(true)
+		detailFocusedRef.Current.Store(true)
+		markStep("finish", "", setupv1.MarkAction_MARK_ACTION_FINISH, "Setup finished.")
+	})))
 
 	var headerBlock []m.Node
 	headerBlockH := 0
-	if rightContentW < 64 {
-		if stepPos != "" {
-			headerBlock = append(headerBlock, m.Text(stepPos, m.NewStyle().FGColor(th.FGSecondary).Truncate()))
-			headerBlockH++
+	if rightContentW < 78 {
+		if narrowSingle && cur != nil && len(steps) > 0 {
+			headerBlock = append(headerBlock, m.RichText(m.Props{
+				Key:   "step-pos",
+				Style: m.NewStyle().WPct(100).Truncate().PadTRBL(0, 0, 1, 0),
+			},
+				m.S(rightHeaderTitle, m.NewStyle().FGColor(th.FGHighlight).Bold()),
+				m.S(fmt.Sprintf(" · Step %d of %d", selIdx+1, len(steps)), m.NewStyle().FGColor(th.FGSecondary)),
+			))
+			headerBlockH += 2
+		} else if stepPos != "" {
+			headerBlock = append(headerBlock, m.Text(stepPos, m.NewStyle().FGColor(th.FGSecondary).Truncate().PadTRBL(0, 0, 1, 0)).Key("step-pos"))
+			headerBlockH += 2
 		}
-		headerBlock = append(headerBlock, m.HStack(topRightControls...).Gap(0).Style(
-			m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems(),
-		))
-		headerBlockH += settingsWrapRowLines(topRightWidths, L.GapInline, rightContentW)
+		headerBlock = append(headerBlock, keyedNode("controls", wrapActionRow(L, topRightControls...)))
+		topLines := settingsWrapRowLines(topRightWidths, L.GapInline, rightContentW)
+		headerBlockH += topLines + max(0, topLines-1)*L.GapWrapY
 	} else {
+		var stepNode m.Node
+		if narrowSingle && cur != nil && len(steps) > 0 {
+			stepNode = m.RichText(m.Props{
+				Key:   "step-pos",
+				Style: m.NewStyle().Grow(1).MinW(0).Truncate(),
+			},
+				m.S(rightHeaderTitle, m.NewStyle().FGColor(th.FGHighlight).Bold()),
+				m.S(fmt.Sprintf(" · Step %d of %d", selIdx+1, len(steps)), m.NewStyle().FGColor(th.FGSecondary)),
+			)
+		} else {
+			stepNode = m.Text(stepPos, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate()).Key("step-pos")
+		}
 		headerBlock = append(headerBlock, m.HStack(
-			m.Text(stepPos, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate()),
-			m.HStack(topRightControls...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
-		).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter)))
+			stepNode,
+			m.HStack(topRightControls...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()).Key("controls"),
+		).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter)).Key("top-row"))
 		headerBlockH++
 	}
 
-	if loadErr != "" {
+	if offline {
+		offText := "Not connected to server."
+		headerBlock = append(headerBlock, m.Text(offText, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("offline"))
+		headerBlockH += settingsWrappedLines(offText, rightContentW)
+	} else if loadErr != "" {
 		errText := "Failed to load setup plan: " + loadErr
-		headerBlock = append(headerBlock, m.Text(errText, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+		headerBlock = append(headerBlock, m.Text(errText, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("load-err"))
 		headerBlockH += settingsWrappedLines(errText, rightContentW)
 	}
-	if loading && plan == nil {
-		headerBlock = append(headerBlock, m.Spinner(m.SpinnerProps{Label: "Loading setup plan…"}))
+	if setupPending && plan == nil {
+		headerBlock = append(headerBlock, m.Spinner(m.SpinnerProps{Label: "Loading setup plan…"}).Key("loading"))
 		headerBlockH++
 	}
 	if plan != nil && plan.GetSaid() != "" {
 		planSaid := cleanSetupCopy(plan.GetSaid())
-		headerBlock = append(headerBlock, m.Text(planSaid, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+		headerBlock = append(headerBlock, m.Text(planSaid, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("plan-said"))
 		headerBlockH += settingsWrappedLines(planSaid, rightContentW)
-	}
-	var shortAbout m.Node
-	shortAboutLines := 0
-	if cur != nil {
-		about := cleanSetupCopy(cur.GetAbout())
-		aboutLines := settingsWrappedLines(about, rightContentW)
-		if shortH {
-			if about != "" {
-				shortAbout = m.Text(about, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord))
-				shortAboutLines = aboutLines
-			}
-		} else {
-			headerBlock = append(headerBlock, m.Divider())
-			headerBlockH++
-			if about != "" {
-				headerBlock = append(headerBlock, m.Text(about, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)))
-				headerBlockH += aboutLines
-			}
-		}
 	}
 
 	detail := []m.Node{
-		m.VStack(headerBlock...).Gap(0).Style(m.NewStyle().WPct(100)),
+		m.VStack(headerBlock...).Gap(0).Style(m.NewStyle().WPct(100)).Key("setup-hdr"),
 	}
 	estDetailH := 2*py + headerBlockH
-	if shortAbout != nil {
-		detail = append(detail, shortAbout)
-		estDetailH += shortAboutLines
+	if cur != nil {
+		about := cleanSetupCopy(cur.GetAbout())
+		aboutLines := settingsWrappedLines(about, rightContentW)
+		if !shortH {
+			detail = append(detail, m.Divider().Key("setup-div-top"))
+			estDetailH++
+		}
+		if about != "" {
+			detail = append(detail, m.Text(about, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)).Key("setup-about"))
+			estDetailH += aboutLines
+		}
 	}
 
-	availH := max(1, winH-8)
+	availH := max(1, winH-6)
 
 	var blankCard m.Node
 	blankH := 0
 	if blankOpen {
 		var blankItems []m.Node
-		blankApplyBtn := uiBtnLoading("setup-blank-apply", "Apply Blank Slate", m.ButtonSolid, m.RoleWarning, blankLoading || blankApplying || blankResp == nil, blankApplying, applyBlankSlate)
-		blankHideBtn := uiBtn("setup-blank-close", "Hide", m.ButtonFlat, m.RoleDefault, false, func() {
+		blankApplyBtn := keyedNode("apply", uiBtnLoading("setup-blank-apply", "Apply Blank Slate", m.ButtonSolid, m.RoleWarning, offline || blankLoading || blankApplying || blankResp == nil, blankApplying, applyBlankSlate))
+		blankHideBtn := keyedNode("hide", uiBtn("setup-blank-close", "Hide", m.ButtonFlat, m.RoleDefault, false, func() {
+			newBlankSeq := blankSeqRef.Current.Add(1)
+			blankLoadingRef.Current.Store(false)
 			blankRequestedRef.Current.Store(false)
-			setBlankOpen(false)
-		})
+			focusID, focusStepID := setupDetailFocusSentinel, curID
+			if isBlankStepID(curID) {
+				focusID, focusStepID = "setup-blank-preview", ""
+			}
+			updateSetupState(func(prev sysSetupState) sysSetupState {
+				prev.blankSeq = newBlankSeq
+				prev.blankLoading = false
+				prev.blankOpen = false
+				prev.blankRollbackResync = false
+				prev.pendingFocus = applyPendingFocus(prev.pendingFocus, focusID, focusStepID, false)
+				return prev
+			})
+		}))
 		blankHeaderStacked := rightContentW < 60
 		if blankHeaderStacked {
 			blankItems = append(blankItems,
-				m.Text("Blank Slate Preview", m.NewStyle().FGColor(th.FGHighlight).Bold().Truncate()),
-				m.HStack(blankApplyBtn, blankHideBtn).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
+				m.Text("Blank Slate Preview", m.NewStyle().FGColor(th.FGHighlight).Bold().Truncate()).Key("hdr-title"),
+				keyedNode("hdr-acts", wrapActionRow(L, blankApplyBtn, blankHideBtn)),
 			)
 		} else {
 			blankItems = append(blankItems, m.HStack(
-				m.Text("Blank Slate Preview", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
+				m.Text("Blank Slate Preview", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()).Key("hdr-title"),
 				blankApplyBtn,
 				blankHideBtn,
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("hdr"))
 		}
+		blankCardW := max(16, rightContentW-2*L.CardX-2)
+		blankBodyH := 0
 		if blankErr != "" {
-			blankItems = append(blankItems, m.Text("Preview failed: "+blankErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			errMsg := "Preview failed: " + blankErr
+			blankItems = append(blankItems, m.Text(errMsg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("err"))
+			blankBodyH += settingsWrappedLines(errMsg, blankCardW)
 		} else if blankLoading && blankResp == nil {
-			blankItems = append(blankItems, m.Spinner(m.SpinnerProps{Label: "Loading blank slate preview…"}))
+			blankItems = append(blankItems, m.Spinner(m.SpinnerProps{Label: "Loading blank slate preview…"}).Key("loading"))
+			blankBodyH++
 		} else if blankResp != nil {
 			if said := cleanSetupCopy(blankResp.GetSaid()); said != "" {
-				blankItems = append(blankItems, m.Text(said, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+				blankItems = append(blankItems, m.Text(said, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("said"))
+				blankBodyH += settingsWrappedLines(said, blankCardW)
 			}
 			if len(blankResp.GetBlanks()) == 0 {
-				blankItems = append(blankItems, m.Text("No optional features to disable.", m.NewStyle().FGColor(th.FGSecondary)))
+				blankItems = append(blankItems, m.Text("No optional features to disable.", m.NewStyle().FGColor(th.FGSecondary)).Key("empty"))
+				blankBodyH++
 			} else {
 				var rows []m.Node
 				for i, b := range blankResp.GetBlanks() {
@@ -1807,13 +8237,16 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 						statusTag(th, tagLbl, tagCol),
 					).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key(fmt.Sprintf("bl-%d", i)))
 				}
-				blankItems = append(blankItems, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)))
+				blankItems = append(blankItems, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("list"))
+				blankBodyH += len(rows)
 			}
 		}
-		blankH = 5 + len(blankResp.GetBlanks())
+		blankHeaderH := 1
 		if blankHeaderStacked {
-			blankH++
+			blankActLines := settingsWrapRowLines([]int{m.StringWidth("Apply Blank Slate") + 4, m.StringWidth("Hide") + 4}, L.GapInline, blankCardW)
+			blankHeaderH = 1 + blankActLines + max(0, blankActLines-1)*L.GapWrapY
 		}
+		blankH = 2 + blankHeaderH + blankBodyH
 		blankCard = cardBox(L, th, true, blankItems...)
 	}
 
@@ -1821,74 +8254,83 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		stepID := cur.GetId()
 
 		if f := cur.GetFound(); f != nil && (f.GetSaid() != "" || len(f.GetOffers()) > 0) {
-			var insStatus m.Node
 			insStatusLabel := ""
+			var insStatusCol m.Color
 			if f.GetDone() {
 				insStatusLabel = "Ready"
-				insStatus = statusTag(th, insStatusLabel, th.Success)
+				insStatusCol = th.Success
 			} else if f.GetLacks() || cur.GetNeeded() {
 				insStatusLabel = "Needs setup"
-				insStatus = statusTag(th, insStatusLabel, th.Warning)
+				insStatusCol = th.Warning
 			}
 			bodyText, detectedText := splitDetectedLine(cleanSetupCopy(f.GetSaid()), f.GetOffers())
 			rest := strings.TrimPrefix(detectedText, "Detected: ")
 
 			if hasInlinePicker && rest != "" {
-				// Keep inline picker steps quiet and uncluttered with a single Detected status row.
-				statusParts := make([]m.Node, 0, 2)
-				prefixW := m.StringWidth("Detected:") + 1
-				if insStatus != nil {
-					statusParts = append(statusParts, insStatus)
-					prefixW += m.StringWidth(insStatusLabel) + L.GapInline
+				var spans []m.Span
+				fullText := ""
+				if insStatusLabel != "" {
+					spans = append(spans,
+						m.S(insStatusLabel, m.NewStyle().FGColor(insStatusCol).Bold()),
+						m.S(" · ", m.NewStyle().FGColor(th.FGSecondary)),
+					)
+					fullText = insStatusLabel + " · "
 				}
-				statusParts = append(statusParts, m.HStack(
-					m.Text("Detected:", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-					m.Text(rest, m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-				).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignStart)))
-				detLines := settingsWrappedLines(rest, max(1, rightContentW-prefixW))
-				estDetailH += detLines
-				detail = append(detail, m.HStack(statusParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart)))
+				spans = append(spans,
+					m.S("Detected: ", m.NewStyle().FGColor(th.FGSecondary)),
+					m.S(rest, m.NewStyle().FGColor(th.FG)),
+				)
+				fullText += "Detected: " + rest
+				estDetailH += settingsWrappedLines(fullText, rightContentW)
+				detail = append(detail, m.RichText(m.Props{
+					Key:   "setup-found",
+					Style: m.NewStyle().WPct(100).WrapMode(m.WrapWord),
+				}, spans...))
 			} else {
 				var summaryLines []m.Node
 				estInspectH := 0
-				if insStatus != nil || bodyText != "" {
-					var lineParts []m.Node
-					linePrefixW := 0
-					if insStatus != nil {
-						lineParts = append(lineParts, insStatus)
-						linePrefixW += m.StringWidth(insStatusLabel)
+				if insStatusLabel != "" || bodyText != "" {
+					var spans []m.Span
+					fullText := ""
+					if insStatusLabel != "" {
+						spans = append(spans, m.S(insStatusLabel, m.NewStyle().FGColor(insStatusCol).Bold()))
+						fullText = insStatusLabel
 					}
 					if bodyText != "" {
-						if len(lineParts) > 0 {
-							lineParts = append(lineParts, m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
-							linePrefixW += 2*L.GapInline + 1
+						if len(spans) > 0 {
+							spans = append(spans, m.S(" · ", m.NewStyle().FGColor(th.FGSecondary)))
+							fullText += " · "
 						}
-						lineParts = append(lineParts, m.Text(bodyText, m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).WrapMode(m.WrapWord)))
-						estInspectH += settingsWrappedLines(bodyText, max(1, rightContentW-linePrefixW))
-					} else {
-						estInspectH++
+						spans = append(spans, m.S(bodyText, m.NewStyle().FGColor(th.FG)))
+						fullText += bodyText
 					}
-					summaryLines = append(summaryLines, m.HStack(lineParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart)))
+					estInspectH += settingsWrappedLines(fullText, rightContentW)
+					summaryLines = append(summaryLines, m.RichText(m.Props{
+						Style: m.NewStyle().WPct(100).WrapMode(m.WrapWord),
+					}, spans...))
 				}
 				if rest != "" {
-					summaryLines = append(summaryLines, m.HStack(
-						m.Text("Detected:", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-						m.Text(rest, m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					).Gap(1).Style(m.NewStyle().WPct(100).Align(m.AlignStart)))
-					estInspectH += settingsWrappedLines(rest, max(1, rightContentW-m.StringWidth("Detected:")-1))
+					summaryLines = append(summaryLines, m.RichText(m.Props{
+						Style: m.NewStyle().WPct(100).WrapMode(m.WrapWord),
+					},
+						m.S("Detected: ", m.NewStyle().FGColor(th.FGSecondary)),
+						m.S(rest, m.NewStyle().FGColor(th.FG)),
+					))
+					estInspectH += settingsWrappedLines("Detected: "+rest, rightContentW)
 				}
 				if len(summaryLines) > 0 {
+					if len(summaryLines) > 1 {
+						estInspectH += len(summaryLines) - 1
+					}
 					estDetailH += estInspectH
-					detail = append(detail, m.VStack(summaryLines...).Gap(0).Style(m.NewStyle().WPct(100)))
+					detail = append(detail, m.VStack(summaryLines...).Gap(1).Style(m.NewStyle().WPct(100)).Key("setup-found"))
 				}
 			}
 		}
 
-		// Build step action buttons and optional verification card ahead of the inline picker
-		// so pickMaxH can size dynamically from exact remaining viewport height.
 		var actBtns []m.Node
 		var actBtnWidths []int
-		addActBtn := func(lbl string, textVariant, loadingSpin bool, btn m.Node) {
+		addActBtn := func(key, lbl string, textVariant, loadingSpin bool, btn m.Node) {
 			padW := 4
 			if textVariant {
 				padW = 0
@@ -1897,60 +8339,110 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			if loadingSpin {
 				w += 2
 			}
-			actBtns = append(actBtns, btn)
+			actBtns = append(actBtns, keyedNode(key, btn))
 			actBtnWidths = append(actBtnWidths, w)
 		}
 		if stepID == "model" || strings.HasPrefix(cur.GetSlash(), "/provider") {
-			addActBtn("Open Providers", false, false, uiBtn("setup-open-prov", "Open Providers", m.ButtonSolid, m.RolePrimary, false, p.openProviders))
+			addActBtn("setup-open-prov", "Open Providers", false, false, uiBtn("setup-open-prov", "Open Providers", m.ButtonSolid, m.RolePrimary, false, func() {
+				if p.openWorkspace != nil {
+					p.openWorkspace("providers")
+				}
+			}))
 		} else if curSetting != "" || cur.GetArea() != "" {
 			sec, key := cur.GetArea(), curSetting
 			v, r := m.ButtonSolid, m.RolePrimary
 			lbl := "Configure in Settings"
 			isText := false
-			if hasInlinePicker && len(pickOpts) > 0 {
+			if hasInlinePicker && len(curPickOpts) > 0 {
 				v, r = m.ButtonText, m.RoleDefault
 				lbl = "Open in Settings"
 				isText = true
 			}
-			addActBtn(lbl, isText, false, uiBtn("setup-open-settings", lbl, v, r, false, func() {
+			addActBtn("setup-open-settings", lbl, isText, false, uiBtn("setup-open-settings", lbl, v, r, false, func() {
 				if p.openSettings != nil {
 					p.openSettings(sec, key)
 				}
 			}))
 		} else if cur.GetSlash() != "" {
-			cmd := cur.GetSlash()
-			lbl := "Run " + cmd
-			addActBtn(lbl, false, false, uiBtn("setup-run-slash", lbl, m.ButtonSolid, m.RolePrimary, false, func() {
-				p.app.Send(cmd)
-				if p.openChat != nil {
-					p.openChat()
+			cmd := strings.TrimSpace(cur.GetSlash())
+			if act, ok := resolveSlashNavAction(cmd); ok && docNavActionEnabled(act, p) && !(act.kind == "system" && act.target == "setup") {
+				targetAct := act
+				addActBtn("setup-run-slash", targetAct.label, false, false, uiBtn("setup-run-slash", targetAct.label, m.ButtonSolid, m.RolePrimary, false, func() {
+					runDocNavAction(targetAct, p)
+				}))
+			} else {
+				lbl := "Continue in Chat"
+				if fields := strings.Fields(cmd); len(fields) > 0 {
+					cmdName := strings.ToLower(strings.TrimPrefix(fields[0], "/"))
+					if dest, ok := slashNavTable[cmdName]; ok && dest.viewName != "" {
+						lbl = "Start " + dest.viewName + " in Chat"
+					}
 				}
-			}))
+				addActBtn("setup-run-slash", lbl, false, false, uiBtn("setup-run-slash", lbl, m.ButtonSolid, m.RolePrimary, offline, func() {
+					if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+						return
+					}
+					if p.app.Client() == nil {
+						p.app.Notify("error", "Setup", "Not connected to server.")
+						return
+					}
+					p.app.Send(cmd)
+					if p.openChat != nil {
+						p.openChat()
+					}
+				}))
+			}
 		}
 		if isBlankStepID(stepID) && !blankOpen {
-			addActBtn("Preview Blank Slate", false, blankLoading, uiBtnLoading("setup-blank-preview", "Preview Blank Slate", m.ButtonFlat, m.RolePrimary, blankLoading, blankLoading, loadBlankPreview))
+			addActBtn("setup-blank-preview", "Preview Blank Slate", false, blankLoading, uiBtnLoading("setup-blank-preview", "Preview Blank Slate", m.ButtonFlat, m.RolePrimary, offline || blankLoading, blankLoading, func() {
+				paneFocusedRef.Current.Store(true)
+				detailFocusedRef.Current.Store(true)
+				setPendingFocus(setupDetailFocusSentinel, stepID)
+				loadBlankPreview(true)
+			}))
 		}
 		if cur.GetProves() {
-			addActBtn("Verify", true, proving, uiBtnLoading("setup-verify", "Verify", m.ButtonText, m.RoleDefault, proving, proving, func() {
+			addActBtn("setup-verify", "Verify", true, proving, uiBtnLoading("setup-verify", "Verify", m.ButtonText, m.RoleDefault, offline || proving, proving, func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				paneFocusedRef.Current.Store(true)
+				detailFocusedRef.Current.Store(true)
 				proveStep(stepID)
 			}))
 		}
 		stepAlreadyDone := cur.GetProved() || cur.GetFound().GetDone() || cur.GetState() == setupv1.StepState_STEP_STATE_DONE || cur.GetState() == setupv1.StepState_STEP_STATE_GONE
 		if !stepAlreadyDone {
-			addActBtn("Mark Reviewed", true, false, uiBtn("setup-reviewed", "Mark Reviewed", m.ButtonText, m.RoleDefault, busy, func() {
-				markStep(stepID, setupv1.MarkAction_MARK_ACTION_GONE, "Step marked reviewed.")
+			addActBtn("setup-reviewed", "Mark Reviewed", true, setupAction == "reviewed", uiBtnLoading("setup-reviewed", "Mark Reviewed", m.ButtonText, m.RoleDefault, setupControlsDisabled, setupAction == "reviewed", func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				paneFocusedRef.Current.Store(true)
+				detailFocusedRef.Current.Store(true)
+				markStep("reviewed", stepID, setupv1.MarkAction_MARK_ACTION_GONE, "Step marked reviewed.")
 			}))
 		}
 		if cur.GetState() == setupv1.StepState_STEP_STATE_SKIPPED {
-			addActBtn("Unskip", true, false, uiBtn("setup-unskip", "Unskip", m.ButtonText, m.RoleDefault, busy, func() {
-				markStep(stepID, setupv1.MarkAction_MARK_ACTION_UNSKIP, "")
+			addActBtn("setup-unskip", "Unskip", true, setupAction == "unskip", uiBtnLoading("setup-unskip", "Unskip", m.ButtonText, m.RoleDefault, setupControlsDisabled, setupAction == "unskip", func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				paneFocusedRef.Current.Store(true)
+				detailFocusedRef.Current.Store(true)
+				markStep("unskip", stepID, setupv1.MarkAction_MARK_ACTION_UNSKIP, "")
 			}))
 		} else if !stepAlreadyDone {
-			addActBtn("Skip Step", true, false, uiBtn("setup-skip-step", "Skip Step", m.ButtonText, m.RoleDefault, busy, func() {
-				markStep(stepID, setupv1.MarkAction_MARK_ACTION_SKIP, "")
+			addActBtn("setup-skip-step", "Skip Step", true, setupAction == "skip-step", uiBtnLoading("setup-skip-step", "Skip Step", m.ButtonText, m.RoleDefault, setupControlsDisabled, setupAction == "skip-step", func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				paneFocusedRef.Current.Store(true)
+				detailFocusedRef.Current.Store(true)
+				markStep("skip-step", stepID, setupv1.MarkAction_MARK_ACTION_SKIP, "")
 			}))
 		}
-		actBtnLines := settingsWrapRowLines(actBtnWidths, L.GapInline, rightContentW)
+		actGapX := max(L.GapInline, L.GapTextBtn)
+		actBtnLines := settingsWrapRowLines(actBtnWidths, actGapX, rightContentW)
 
 		var proveCard m.Node
 		proveH := 0
@@ -1974,19 +8466,12 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			).Gap(0).Style(m.NewStyle().WPct(100)))
 		}
 
-		// Inline live filterable VirtualList picker when this setup step binds a Config setting (such as language.use).
 		if hasInlinePicker {
 			pq := strings.ToLower(strings.TrimSpace(pickFilter))
-			filteredOpts := make([]*configv1.Option, 0, len(pickOpts))
-			for _, o := range pickOpts {
-				if pq != "" {
-					rawTitle := state.CleanText(o.GetTitle())
-					rawDesc := oneLineSummary(o.GetDescription())
-					safeTitle := safePickerTitle(rawTitle, rawDesc, o.GetValue())
-					hay := strings.ToLower(safeTitle + " " + rawTitle + " " + o.GetValue() + " " + rawDesc + " " + o.GetGroup() + " " + o.GetBadge())
-					if !strings.Contains(hay, pq) {
-						continue
-					}
+			filteredOpts := make([]*configv1.Option, 0, len(curPickOpts))
+			for _, o := range curPickOpts {
+				if !setupPickOptionMatches(o, pq) {
+					continue
 				}
 				filteredOpts = append(filteredOpts, o)
 			}
@@ -2006,21 +8491,32 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 
 			pickTopStacked := rightContentW < 60
 			pickHeaderH := 1
-			if pickTopStacked {
+			if !pickHasErrorOnly && pickTopStacked {
 				pickHeaderH++
 			}
-			if pickNote != "" {
+			if curPickNote != "" {
 				pickHeaderH++
 			}
 			pickListPadTop := 1
-			totalDetailElems := len(detail) + 4 // picker divider + picker + actions divider + action buttons
+			showActDivider := len(actBtns) > 0 && winH > 26
+			totalDetailElems := len(detail) + 2
+			if len(actBtns) > 0 {
+				totalDetailElems++
+				if showActDivider {
+					totalDetailElems++
+				}
+			}
 			if proveCard != nil {
 				totalDetailElems++
 			}
 			if blankCard != nil {
 				totalDetailElems++
 			}
-			nonPickerDetailH := estDetailH + 1 + pickHeaderH + pickListPadTop + 1 + actBtnLines + proveH + blankH + max(0, totalDetailElems-1)*L.GapBlock
+			actDivH := 0
+			if showActDivider {
+				actDivH = 1
+			}
+			nonPickerDetailH := estDetailH + 1 + pickHeaderH + pickListPadTop + actDivH + actBtnLines + max(0, actBtnLines-1)*L.GapWrapY + proveH + blankH + max(0, totalDetailElems-1)*L.GapBlock
 			if availH-nonPickerDetailH < 3 && pickListPadTop > 0 {
 				pickListPadTop = 0
 				nonPickerDetailH--
@@ -2029,11 +8525,11 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			pickListH := min(pickMaxH, len(filteredOpts))
 
 			pickerTitle := fmt.Sprintf("Select %s", curSetting)
-			if len(pickOpts) > 0 {
+			if len(curPickOpts) > 0 {
 				if pq != "" {
-					pickerTitle = fmt.Sprintf("Options (%d of %d)", len(filteredOpts), len(pickOpts))
+					pickerTitle = fmt.Sprintf("Options (%d of %d)", len(filteredOpts), len(curPickOpts))
 				} else {
-					pickerTitle = fmt.Sprintf("Options (%d)", len(pickOpts))
+					pickerTitle = fmt.Sprintf("Options (%d)", len(curPickOpts))
 				}
 			}
 
@@ -2042,6 +8538,7 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				pickFilterBoxStyle = m.NewStyle().WPct(100)
 			}
 			pickFilterNode := m.Box(m.Props{
+				Key:   "setup-pick-filter-wrap",
 				Style: pickFilterBoxStyle,
 				OnFocusCapture: func(*m.FocusEvent) {
 					pickFilterFocusedRef.Current = true
@@ -2057,14 +8554,14 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				Placeholder: "Filter choices…",
 				Rounded:     m.RadiusNone,
 				OnChange: func(v string) {
+					focusPromRef.Current.cancel()
+					pickFilterRef.Current.Store(v)
 					setPickFilter(v)
 					setPickIdx(0)
 				},
 				OnSubmit: func(string) {
 					if len(filteredOpts) > 0 {
 						applyPickOption(curSetting, filteredOpts[effPickIdx])
-					} else if appHandle.SetFocus != nil {
-						appHandle.SetFocus("setup-pick-list-" + curSetting)
 					}
 				},
 				OnKeyDown: func(ev *m.KeyEvent) {
@@ -2097,13 +8594,12 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 							setPickIdx(max(0, effPickIdx-max(1, pickListH)))
 						}
 					case m.KeyEscape:
-						ev.StopPropagation()
-						ev.PreventDefault()
 						if pickFilter != "" {
+							ev.StopPropagation()
+							ev.PreventDefault()
+							pickFilterRef.Current.Store("")
 							setPickFilter("")
 							setPickIdx(0)
-						} else if appHandle.SetFocus != nil {
-							appHandle.SetFocus("setup-pick-list-" + curSetting)
 						}
 					}
 				},
@@ -2111,56 +8607,69 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			}))
 			var pickActionNodes []m.Node
 			if pickFilter != "" {
-				pickActionNodes = append(pickActionNodes, uiBtn("setup-pick-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
+				pickActionNodes = append(pickActionNodes, keyedNode("clear", uiBtn("setup-pick-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
+					pickFilterRef.Current.Store("")
 					setPickFilter("")
 					setPickIdx(0)
-				}))
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus("setup-pick-filter")
+					}
+				})))
 			}
 			pickApplyVariant, pickApplyRole := m.ButtonFlat, m.RoleDefault
 			if pickFilterFocused || pickListFocused {
 				pickApplyVariant, pickApplyRole = m.ButtonSolid, m.RolePrimary
 			}
-			pickActionNodes = append(pickActionNodes, uiBtnLoading(
+			pickActionNodes = append(pickActionNodes, keyedNode("apply", uiBtnLoading(
 				"setup-pick-apply",
 				"Apply",
 				pickApplyVariant,
 				pickApplyRole,
-				selectedOpt == nil || selectedOpt.GetUnavailable() || pickSaving,
+				offline || selectedOpt == nil || selectedOpt.GetUnavailable() || pickSaving,
 				pickSaving,
-				func() { applyPickOption(curSetting, selectedOpt) },
-			))
+				func() {
+					if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+						return
+					}
+					paneFocusedRef.Current.Store(true)
+					detailFocusedRef.Current.Store(true)
+					applyPickOption(curSetting, selectedOpt)
+				},
+			)))
 
 			var pickChildren []m.Node
-			if pickTopStacked {
+			if pickHasErrorOnly {
+				pickChildren = append(pickChildren, m.Box(m.Props{Key: "setup-pick-hdr", Style: m.NewStyle().WPct(100)}, microLabel(th, pickerTitle)))
+			} else if pickTopStacked {
 				pickChildren = append(pickChildren,
 					m.HStack(
-						m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()}, microLabel(th, pickerTitle)),
-						m.HStack(pickActionNodes...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
-					).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
+						m.Box(m.Props{Key: "title", Style: m.NewStyle().Grow(1).MinW(0).Clip()}, microLabel(th, pickerTitle)),
+						m.HStack(pickActionNodes...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()).Key("acts"),
+					).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("setup-pick-hdr"),
 					pickFilterNode,
 				)
 			} else {
 				pickTopItems := append([]m.Node{
-					m.Box(m.Props{Style: m.NewStyle().Fixed()}, microLabel(th, pickerTitle)),
+					m.Box(m.Props{Key: "title", Style: m.NewStyle().Fixed()}, microLabel(th, pickerTitle)),
 					pickFilterNode,
 				}, pickActionNodes...)
-				pickChildren = append(pickChildren, m.HStack(pickTopItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+				pickChildren = append(pickChildren, m.HStack(pickTopItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("setup-pick-hdr"))
 			}
-			if pickNote != "" {
-				pickChildren = append(pickChildren, m.Text(pickNote, m.NewStyle().FGColor(th.FGSecondary).Truncate()))
+			if curPickNote != "" {
+				pickChildren = append(pickChildren, m.Text(curPickNote, m.NewStyle().FGColor(th.FGSecondary).Truncate()).Key("setup-pick-note"))
 			}
 
 			pickBodyH := pickListH + pickListPadTop
 			switch {
-			case pickLoading && len(pickOpts) == 0:
-				pickChildren = append(pickChildren, m.Spinner(m.SpinnerProps{Label: "Loading options…"}))
+			case pickLoading && len(curPickOpts) == 0:
+				pickChildren = append(pickChildren, m.Spinner(m.SpinnerProps{Label: "Loading options…"}).Key("setup-pick-body"))
 				pickBodyH = 1
-			case pickErr != "" && len(pickOpts) == 0:
-				errText := "Could not load options: " + pickErr
-				pickChildren = append(pickChildren, m.Text(errText, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			case curPickErr != "" && len(curPickOpts) == 0:
+				errText := "Could not load options: " + curPickErr
+				pickChildren = append(pickChildren, m.Text(errText, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("setup-pick-body"))
 				pickBodyH = settingsWrappedLines(errText, rightContentW)
 			case len(filteredOpts) == 0:
-				pickChildren = append(pickChildren, m.Text("No choices match your filter.", m.NewStyle().FGColor(th.FGSecondary)))
+				pickChildren = append(pickChildren, m.Text("No choices match your filter.", m.NewStyle().FGColor(th.FGSecondary)).Key("setup-pick-empty"))
 				pickBodyH = 1
 			default:
 				pickScrolls := len(filteredOpts) > pickListH
@@ -2171,7 +8680,7 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				titleColW := 0
 				for _, o := range filteredOpts {
 					rawTitle := state.CleanText(o.GetTitle())
-					rawDesc := oneLineSummary(o.GetDescription())
+					rawDesc := oneLineSummary(rewriteSlashFindingText(o.GetDescription(), nil))
 					t := safePickerTitle(rawTitle, rawDesc, o.GetValue())
 					if w := m.StringWidth(t); w > titleColW {
 						titleColW = w
@@ -2182,9 +8691,18 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				titleColW = min(maxTitleW, max(12, titleColW))
 				settingKey := curSetting
 				pickChildren = append(pickChildren, m.Box(m.Props{
-					Style:          m.NewStyle().WPct(100).H(pickListH+pickListPadTop).Fixed().PadTRBL(pickListPadTop, 0, 0, 0),
-					OnFocusCapture: func(*m.FocusEvent) { setPickListFocused(true) },
-					OnBlurCapture:  func(*m.FocusEvent) { setPickListFocused(false) },
+					Key:   "setup-pick-list-wrap",
+					Style: m.NewStyle().WPct(100).H(pickListH+pickListPadTop).Fixed().PadTRBL(pickListPadTop, 0, 0, 0),
+					OnFocusCapture: func(*m.FocusEvent) {
+						pickListFocusedRef.Current = true
+						setPickListFocused(true)
+					},
+					OnBlurCapture: func(*m.FocusEvent) {
+						if !anyUIModalOpen() {
+							pickListFocusedRef.Current = false
+							setPickListFocused(false)
+						}
+					},
 				}, m.VirtualList(m.VirtualListProps[*configv1.Option]{
 					ID:         "setup-pick-list-" + settingKey,
 					Items:      filteredOpts,
@@ -2195,11 +8713,16 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 					OnSelect:   func(i int, _ *configv1.Option) { setPickIdx(i) },
 					OnActivate: func(i int, o *configv1.Option) {
 						setPickIdx(i)
+						if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+							return
+						}
+						paneFocusedRef.Current.Store(true)
+						detailFocusedRef.Current.Store(true)
 						applyPickOption(settingKey, o)
 					},
 					RenderItem: func(o *configv1.Option, _ int, selected, focused bool) m.Node {
 						rawTitle := state.CleanText(o.GetTitle())
-						rawDesc := oneLineSummary(o.GetDescription())
+						rawDesc := oneLineSummary(rewriteSlashFindingText(o.GetDescription(), nil))
 						title := safePickerTitle(rawTitle, rawDesc, o.GetValue())
 						var metaParts []string
 						if o.GetValue() != "" && !strings.EqualFold(o.GetValue(), title) {
@@ -2226,6 +8749,7 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 								metaSt = metaSt.FGColor(th.FGHighlight)
 							} else {
 								titleSt = titleSt.FGColor(th.FG)
+								metaSt = metaSt.FGColor(th.FGSecondaryHover)
 							}
 						}
 						rowParts := []m.Node{
@@ -2237,7 +8761,7 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 							rowParts = append(rowParts, m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}))
 						}
 						if o.GetCurrent() {
-							curCol := th.Success
+							curCol := selectedAccentFG(th, th.Success, selected)
 							if selected && pickerActive {
 								curCol = th.FGHighlightStrong
 							}
@@ -2246,3419 +8770,1286 @@ var sysSetupComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 						content := m.HStack(rowParts...).Gap(L.GapCol).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter))
 						return listRowFocusPad(L, th, selected, pickerActive, 0, pickRowRightPad, content)
 					},
-				})))
+				}).Key("setup-pick-list-"+settingKey+"\x00"+pq)))
 			}
 			estDetailH += 1 + pickHeaderH + pickBodyH
-			detail = append(detail, m.Divider(), m.VStack(pickChildren...).Gap(0).Style(m.NewStyle().WPct(100)))
+			detail = append(detail, m.Divider().Key("setup-pick-div"), m.VStack(pickChildren...).Gap(0).Style(m.NewStyle().WPct(100)).Key("setup-pick"))
 		}
 
 		if len(actBtns) > 0 {
-			estDetailH += 1 + actBtnLines
-			detail = append(detail, m.Divider(), m.HStack(actBtns...).Gap(0).Style(m.NewStyle().WPct(100).GapXY(L.GapInline, 0).WrapItems()))
+			actRow := m.HStack(actBtns...).Gap(0).Style(
+				m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(actGapX, L.GapWrapY).WrapItems(),
+			).Key("setup-act")
+			estDetailH += actBtnLines + max(0, actBtnLines-1)*L.GapWrapY
+			if winH > 26 {
+				estDetailH++
+				detail = append(detail, m.Divider().Key("setup-act-div"), actRow)
+			} else {
+				detail = append(detail, actRow)
+			}
 		}
 
 		if proveCard != nil {
 			estDetailH += proveH
-			detail = append(detail, proveCard)
+			detail = append(detail, keyedNode("setup-prove", proveCard))
 		}
 	}
 
 	if blankCard != nil {
 		estDetailH += blankH
-		detail = append(detail, blankCard)
+		detail = append(detail, keyedNode("setup-blank", blankCard))
 	}
 
 	estDetailH += max(0, len(detail)-1) * L.GapBlock
 	setupDetailScrolls := estDetailH > availH
 
 	detailScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "setup-detail-scroll",
+		ID:        focusableID("setup-detail-scroll", setupDetailScrolls),
 		Focusable: setupDetailScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-	}, m.VStack(detail...).Gap(L.GapBlock).Style(cardScrollPad(L, setupDetailScrolls)))
+		Style:     m.NewStyle().WPct(100).MaxW(L.MaxFormW).Grow(1).MinH(0).Basis(m.Cells(0)),
+	}, m.VStack(detail...).Gap(L.GapBlock).Style(sysEditorialPad(L, setupDetailScrolls))).Key("setup-detail-scroll-" + curID)
+
+	detailScrollID := ""
+	detailScrollActive := false
+	if !narrowSingle || narrowPane == "detail" {
+		detailScrollID = "setup-detail-scroll"
+		detailScrollActive = setupDetailScrolls
+	}
+	detailScrollRescue := useSysScrollFocusRescue(c, detailScrollID, detailScrollActive, func() string {
+		target := detailFocusTarget(cur)
+		if target == "setup-pane-detail" || target == "setup-steps-list" || target == "setup-refresh" {
+			detailFocusedRef.Current.Store(false)
+		}
+		return target
+	})
 
 	if narrowSingle {
 		switcher := m.HStack(
 			segmentedChip("setup-pane-steps", "Setup Steps", m.Color{}, narrowPane != "detail", func() {
-				pendingFocusIDRef.Current = "setup-steps-list"
-				setNarrowPane("steps")
+				if narrowPane != "detail" {
+					if appHandle.SetFocus != nil && len(steps) > 0 {
+						appHandle.SetFocus("setup-steps-list")
+					}
+					return
+				}
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					prev.narrowPane = "steps"
+					prev.pendingFocus = applyPendingFocus(prev.pendingFocus, "setup-steps-list", "", false)
+					return prev
+				})
 			}),
 			segmentedChip("setup-pane-detail", "Step Details", m.Color{}, narrowPane == "detail", func() {
-				setNarrowPane("detail")
+				if narrowPane == "detail" {
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus(detailFocusTarget(cur))
+					}
+					return
+				}
+				targetID := curID
+				updateSetupState(func(prev sysSetupState) sysSetupState {
+					prev.narrowPane = "detail"
+					prev.pendingFocus = applyPendingFocus(prev.pendingFocus, setupDetailFocusSentinel, targetID, false)
+					return prev
+				})
 			}),
 		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).MinW(0).Clip())
 		if narrowPane == "detail" {
 			return m.Box(m.Props{
 				Style: m.NewStyle().WPct(100).HPct(100).Col().Clip(),
-				OnKeyDownCapture: func(ev *m.KeyEvent) {
-					if anyUIModalOpen() || ev.Key != m.KeyEscape || ev.Mod != m.ModNone {
-						return
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					detailScrollRescue.onFocusCapture(ev)
+					paneFocusedRef.Current.Store(true)
+					focusPromRef.Current.onFocusCapture(ev)
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					detailScrollRescue.onBlurCapture(ev)
+					focusPromRef.Current.onBlurOutside(ev)
+					if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+						paneFocusedRef.Current.Store(false)
+						detailFocusedRef.Current.Store(false)
+						if ev != nil && ev.RelatedTarget != nil && pendingFocusIDRef.Current != "" {
+							setPendingFocus("", "")
+						}
 					}
-					if pickFilterFocusedRef.Current && pickFilter != "" {
-						return
-					}
-					ev.StopPropagation()
-					ev.PreventDefault()
-					pendingFocusIDRef.Current = "setup-steps-list"
-					setNarrowPane("steps")
 				},
 			},
 				paneHeader(L, th, switcher, rightHeaderTag),
-				detailScroll,
+				m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).Col(),
+					OnFocusCapture: func(*m.FocusEvent) {
+						detailFocusedRef.Current.Store(true)
+						stepsPaneFocusedRef.Current.Store(false)
+					},
+					OnBlurCapture: func(ev *m.FocusEvent) {
+						if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+							detailFocusedRef.Current.Store(false)
+							if ev != nil && ev.RelatedTarget != nil && pendingFocusIDRef.Current != "" {
+								clearPendingDetailFocus()
+							}
+						}
+					},
+				}, detailScroll),
 			)
 		}
-		return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col().Clip()},
-			paneHeader(L, th, switcher, refreshBtn("setup-refresh", "Refresh", reload)),
-			leftBody,
-			m.Divider(),
-			leftFooter,
+		var narrowStepsHdrRight m.Node = refreshBtn("setup-refresh", "Refresh", func() { reload(true) })
+		if offline {
+			narrowStepsHdrRight = m.HStack(
+				statusTag(th, "Disconnected", th.FGSecondary),
+				m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()),
+				refreshBtn("setup-refresh", "Refresh", func() { reload(true) }),
+			).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+		}
+		return m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).HPct(100).Col().Clip(),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				paneFocusedRef.Current.Store(true)
+				focusPromRef.Current.onFocusCapture(ev)
+				stepsPaneFocusedRef.Current.Store(true)
+				detailFocusedRef.Current.Store(false)
+				id := ""
+				if ev != nil && ev.Target != nil {
+					id = ev.Target.ID()
+				}
+				if ev != nil && ev.RelatedTarget != nil && id != "setup-steps-list" && id != "setup-pane-detail" {
+					clearPendingDetailFocus()
+				}
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				focusPromRef.Current.onBlurOutside(ev)
+				if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					paneFocusedRef.Current.Store(false)
+					stepsPaneFocusedRef.Current.Store(false)
+					if ev != nil && ev.RelatedTarget != nil && pendingFocusIDRef.Current != "" {
+						setPendingFocus("", "")
+					}
+				}
+			},
+		},
+			paneHeader(L, th, switcher, narrowStepsHdrRight),
+			m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).Col(),
+			},
+				leftBody,
+				m.Divider(),
+				leftFooter,
+			),
 		)
 	}
 
-	rightCol := m.Box(m.Props{Style: m.NewStyle().Flex(1).MinW(0).HPct(100).Col()},
+	rightCol := m.Box(m.Props{
+		Style: m.NewStyle().Flex(1).MinW(0).HPct(100).Col(),
+		OnFocusCapture: func(*m.FocusEvent) {
+			detailFocusedRef.Current.Store(true)
+			stepsPaneFocusedRef.Current.Store(false)
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				detailFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil && pendingFocusIDRef.Current != "" {
+					clearPendingDetailFocus()
+				}
+			}
+		},
+		OnKeyDownCapture: func(ev *m.KeyEvent) {
+			if anyUIModalOpen() || ev.Key != m.KeyEscape || ev.Mod != m.ModNone {
+				return
+			}
+			if pickFilterFocusedRef.Current && pickFilter != "" {
+				return
+			}
+			ev.StopPropagation()
+			ev.PreventDefault()
+			clearPendingDetailFocus()
+			if len(steps) > 0 && appHandle.SetFocus != nil {
+				appHandle.SetFocus("setup-steps-list")
+			}
+		},
+	},
 		paneHeader(L, th, paneTitleText(th, rightHeaderTitle), rightHeaderTag),
 		detailScroll,
 	)
 
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Row()},
+	return m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).Row(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			detailScrollRescue.onFocusCapture(ev)
+			paneFocusedRef.Current.Store(true)
+			focusPromRef.Current.onFocusCapture(ev)
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			detailScrollRescue.onBlurCapture(ev)
+			focusPromRef.Current.onBlurOutside(ev)
+			if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				paneFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil && pendingFocusIDRef.Current != "" {
+					setPendingFocus("", "")
+				}
+			}
+		},
+	},
 		leftCol,
 		rightCol,
 	)
 })
 
-// 2. Security, Approvals, Emergency Stop, Vault & Secrets
-var sysSecurityComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
+// 2. Status (StatusService: Report)
+var sysStatusComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
 	appHandle := m.UseApp(c)
+	uiModalOpen := useAnyUIModalOpen(c)
+	profileSwitchSeq := useSysProfileSwitchSeq(c, p.app)
+	rollbackSeq := useSysSwitchRollbackSeq(c, p.app)
 	L := p.layout
 
-	activeSess := m.UseStore(c, p.app.Active)
-	sessionID := activeSess.ID
-
-	// Emergency stop state (PauseService).
-	pauseResp, setPauseResp := m.UseState(c, (*pausev1.GetResponse)(nil))
-	pauseReason, setPauseReason := m.UseState(c, "")
-	pauseBusy, setPauseBusy := m.UseState(c, false)
-	pauseErr, setPauseErr := m.UseState(c, "")
-
-	// Approvals state (ApprovalsService).
-	apprResp, setApprResp := m.UseState(c, (*approvalsv1.ListResponse)(nil))
-	profileApprMode, setProfileApprMode := m.UseState(c, "")
-	apprLoading, setApprLoading := m.UseState(c, false)
-	apprErr, setApprErr := m.UseState(c, "")
-	apprBusy, setApprBusy := m.UseState(c, false)
-	newRule, setNewRule := m.UseState(c, "")
-
-	// Security audit state (SecurityService).
-	secReport, setSecReport := m.UseState(c, (*securityv1.Report)(nil))
-	secLoading, setSecLoading := m.UseState(c, false)
-	secScanning, setSecScanning := m.UseState(c, false)
-	secBusy, setSecBusy := m.UseState(c, false)
-	secErr, setSecErr := m.UseState(c, "")
-	showDismissed, setShowDismissed := m.UseState(c, false)
-
-	// Vault & Secrets state (VaultService, SecretService).
-	vaultResp, setVaultResp := m.UseState(c, (*vaultv1.ListResponse)(nil))
-	vaultErr, setVaultErr := m.UseState(c, "")
-	vaultBusy, setVaultBusy := m.UseState(c, false)
-	unlockSourceName, setUnlockSourceName := m.UseState(c, "")
-	unlockSourceLabel, setUnlockSourceLabel := m.UseState(c, "")
-	unlockPassBuf, setUnlockPassBuf := m.UseState(c, "")
-	secretsResp, setSecretsResp := m.UseState(c, (*secretsv1.SourcesResponse)(nil))
-	secretsErr, setSecretsErr := m.UseState(c, "")
-	secretsBusy, setSecretsBusy := m.UseState(c, false)
-	narrowPane, setNarrowPane := m.UseState(c, "controls")
-	pendingFocusIDRef := m.UseRef(c, "")
-
-	narrow := win.W > 0 && win.W < secNarrowBreakpoint
-	secWinH := win.H
-	if secWinH <= 0 {
-		secWinH = 28
-	}
-	narrowSingle := narrow && secWinH <= 34
-	compactAppr := secWinH <= 26
-
-	m.UseKey(c, func(ev *m.KeyEvent) {
-		if unlockSourceName != "" || anyUIModalOpen() || apprResp == nil || (narrowSingle && narrowPane == "audit") {
-			return
-		}
-		if !ev.PropagationStopped() && !ev.DefaultPrevented() && ev.Key == m.KeyRune && ev.Rune == '/' && ev.Mod == m.ModNone {
-			ev.StopPropagation()
-			ev.PreventDefault()
-			if appHandle.SetFocus != nil {
-				appHandle.SetFocus("sec-allow-input")
-			}
-		}
-	})
-
-	// Resolve deferred focus targets after switching narrow Security back to controls.
-	m.UseEffect(c, func() m.Cleanup {
-		target := pendingFocusIDRef.Current
-		if target == "" || appHandle.SetFocus == nil {
-			return nil
-		}
-		if narrowSingle && narrowPane == "audit" {
-			return nil
-		}
-		pendingFocusIDRef.Current = ""
-		appHandle.SetFocus(target)
-		return nil
-	}, narrowSingle, narrowPane)
-
-	loadPause := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setPauseErr("")
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 10*time.Second)
-			defer cancel()
-			r, err := pausev1connect.NewPauseServiceClient(cli.Conn()).Get(ctx, &pausev1.GetRequest{})
-			if err != nil {
-				setPauseErr(state.ErrorMessage(err))
-				return
-			}
-			setPauseResp(r)
-		}()
+	type sysStatusState struct {
+		gen            uint64
+		seq            uint64
+		report         *statusv1.ReportResponse
+		loading        bool
+		loaded         bool
+		rollbackResync bool
+		err            string
+		pendingFocus   string
 	}
 
-	loadApprovals := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setApprLoading(true)
-		setApprErr("")
-		sid := sessionID
-		go func() {
-			defer setApprLoading(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			svc := approvalsv1connect.NewApprovalsServiceClient(cli.Conn())
-			r, err := svc.List(ctx, &approvalsv1.ListRequest{Session: sid})
-			if err != nil {
-				setApprErr(state.ErrorMessage(err))
-				return
-			}
-			setApprResp(r)
-			if r == nil {
-				return
-			}
-			// Query profile-level mode separately when the active session has its own skip or mode override
-			// so the profile Mode chips never snap to the session override.
-			if sid != "" && (r.GetSkipped() || r.GetSessionMode() != "" || r.GetWinning() != "") {
-				if pr, perr := svc.List(ctx, &approvalsv1.ListRequest{}); perr == nil && pr != nil {
-					setProfileApprMode(pr.GetEffectiveMode())
-					return
-				}
-			}
-			setProfileApprMode(r.GetEffectiveMode())
-		}()
+	statState, updateStatState := m.UseUpdater(c, sysStatusState{})
+	statusRep := statState.report
+	statLoading := statState.loading
+	statLoaded := statState.loaded
+	statRollbackResync := statState.rollbackResync
+	statErr := statState.err
+	pendingFocus := statState.pendingFocus
+	pendingFocusRef := m.UseRef(c, "")
+	pendingFocusRef.Current = pendingFocus
+	setPendingFocus := func(id string) {
+		updateStatState(func(prev sysStatusState) sysStatusState {
+			prev.pendingFocus = id
+			return prev
+		})
 	}
 
-	loadAuditReport := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setSecLoading(true)
-		setSecErr("")
-		go func() {
-			defer setSecLoading(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := securityv1connect.NewSecurityServiceClient(cli.Conn()).Report(ctx, &securityv1.ReportRequest{})
-			if err != nil {
-				setSecErr(state.ErrorMessage(err))
-				return
-			}
-			if r != nil {
-				setSecReport(r.GetReport())
-			}
-		}()
-	}
-
-	loadVaultAndSecrets := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setVaultErr("")
-		setSecretsErr("")
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			vr, verr := vaultv1connect.NewVaultServiceClient(cli.Conn()).List(ctx, &vaultv1.ListRequest{})
-			if verr != nil {
-				setVaultErr(state.ErrorMessage(verr))
-			} else {
-				setVaultResp(vr)
-			}
-		}()
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			sr, serr := secretsv1connect.NewSecretServiceClient(cli.Conn()).Sources(ctx, &secretsv1.SourcesRequest{})
-			if serr != nil {
-				setSecretsErr(state.ErrorMessage(serr))
-			} else {
-				setSecretsResp(sr)
-			}
-		}()
-	}
-
-	reloadLeft := func() {
-		loadPause()
-		loadApprovals()
-	}
-	reloadRight := func() {
-		loadAuditReport()
-		loadVaultAndSecrets()
-	}
+	genRef := m.UseRef(c, &atomic.Uint64{})
+	seqRef := m.UseRef(c, &atomic.Uint64{})
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	focusPromRef := m.UseRef(c, &sysFocusPromoter{})
+	clickGuard := useSysClickFocusGuard(c)
+	prevProfileRef := m.UseRef(c, p.profile)
+	prevProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLinkRevRef := m.UseRef(c, p.linkRev)
+	prevLayoutProfileRef := m.UseRef(c, p.profile)
+	prevLayoutProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLayoutLinkRevRef := m.UseRef(c, p.linkRev)
+	linkWasFocusedRef := m.UseRef(c, false)
 
 	m.UseEffect(c, func() m.Cleanup {
-		reloadLeft()
-		reloadRight()
-		return nil
-	}, p.linkRev, p.profile, sessionID)
-
-	m.UseEffect(c, func() m.Cleanup {
-		if appHandle.SetFocus != nil {
-			if narrowSingle {
-				appHandle.SetFocus("sec-pane-controls")
-			} else {
-				appHandle.SetFocus("sec-scan-btn")
-			}
+		if p.onSubContext != nil {
+			p.onSubContext("")
 		}
-		return nil
+		return func() {
+			genRef.Current.Add(1)
+			seqRef.Current.Add(1)
+		}
 	}, m.OnMount)
 
-	doPause := func(everything bool) {
-		cli := p.app.Client()
-		if cli == nil || pauseBusy {
-			return
-		}
-		reason := strings.TrimSpace(pauseReason)
-		setPauseBusy(true)
-		go func() {
-			defer setPauseBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := pausev1connect.NewPauseServiceClient(cli.Conn()).Pause(ctx, &pausev1.PauseRequest{
-				Everything: everything,
-				Reason:     reason,
-			})
-			if err != nil {
-				p.app.Notify("error", "Emergency Stop", state.ErrorMessage(err))
-				return
-			}
-			setPauseReason("")
-			note := "Paused."
-			if r != nil && r.GetSaid() != "" {
-				note = state.CleanText(r.GetSaid())
-			}
-			p.app.Notify("warning", "Emergency Stop", note)
-			loadPause()
-		}()
-	}
+	offline := p.app.Client() == nil
+	scopePendingReset := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq || prevLinkRevRef.Current != p.linkRev
 
-	doUnpauseReq := func(req *pausev1.UnpauseRequest) {
+	loadStatus := func(notifyOffline bool) {
+		reqSwitchSeq := profileSwitchSeq
 		cli := p.app.Client()
-		if cli == nil || pauseBusy {
-			return
-		}
-		setPauseBusy(true)
-		go func() {
-			defer setPauseBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := pausev1connect.NewPauseServiceClient(cli.Conn()).Unpause(ctx, req)
-			if err != nil {
-				p.app.Notify("error", "Emergency Stop", state.ErrorMessage(err))
-				return
-			}
-			note := "Resumed."
-			if r != nil && r.GetSaid() != "" {
-				note = state.CleanText(r.GetSaid())
-			}
-			p.app.Notify("success", "Emergency Stop", note)
-			loadPause()
-		}()
-	}
-
-	moveVaultKey := func(dest string) {
-		cli := p.app.Client()
-		if cli == nil || vaultBusy || dest == "" {
-			return
-		}
-		setVaultBusy(true)
-		go func() {
-			defer setVaultBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-			defer cancel()
-			r, err := vaultv1connect.NewVaultServiceClient(cli.Conn()).MoveKey(ctx, &vaultv1.MoveKeyRequest{To: dest})
-			if err != nil {
-				p.app.Notify("error", "Vault Key", state.ErrorMessage(err))
-				return
-			}
-			note := "Moved vault key to " + humanLabel(dest) + "."
-			if r != nil && r.GetNote() != "" {
-				note = state.CleanText(r.GetNote())
-			}
-			p.app.Notify("success", "Vault Key", note)
-			loadVaultAndSecrets()
-		}()
-	}
-
-	removeVaultItem := func(handle, label string) {
-		cli := p.app.Client()
-		if cli == nil || vaultBusy || handle == "" {
-			return
-		}
-		setVaultBusy(true)
-		go func() {
-			defer setVaultBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := vaultv1connect.NewVaultServiceClient(cli.Conn()).Remove(ctx, &vaultv1.RemoveRequest{Handle: handle})
-			if err != nil {
-				p.app.Notify("error", "Vault", state.ErrorMessage(err))
-				return
-			}
-			note := "Removed " + cmp.Or(label, handle) + "."
-			if r != nil && r.GetNote() != "" {
-				note = state.CleanText(r.GetNote())
-			}
-			p.app.Notify("info", "Vault", note)
-			loadVaultAndSecrets()
-		}()
-	}
-
-	setProfileMode := func(mode string) {
-		cli := p.app.Client()
-		if cli == nil || apprBusy {
-			return
-		}
-		setApprBusy(true)
-		go func() {
-			defer setApprBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := approvalsv1connect.NewApprovalsServiceClient(cli.Conn()).Mode(ctx, &approvalsv1.ModeRequest{Mode: mode})
-			if err != nil {
-				p.app.Notify("error", "Approvals", state.ErrorMessage(err))
-				return
-			}
-			note := "Updated approval mode."
-			if r != nil && r.GetNote() != "" {
-				note = state.CleanText(r.GetNote())
-			}
-			p.app.Notify("success", "Approvals", note)
-			loadApprovals()
-		}()
-	}
-
-	toggleSessionSkip := func(on bool) {
-		cli := p.app.Client()
-		if cli == nil || apprBusy || sessionID == "" {
-			return
-		}
-		sid := sessionID
-		setApprBusy(true)
-		go func() {
-			defer setApprBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := approvalsv1connect.NewApprovalsServiceClient(cli.Conn()).Skip(ctx, &approvalsv1.SkipRequest{
-				Session: sid,
-				On:      on,
-			})
-			if err != nil {
-				p.app.Notify("error", "Session Skip", state.ErrorMessage(err))
-				return
-			}
-			note := "Updated session skip."
-			if r != nil && r.GetNote() != "" {
-				note = state.CleanText(r.GetNote())
-			}
-			p.app.Notify("info", "Approvals", note)
-			loadApprovals()
-		}()
-	}
-
-	addAllowRule := func(raw string) {
-		pat := strings.TrimSpace(raw)
-		cli := p.app.Client()
-		if cli == nil || apprBusy || pat == "" {
-			return
-		}
-		setApprBusy(true)
-		go func() {
-			defer setApprBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			if _, err := approvalsv1connect.NewApprovalsServiceClient(cli.Conn()).Allow(ctx, &approvalsv1.AllowRequest{
-				Patterns: []string{pat},
-			}); err != nil {
-				p.app.Notify("error", "Allowlist", state.ErrorMessage(err))
-				return
-			}
-			setNewRule("")
-			p.app.Notify("success", "Allowlist", "Added "+pat+".")
-			loadApprovals()
-		}()
-	}
-
-	removeAllowRule := func(pat string) {
-		cli := p.app.Client()
-		if cli == nil || apprBusy || pat == "" {
-			return
-		}
-		setApprBusy(true)
-		go func() {
-			defer setApprBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			if _, err := approvalsv1connect.NewApprovalsServiceClient(cli.Conn()).Disallow(ctx, &approvalsv1.DisallowRequest{
-				Patterns: []string{pat},
-			}); err != nil {
-				p.app.Notify("error", "Allowlist", state.ErrorMessage(err))
-				return
-			}
-			p.app.Notify("info", "Allowlist", "Removed "+pat+".")
-			loadApprovals()
-		}()
-	}
-
-	runSecurityScan := func() {
-		cli := p.app.Client()
-		if cli == nil || secScanning {
-			return
-		}
-		setSecScanning(true)
-		setSecErr("")
-		go func() {
-			defer setSecScanning(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 45*time.Second)
-			defer cancel()
-			r, err := securityv1connect.NewSecurityServiceClient(cli.Conn()).Audit(ctx, &securityv1.AuditRequest{})
-			if err != nil {
-				setSecErr(state.ErrorMessage(err))
-				p.app.Notify("error", "Security Audit", state.ErrorMessage(err))
-				return
-			}
-			if r != nil {
-				setSecReport(r.GetReport())
-			}
-			p.app.Notify("success", "Security Audit", "Scan complete.")
-		}()
-	}
-
-	repairFindings := func(ids []string) {
-		cli := p.app.Client()
-		if cli == nil || secBusy {
-			return
-		}
-		setSecBusy(true)
-		go func() {
-			defer setSecBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
-			defer cancel()
-			r, err := securityv1connect.NewSecurityServiceClient(cli.Conn()).Repair(ctx, &securityv1.RepairRequest{Ids: ids})
-			if err != nil {
-				p.app.Notify("error", "Security Repair", state.ErrorMessage(err))
-				return
-			}
-			if r != nil && r.GetReport() != nil {
-				setSecReport(r.GetReport())
-			}
-			var failedMsgs []string
-			okCount := 0
-			if r != nil {
-				for _, rep := range r.GetRepaired() {
-					if fail := state.CleanText(rep.GetFailure()); fail != "" {
-						lbl := cmp.Or(state.CleanText(rep.GetTitle()), rep.GetId())
-						if lbl != "" {
-							failedMsgs = append(failedMsgs, lbl+": "+fail)
-						} else {
-							failedMsgs = append(failedMsgs, fail)
-						}
-					} else {
-						okCount++
+		if cli == nil {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				gen := genRef.Current.Load()
+				updateStatState(func(prev sysStatusState) sysStatusState {
+					if prev.gen != gen {
+						return prev
 					}
-				}
-			}
-			switch {
-			case len(failedMsgs) > 0:
-				p.app.Notify("warning", "Security Repair", strings.Join(failedMsgs, "; "))
-			case okCount > 0:
-				p.app.Notify("success", "Security Repair", fmt.Sprintf("Repaired %s.", pluralCount(okCount, "finding", "findings")))
-			default:
-				p.app.Notify("info", "Security Repair", "No repairs applied.")
-			}
-		}()
-	}
-
-	dismissFinding := func(id string, restore bool) {
-		cli := p.app.Client()
-		if cli == nil || secBusy || id == "" {
-			return
-		}
-		setSecBusy(true)
-		go func() {
-			defer setSecBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := securityv1connect.NewSecurityServiceClient(cli.Conn()).Dismiss(ctx, &securityv1.DismissRequest{
-				Ids:     []string{id},
-				Restore: restore,
-			})
-			if err != nil {
-				p.app.Notify("error", "Security Audit", state.ErrorMessage(err))
-				return
-			}
-			if r != nil && r.GetReport() != nil {
-				setSecReport(r.GetReport())
-			}
-		}()
-	}
-
-	secAvailH := max(1, secWinH-8)
-	if narrow && !narrowSingle {
-		secAvailH = max(1, (secWinH-11)/2)
-	}
-	secWinW := win.W
-	if secWinW <= 0 {
-		secWinW = 180
-	}
-	secLeftPaneW := secWinW
-	secRightPaneW := secWinW
-	if !narrow {
-		secLeftPaneW = max(20, secWinW/2-1)
-		secRightPaneW = secWinW - secWinW/2
-	}
-	secLeftContentW := max(20, secLeftPaneW-2*L.PaneX)
-	secRightContentW := max(20, secRightPaneW-2*L.PaneX)
-	wrapFindingHdr := (win.W > 0 && win.W < 130) || secRightContentW < 56
-
-	// Build Left Column: hairline-separated Emergency Stop, Approvals, and Allowlist sections.
-	isPaused := pauseResp != nil && pauseResp.GetHolding() != nil
-	pauseTagLbl, pauseTagCol := "Checking", th.FGSecondary
-	switch {
-	case pauseErr != "":
-		pauseTagLbl, pauseTagCol = "Unavailable", th.Error
-	case pauseResp == nil:
-		pauseTagLbl, pauseTagCol = "Checking", th.FGSecondary
-	case isPaused:
-		pauseTagLbl, pauseTagCol = "PAUSED", th.Error
-	default:
-		pauseTagLbl, pauseTagCol = "Running", th.Success
-	}
-	pauseRows := []m.Node{
-		m.HStack(
-			m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()}, microLabel(th, "Emergency Stop")),
-			statusTag(th, pauseTagLbl, pauseTagCol),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-	}
-	pauseH := 1
-	if pauseErr != "" {
-		errLine := "Failed to read pause status: " + pauseErr
-		pauseRows = append(pauseRows, m.Text(errLine, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-		pauseH += settingsWrappedLines(errLine, secLeftContentW)
-	}
-	if isPaused {
-		if h := pauseResp.GetHolding(); h != nil {
-			msg := cmp.Or(state.CleanText(h.GetNotice()), state.CleanText(h.GetReason()), "Emergency stop active ("+cmp.Or(h.GetScope(), "profile")+").")
-			pauseRows = append(pauseRows, m.Text(msg, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-			pauseH += settingsWrappedLines(msg, secLeftContentW)
-		}
-		for i, hold := range pauseResp.GetHolds() {
-			line := fmt.Sprintf("· %s", state.CleanText(hold.GetTitle()))
-			if hold.GetWaiting() >= 0 {
-				line = fmt.Sprintf("· %s (%d waiting)", state.CleanText(hold.GetTitle()), hold.GetWaiting())
-			}
-			pauseRows = append(pauseRows, m.Text(line, m.NewStyle().FGColor(th.FGSecondary).Truncate()).Key(fmt.Sprintf("ph-%d", i)))
-			pauseH++
-		}
-		pauseRows = append(pauseRows, m.HStack(
-			uiBtnLoading("sec-unpause", "Unpause", m.ButtonSolid, m.RolePrimary, pauseBusy, pauseBusy, func() {
-				doUnpauseReq(&pausev1.UnpauseRequest{})
-			}),
-		).Gap(L.GapInline))
-		pauseH++
-	} else {
-		if pauseResp != nil && len(pauseResp.GetStops()) > 0 {
-			stops := pauseResp.GetStops()
-			otherScopes := make([]string, 0, len(stops))
-			for _, st := range stops {
-				otherScopes = append(otherScopes, cmp.Or(state.CleanText(st.GetScope()), state.CleanText(st.GetProfile()), "other"))
-			}
-			otherText := "Other profiles paused: " + strings.Join(otherScopes, ", ")
-			unpauseLbl := "Unpause All"
-			unpauseReq := &pausev1.UnpauseRequest{Everything: true}
-			if len(stops) == 1 && stops[0].GetProfile() != "" {
-				unpauseLbl = "Unpause " + cmp.Or(state.CleanText(stops[0].GetProfile()), otherScopes[0])
-				unpauseReq = &pausev1.UnpauseRequest{Profile: stops[0].GetProfile(), OnlyProfile: true}
-			}
-			pauseRows = append(pauseRows, m.HStack(
-				m.Text(otherText, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-				uiBtnLoading("sec-unpause-others", unpauseLbl, m.ButtonFlat, m.RoleWarning, pauseBusy, pauseBusy, func() {
-					doUnpauseReq(unpauseReq)
-				}),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-			pauseH += max(1, settingsWrappedLines(otherText, max(12, secLeftContentW-m.StringWidth(unpauseLbl)-4-L.GapInline)))
-		}
-		pauseRows = append(pauseRows, m.HStack(
-			m.Input(m.InputProps{
-				ID:          "sec-pause-reason",
-				Value:       &pauseReason,
-				Placeholder: "Reason (optional)…",
-				Rounded:     m.RadiusNone,
-				OnChange:    setPauseReason,
-				OnSubmit:    func(string) { doPause(false) },
-				Style:       formInputStyle(th).Grow(1).MinW(12),
-			}),
-			uiBtnLoading("sec-pause-prof", "Pause", m.ButtonFlat, m.RoleWarning, pauseBusy, pauseBusy, func() { doPause(false) }),
-			uiBtnLoading("sec-pause-all", "Pause All", m.ButtonSolid, m.RoleDanger, pauseBusy, pauseBusy, func() { doPause(true) }),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-		pauseH++
-	}
-
-	type modeBtnSpec struct {
-		val   string
-		title string
-	}
-	// Profile Mode chips always offer the profile approval modes, independent of session_choices.
-	modeChoices := []modeBtnSpec{
-		{val: "manual", title: "Always"},
-		{val: "smart", title: "Smart"},
-		{val: "off", title: "Never"},
-	}
-
-	effMode := ""
-	if apprResp != nil {
-		effMode = apprResp.GetEffectiveMode()
-	}
-	profMode := cmp.Or(profileApprMode, effMode)
-	modeTagLbl := ""
-	for _, mc := range modeChoices {
-		if strings.EqualFold(effMode, mc.val) {
-			modeTagLbl = mc.title
-			break
-		}
-	}
-	if modeTagLbl == "" {
-		modeTagLbl = cmp.Or(humanLabel(effMode), "Unknown")
-	}
-	sessionOverride := apprResp != nil && (apprResp.GetSkipped() || apprResp.GetSessionMode() != "")
-	if sessionOverride {
-		if apprResp.GetSkipped() && strings.EqualFold(effMode, "off") {
-			modeTagLbl = "Session: Skipping"
-		} else {
-			modeTagLbl = "Session: " + modeTagLbl
-		}
-	}
-	modeTagCol := th.Primary
-	switch strings.ToLower(effMode) {
-	case "manual", "always":
-		modeTagCol = th.Success
-	case "off", "never":
-		modeTagCol = th.Warning
-	}
-
-	apprRows := []m.Node{
-		m.HStack(
-			m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()}, microLabel(th, "Approvals")),
-			statusTag(th, modeTagLbl, modeTagCol),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-	}
-	apprH := 1
-	var allowRows []m.Node
-	allowH := 0
-	if apprErr != "" {
-		errLine := "Failed to load approvals: " + apprErr
-		apprRows = append(apprRows, m.Text(errLine, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-		apprH += settingsWrappedLines(errLine, secLeftContentW)
-	} else if apprLoading && apprResp == nil {
-		apprRows = append(apprRows, m.Spinner(m.SpinnerProps{Label: "Loading approvals…"}))
-		apprH++
-	} else if apprResp != nil {
-		if !apprResp.GetLaunched() {
-			modeBtns := make([]m.Node, 0, len(modeChoices)+1)
-			modeBtnWidths := make([]int, 0, len(modeChoices)+1)
-			modeBtns = append(modeBtns, m.Text("Mode:", m.NewStyle().W(8).Fixed().FGColor(th.FGSecondary).NoWrapText()))
-			modeBtnWidths = append(modeBtnWidths, 8)
-			for _, mc := range modeChoices {
-				val := mc.val
-				isActive := strings.EqualFold(profMode, val)
-				modeBtnWidths = append(modeBtnWidths, m.StringWidth(mc.title)+2)
-				modeBtns = append(modeBtns, segmentedChip("sec-mode-"+val, mc.title, m.Color{}, isActive, func() {
-					if apprBusy {
-						return
-					}
-					setProfileMode(val)
-				}))
-			}
-			apprRows = append(apprRows, m.HStack(modeBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()))
-			apprH += settingsWrapRowLines(modeBtnWidths, L.GapInline, secLeftContentW)
-		}
-
-		winningNote := state.CleanText(apprResp.GetWinning())
-		var noteParts []string
-		if winningNote != "" {
-			noteParts = append(noteParts, winningNote)
-		}
-		if apprResp.GetPinnedMode() != "" && !strings.Contains(strings.ToLower(winningNote), "pin") {
-			noteParts = append(noteParts, "Managed pin: "+apprResp.GetPinnedMode())
-		}
-		if apprResp.GetLaunched() && winningNote == "" {
-			noteParts = append(noteParts, "YOLO launch override active")
-		}
-		if sm := state.CleanText(apprResp.GetSessionMode()); sm != "" && !apprResp.GetSkipped() && winningNote == "" {
-			noteParts = append(noteParts, "Session override: "+humanLabel(sm))
-		}
-		if len(noteParts) > 0 {
-			noteLine := strings.Join(noteParts, " · ")
-			apprRows = append(apprRows, m.Text(noteLine, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-			apprH += settingsWrappedLines(noteLine, secLeftContentW)
-		}
-
-		// Session skip toggle row.
-		skipped := apprResp.GetSkipped()
-		skipLbl, skipCol := "Prompting", th.Success
-		if skipped {
-			skipLbl, skipCol = "Skipping", th.Warning
-		}
-		skipAllowedByPolicy := true
-		if sChoices := apprResp.GetSessionChoices(); len(sChoices) > 0 {
-			skipAllowedByPolicy = false
-			for _, ch := range sChoices {
-				if strings.EqualFold(ch.GetValue(), "off") {
-					skipAllowedByPolicy = true
-					break
-				}
-			}
-		}
-		skipDisabled := apprBusy || sessionID == "" || apprResp.GetLaunched() || (!skipped && !skipAllowedByPolicy)
-		skipBtnLabel := "Skip Session Prompts"
-		skipBtnRole := m.RoleDefault
-		if skipped {
-			skipBtnLabel = "Resume Session Prompts"
-			skipBtnRole = m.RoleWarning
-		}
-		skipRowWidths := []int{8, m.StringWidth(skipLbl), 1, m.StringWidth(skipBtnLabel) + 4}
-		skipRowItems := []m.Node{
-			m.Text("Session:", m.NewStyle().W(8).Fixed().FGColor(th.FGSecondary).NoWrapText()),
-			statusTag(th, skipLbl, skipCol),
-			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			uiBtn("sec-skip-toggle", skipBtnLabel, m.ButtonFlat, skipBtnRole, skipDisabled, func() {
-				toggleSessionSkip(!skipped)
-			}),
-		}
-		if sessionID == "" {
-			skipRowWidths = append(skipRowWidths, m.StringWidth("(open a chat session)"))
-			skipRowItems = append(skipRowItems, m.Text("(open a chat session)", m.NewStyle().FGColor(th.FGSecondary).Truncate()))
-		}
-		skipRowSt := m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()
-		if !compactAppr {
-			skipRowSt = skipRowSt.PadTRBL(1, 0, 0, 0)
-			apprH++
-		}
-		apprRows = append(apprRows, m.HStack(skipRowItems...).Gap(0).Style(skipRowSt))
-		apprH += settingsWrapRowLines(skipRowWidths, L.GapInline, secLeftContentW)
-
-		// Allowlist editorial section.
-		trimmedRule := strings.TrimSpace(newRule)
-		addV, addR := m.ButtonFlat, m.RoleDefault
-		if trimmedRule != "" && !apprBusy {
-			addV, addR = m.ButtonSolid, m.RolePrimary
-		}
-		allowRows = append(allowRows,
-			microLabel(th, "Allowlist"),
-			m.HStack(
-				m.Input(m.InputProps{
-					ID:          "sec-allow-input",
-					Value:       &newRule,
-					Placeholder: "Add allowlist command or pattern…",
-					Rounded:     m.RadiusNone,
-					OnChange:    setNewRule,
-					OnSubmit:    addAllowRule,
-					Style:       formInputStyle(th).Grow(1).MinW(12),
-				}),
-				uiBtn("sec-allow-add", "Add", addV, addR, apprBusy || trimmedRule == "", func() {
-					addAllowRule(newRule)
-				}),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-		)
-		allowH += 2
-
-		entries := apprResp.GetEntries()
-		if len(entries) == 0 && len(apprResp.GetAllowed()) > 0 {
-			for _, pat := range apprResp.GetAllowed() {
-				entries = append(entries, &approvalsv1.Entry{Value: pat})
-			}
-		}
-		if len(entries) == 0 {
-			allowRows = append(allowRows, m.Text("No rules", m.NewStyle().FGColor(th.FGSecondary)))
-			allowH++
-		} else {
-			for i, e := range entries {
-				val := e.GetValue()
-				meta := cmp.Or(state.CleanText(e.GetTitle()), state.CleanText(e.GetAbout()), e.GetKind())
-				hasMeta := meta != "" && !strings.EqualFold(meta, val)
-				var labelParts []m.Node
-				if hasMeta {
-					labelParts = []m.Node{
-						m.Text(val, m.NewStyle().FGColor(th.FG).MaxWPct(65).Truncate()),
-						m.Text("· "+meta, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate()),
-					}
-				} else {
-					labelParts = []m.Node{
-						m.Text(val, m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).Truncate()),
-					}
-				}
-				allowRows = append(allowRows, m.HStack(
-					m.HStack(labelParts...).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-					uiBtn(fmt.Sprintf("sec-rm-%d", i), "Remove", m.ButtonText, m.RoleDanger, apprBusy, func() {
-						removeAllowRule(val)
-					}),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key(fmt.Sprintf("al-%d-%s", i, val)))
-				allowH++
-				if unsetMsg := state.CleanText(e.GetUnset()); unsetMsg != "" {
-					allowRows = append(allowRows, m.Text(unsetMsg, m.NewStyle().FGColor(th.Warning).PadTRBL(0, 0, 0, 2).WrapMode(m.WrapWord)).Key(fmt.Sprintf("al-unset-%d-%s", i, val)))
-					allowH += settingsWrappedLines(unsetMsg, max(1, secLeftContentW-2))
-				}
-			}
-		}
-	}
-
-	secPadY := max(1, L.PaneY)
-	leftNodes := []m.Node{
-		m.VStack(pauseRows...).Gap(0).Style(m.NewStyle().WPct(100)),
-		m.Divider(),
-		m.VStack(apprRows...).Gap(0).Style(m.NewStyle().WPct(100)),
-	}
-	estLeftH := 2*secPadY + pauseH + 1 + apprH
-	if len(allowRows) > 0 {
-		leftNodes = append(leftNodes, m.Divider(), m.VStack(allowRows...).Gap(0).Style(m.NewStyle().WPct(100)))
-		estLeftH += 1 + allowH
-	}
-	estLeftH += max(0, len(leftNodes)-1) * L.GapBlock
-	secLeftScrolls := estLeftH > secAvailH
-
-	// Build Right Column: hairline-separated Audit, Vault, and Secret Stores sections.
-	openCount, dismissedCount, repairableCount := 0, 0, 0
-	var visibleFindings []*securityv1.Finding
-	if secReport != nil {
-		for _, f := range secReport.GetFindings() {
-			if f.GetDismissed() {
-				dismissedCount++
-				if showDismissed {
-					visibleFindings = append(visibleFindings, f)
-				}
-			} else {
-				openCount++
-				if f.GetRepairs() != "" {
-					repairableCount++
-				}
-				visibleFindings = append(visibleFindings, f)
-			}
-		}
-	}
-
-	auditTitle := "Audit & Vault"
-	if secReport != nil {
-		auditTitle = fmt.Sprintf("Audit & Vault (%d open)", openCount)
-	}
-
-	var auditActionBtns []m.Node
-	var auditBtnWidths []int
-	if secReport != nil && dismissedCount > 0 {
-		lbl := "Show dismissed"
-		if showDismissed {
-			lbl = "Hide dismissed"
-		}
-		auditBtnWidths = append(auditBtnWidths, m.StringWidth(lbl))
-		auditActionBtns = append(auditActionBtns, flushTextBtn("sec-toggle-dismissed", lbl, th.Primary, func() {
-			setShowDismissed(!showDismissed)
-		}))
-	}
-	if repairableCount > 0 {
-		auditBtnWidths = append(auditBtnWidths, m.StringWidth("Repair All")+4)
-		auditActionBtns = append(auditActionBtns, uiBtn("sec-repair-all", "Repair All", m.ButtonFlat, m.RoleWarning, secBusy || secScanning, func() {
-			repairFindings(nil)
-		}))
-	}
-	scanBtnW := m.StringWidth("Scan") + 4
-	if secScanning {
-		scanBtnW += 2
-	}
-	auditBtnWidths = append(auditBtnWidths, scanBtnW)
-	auditActionBtns = append(auditActionBtns, uiBtnLoading("sec-scan-btn", "Scan", m.ButtonSolid, m.RolePrimary, secScanning, secScanning, runSecurityScan))
-
-	var auditRows []m.Node
-	auditRows = append(auditRows, microLabel(th, "Audit"))
-	if secErr != "" {
-		auditRows = append(auditRows, m.Text("Audit error: "+secErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-	}
-	auditLeadText := ""
-	auditLeadWraps := false
-	var auditLead m.Node
-	switch {
-	case secScanning:
-		auditLeadText = "Scanning…"
-		auditLead = m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}, m.Spinner(m.SpinnerProps{Label: auditLeadText}))
-	case secLoading && secReport == nil:
-		auditLeadText = "Loading report…"
-		auditLead = m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}, m.Spinner(m.SpinnerProps{Label: auditLeadText}))
-	case secReport == nil:
-		auditLeadText = "Not scanned"
-		auditLead = m.Text(auditLeadText, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate())
-	default:
-		sumParts := []string{
-			pluralCount(len(secReport.GetChecks()), "check", "checks"),
-			fmt.Sprintf("%d open", openCount),
-		}
-		if dismissedCount > 0 {
-			sumParts = append(sumParts, fmt.Sprintf("%d dismissed", dismissedCount))
-		}
-		auditLeadText = strings.Join(sumParts, " · ")
-		auditLead = m.Text(auditLeadText, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate())
-	}
-	auditWrapBtns := win.W > 0 && win.W < 140
-	auditBtnsSt := m.NewStyle().Fixed().Align(m.AlignCenter).GapXY(L.GapInline, 0)
-	auditRowSt := m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapCol, 0)
-	if auditWrapBtns {
-		auditBtnsSt = m.NewStyle().Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()
-		auditRowSt = m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapCol, 0).WrapItems()
-	}
-	auditRows = append(auditRows, m.HStack(
-		auditLead,
-		m.HStack(auditActionBtns...).Gap(0).Style(auditBtnsSt),
-	).Gap(0).Style(auditRowSt))
-
-	if !secScanning && secReport != nil && len(visibleFindings) == 0 {
-		auditRows = append(auditRows, m.Text("No open findings", m.NewStyle().FGColor(th.Success)))
-	}
-
-	rightNodes := []m.Node{
-		m.VStack(auditRows...).Gap(0).Style(m.NewStyle().WPct(100)),
-	}
-	findingsH := 0
-	if !secScanning && secReport != nil && len(visibleFindings) > 0 {
-		for i, finding := range visibleFindings {
-			f := finding
-			fid := f.GetId()
-			sev := strings.ToUpper(cmp.Or(f.GetSeverity(), "INFO"))
-			sevCol := severityColor(th, sev)
-			if f.GetDismissed() {
-				sev = "DISMISSED"
-				sevCol = th.FGSecondary
-			}
-			var fBtns []m.Node
-			if !f.GetDismissed() && f.GetRepairs() != "" {
-				fBtns = append(fBtns, uiBtn(fmt.Sprintf("sec-rep-%d", i), "Repair", m.ButtonFlat, m.RoleWarning, secBusy, func() {
-					repairFindings([]string{fid})
-				}))
-			}
-			if f.GetDismissed() {
-				fBtns = append(fBtns, uiBtn(fmt.Sprintf("sec-rest-%d", i), "Restore", m.ButtonText, m.RolePrimary, secBusy, func() {
-					dismissFinding(fid, true)
-				}))
-			} else {
-				fBtns = append(fBtns, uiBtn(fmt.Sprintf("sec-dis-%d", i), "Dismiss", m.ButtonText, m.RoleDefault, secBusy, func() {
-					dismissFinding(fid, false)
-				}))
-			}
-			findingTitle := cmp.Or(state.CleanText(f.GetTitle()), fid)
-			var fRows []m.Node
-			fh := 1
-			if wrapFindingHdr {
-				titleLines := settingsWrappedLines(findingTitle, max(12, secRightContentW-12))
-				fh = titleLines + 1
-				fRows = append(fRows,
-					m.HStack(
-						statusTag(th, sev, sevCol),
-						m.Text(findingTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart)),
-				)
-				if len(fBtns) > 0 {
-					fRows = append(fRows, m.HStack(fBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()))
-				}
-			} else {
-				fRows = append(fRows, m.HStack(
-					statusTag(th, sev, sevCol),
-					m.Text(findingTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-					m.HStack(fBtns...).Gap(L.GapInline).Style(m.NewStyle().Fixed().Align(m.AlignCenter)),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-			}
-			if about := state.CleanText(f.GetAbout()); about != "" {
-				fRows = append(fRows, m.Text(about, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)))
-				fh += settingsWrappedLines(about, secRightContentW)
-			}
-			if fix := state.CleanText(f.GetFix()); fix != "" {
-				fRows = append(fRows, m.Text("Fix: "+fix, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
-				fh += settingsWrappedLines("Fix: "+fix, secRightContentW)
-			}
-			findingsH += fh
-			rightNodes = append(rightNodes, keyedNode("secf-"+fid, m.VStack(fRows...).Gap(0).Style(m.NewStyle().WPct(100))))
-		}
-	}
-
-	// Vault section.
-	var vaultSummary string
-	if vaultResp != nil {
-		vParts := []string{pluralCount(len(vaultResp.GetItems()), "item", "items")}
-		if st := state.CleanText(vaultResp.GetKey().GetStorage()); st != "" {
-			vParts = append(vParts, "Key: "+st)
-		}
-		if len(vaultResp.GetLocked()) > 0 {
-			vParts = append(vParts, fmt.Sprintf("%d locked", len(vaultResp.GetLocked())))
-		}
-		vaultSummary = strings.Join(vParts, " · ")
-	}
-	vaultHdrParts := []m.Node{
-		m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()}, microLabel(th, "Vault")),
-	}
-	if vaultSummary != "" {
-		vaultHdrParts = append(vaultHdrParts, m.Text(vaultSummary, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
-	}
-	if p.openSettings != nil {
-		vaultHdrParts = append(vaultHdrParts, uiBtn("vault-cfg-browser", "Configure", m.ButtonText, m.RolePrimary, false, func() {
-			p.openSettings("browser", "browser.use_real_profile")
-		}))
-	}
-	vaultRows := []m.Node{
-		m.HStack(vaultHdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-	}
-	vaultExtraLines := 0
-	if vaultErr != "" {
-		vaultRows = append(vaultRows, m.Text(vaultErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-		vaultExtraLines += max(0, settingsWrappedLines(vaultErr, secRightContentW)-1)
-	} else if vaultResp != nil {
-		if keyInfo := vaultResp.GetKey(); keyInfo != nil && len(keyInfo.GetMoves()) > 0 {
-			moveBtns := make([]m.Node, 0, len(keyInfo.GetMoves())+1)
-			moveWidths := make([]int, 0, len(keyInfo.GetMoves())+1)
-			keyLbl := "Key storage: " + cmp.Or(humanLabel(keyInfo.GetStorage()), "Local")
-			moveBtns = append(moveBtns, m.Text(keyLbl, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
-			moveWidths = append(moveWidths, m.StringWidth(keyLbl))
-			for _, dest := range keyInfo.GetMoves() {
-				target := dest
-				btnLbl := "Move to " + humanLabel(target)
-				moveWidths = append(moveWidths, m.StringWidth(btnLbl)+4)
-				moveBtns = append(moveBtns, uiBtnLoading("vault-move-"+target, btnLbl, m.ButtonFlat, m.RoleDefault, vaultBusy, vaultBusy, func() {
-					moveVaultKey(target)
-				}))
-			}
-			vaultRows = append(vaultRows, m.HStack(moveBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()).Key("vkey-moves"))
-			vaultExtraLines += max(0, settingsWrapRowLines(moveWidths, L.GapInline, secRightContentW)-1)
-		}
-		for i, src := range vaultResp.GetSources() {
-			sName := src.GetName()
-			sDisp := cmp.Or(state.CleanText(src.GetDisplayName()), sName)
-			isOn := strings.EqualFold(src.GetState(), "on")
-			isMissing := strings.EqualFold(src.GetState(), "missing")
-			isReady := isOn && src.GetReady()
-			isUnlocked := isOn && !src.GetLocked() && !src.GetReady()
-			sTag, sCol := cmp.Or(humanLabel(src.GetState()), "Off"), th.FGSecondary
-			switch {
-			case isMissing:
-				sTag, sCol = "Missing", th.FGSecondary
-			case src.GetLocked():
-				sTag, sCol = "Locked", th.Warning
-			case isReady:
-				sTag, sCol = "Ready", th.Success
-			case isUnlocked:
-				sTag, sCol = "Unlocked", th.Success
-			}
-			rowItems := []m.Node{
-				m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()},
-					uiSwitch("vault-src-"+sName, isOn, vaultBusy || isMissing, sDisp, func(next bool) {
-						cli := p.app.Client()
-						if cli == nil || vaultBusy {
-							return
-						}
-						setVaultBusy(true)
-						go func() {
-							defer setVaultBusy(false)
-							ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-							defer cancel()
-							r, err := vaultv1connect.NewVaultServiceClient(cli.Conn()).SetSource(ctx, &vaultv1.SetSourceRequest{
-								Name: sName,
-								On:   next,
-							})
-							if err != nil {
-								p.app.Notify("error", sDisp, state.ErrorMessage(err))
-								return
-							}
-							if r != nil && r.GetNote() != "" {
-								p.app.Notify("success", sDisp, state.CleanText(r.GetNote()))
-							}
-							loadVaultAndSecrets()
-						}()
-					}),
-				),
-				statusTag(th, sTag, sCol),
-			}
-			if src.GetLocked() {
-				rowItems = append(rowItems, uiBtn(fmt.Sprintf("vault-unlock-%d", i), "Unlock", m.ButtonFlat, m.RolePrimary, vaultBusy, func() {
-					setUnlockSourceName(sName)
-					setUnlockSourceLabel(sDisp)
-					setUnlockPassBuf("")
-				}))
-			} else if isUnlocked {
-				rowItems = append(rowItems, uiBtn(fmt.Sprintf("vault-lock-%d", i), "Lock", m.ButtonText, m.RoleDefault, vaultBusy, func() {
-					cli := p.app.Client()
-					if cli == nil || vaultBusy {
-						return
-					}
-					setVaultBusy(true)
-					go func() {
-						defer setVaultBusy(false)
-						ctx, cancel := context.WithTimeout(p.app.Context(), 10*time.Second)
-						defer cancel()
-						if _, err := vaultv1connect.NewVaultServiceClient(cli.Conn()).Lock(ctx, &vaultv1.LockRequest{Name: sName}); err != nil {
-							p.app.Notify("error", "Vault", state.ErrorMessage(err))
-							return
-						}
-						loadVaultAndSecrets()
-					}()
-				}))
-			}
-			vaultRows = append(vaultRows, m.HStack(rowItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("vsrc-"+sName))
-			if miss := state.CleanText(src.GetMissing()); miss != "" {
-				vaultRows = append(vaultRows, m.Text(miss, m.NewStyle().FGColor(th.FGSecondary).PadTRBL(0, 0, 0, switchLabelIndent).WrapMode(m.WrapWord)).Key("vsrc-miss-"+sName))
-				vaultExtraLines += max(0, settingsWrappedLines(miss, max(1, secRightContentW-switchLabelIndent))-1)
-			}
-		}
-		if vItems := vaultResp.GetItems(); len(vItems) > 0 {
-			for i, item := range vItems {
-				it := item
-				handle := it.GetHandle()
-				label := cmp.Or(state.CleanText(it.GetLabel()), state.CleanText(it.GetIdentifier()), handle)
-				var metaParts []string
-				if k := state.CleanText(it.GetKind()); k != "" {
-					metaParts = append(metaParts, humanLabel(k))
-				}
-				if orig := state.CleanText(it.GetOrigin()); orig != "" {
-					metaParts = append(metaParts, orig)
-				}
-				if !it.GetLocal() && it.GetSource() != "" {
-					metaParts = append(metaParts, state.CleanText(it.GetSource()))
-				}
-				itemCols := []m.Node{
-					m.Text("·", m.NewStyle().FGColor(th.FGSecondary).Fixed()),
-					m.Text(label, m.NewStyle().FGColor(th.FG).MaxWPct(50).Truncate()),
-				}
-				if len(metaParts) > 0 {
-					itemCols = append(itemCols, m.Text(strings.Join(metaParts, " · "), m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate()))
-				} else {
-					itemCols = append(itemCols, m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}))
-				}
-				if it.GetLocal() && handle != "" {
-					itemCols = append(itemCols, uiBtn(fmt.Sprintf("vault-rm-%d", i), "Remove", m.ButtonText, m.RoleDanger, vaultBusy, func() {
-						removeVaultItem(handle, label)
-					}))
-				}
-				vaultRows = append(vaultRows, m.HStack(itemCols...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key(fmt.Sprintf("vitem-%d-%s", i, handle)))
-			}
-		}
-	}
-
-	// Secret Stores section.
-	secretRows := []m.Node{
-		m.HStack(
-			m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()}, microLabel(th, "Secret Stores")),
-			uiBtnLoading("sec-reload-secrets", "Reload", m.ButtonText, m.RoleDefault, secretsBusy, secretsBusy, func() {
-				cli := p.app.Client()
-				if cli == nil || secretsBusy {
-					return
-				}
-				setSecretsBusy(true)
-				go func() {
-					defer setSecretsBusy(false)
-					ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-					defer cancel()
-					sr, err := secretsv1connect.NewSecretServiceClient(cli.Conn()).Reload(ctx, &secretsv1.ReloadRequest{})
-					if err != nil {
-						p.app.Notify("error", "Secrets", state.ErrorMessage(err))
-						return
-					}
-					setSecretsResp(sr)
-					p.app.Notify("success", "Secrets", "Reloaded secret stores.")
-				}()
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-	}
-	secretExtraLines := 0
-	if secretsErr != "" {
-		secretRows = append(secretRows, m.Text(secretsErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-		secretExtraLines += max(0, settingsWrappedLines(secretsErr, secRightContentW)-1)
-	} else if secretsResp != nil {
-		srcs := secretsResp.GetSources()
-		if len(srcs) == 0 {
-			secretRows = append(secretRows, m.Text("None configured", m.NewStyle().FGColor(th.FGSecondary)))
-		} else {
-			for _, src := range srcs {
-				s := src
-				name := s.GetName()
-				disp := cmp.Or(state.CleanText(s.GetLabel()), name)
-				on := s.GetEnabled()
-				errText := state.CleanText(s.GetError())
-				remedyText := state.CleanText(s.GetRemedy())
-				needsText := cmp.Or(state.CleanText(s.GetNeeds()), state.CleanText(s.GetLacks()))
-				incomplete := needsText != ""
-				secSection := strings.TrimSpace(s.GetSection())
-				inlineNeeds := errText == "" && remedyText == "" && incomplete &&
-					m.StringWidth(needsText) <= min(32, secRightContentW/2)
-				var storeTag m.Node
-				if errText != "" {
-					storeTag = statusTag(th, "Error", th.Error)
-				} else if inlineNeeds {
-					storeTag = statusTag(th, needsText, th.Warning)
-				} else if incomplete {
-					storeTag = statusTag(th, "Incomplete", th.Warning)
-				} else if on {
-					if fills := s.GetFills(); fills > 0 {
-						storeTag = statusTag(th, pluralCount(int(fills), "fill", "fills"), th.Success)
-					} else {
-						storeTag = statusTag(th, "Active", th.Success)
-					}
-				}
-				storeItems := []m.Node{
-					m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()},
-						uiSwitch("sec-store-"+name, on, secretsBusy || incomplete, disp, func(next bool) {
-							cli := p.app.Client()
-							if cli == nil {
-								return
-							}
-							setSecretsBusy(true)
-							go func() {
-								defer setSecretsBusy(false)
-								ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-								defer cancel()
-								if _, err := secretsv1connect.NewSecretServiceClient(cli.Conn()).Switch(ctx, &secretsv1.SwitchRequest{
-									Name: name,
-									On:   next,
-								}); err != nil {
-									p.app.Notify("error", disp, state.ErrorMessage(err))
-									return
-								}
-								loadVaultAndSecrets()
-							}()
-						}),
-					),
-				}
-				if storeTag != nil {
-					storeItems = append(storeItems, storeTag)
-				}
-				if incomplete && secSection != "" && p.openSettings != nil {
-					targetSec := secSection
-					storeItems = append(storeItems, uiBtn("sec-store-cfg-"+name, "Configure", m.ButtonFlat, m.RoleDefault, false, func() {
-						p.openSettings(targetSec, "")
-					}))
-				}
-				secretRows = append(secretRows, m.HStack(storeItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("ssrc-"+name))
-				subW := max(1, secRightContentW-switchLabelIndent)
-				if errText != "" {
-					secretRows = append(secretRows, m.Text(errText, m.NewStyle().FGColor(th.Error).PadTRBL(0, 0, 0, switchLabelIndent).WrapMode(m.WrapWord)).Key("ssrc-err-"+name))
-					secretExtraLines += max(0, settingsWrappedLines(errText, subW)-1)
-				}
-				if remedyText != "" {
-					secretRows = append(secretRows, m.Text(remedyText, m.NewStyle().FGColor(th.FGSecondary).PadTRBL(0, 0, 0, switchLabelIndent).WrapMode(m.WrapWord)).Key("ssrc-rem-"+name))
-					secretExtraLines += max(0, settingsWrappedLines(remedyText, subW)-1)
-				} else if needsText != "" && !inlineNeeds {
-					secretRows = append(secretRows, m.Text(needsText, m.NewStyle().FGColor(th.Warning).PadTRBL(0, 0, 0, switchLabelIndent).WrapMode(m.WrapWord)).Key("ssrc-need-"+name))
-					secretExtraLines += max(0, settingsWrappedLines(needsText, subW)-1)
-				}
-			}
-		}
-		if len(secretsResp.GetConflicts()) > 0 {
-			confText := "Conflicts: " + strings.Join(secretsResp.GetConflicts(), ", ")
-			secretRows = append(secretRows, m.Text(confText, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-			secretExtraLines += max(0, settingsWrappedLines(confText, secRightContentW)-1)
-		}
-	}
-
-	rightNodes = append(rightNodes,
-		m.Divider(),
-		m.VStack(vaultRows...).Gap(0).Style(m.NewStyle().WPct(100)),
-		m.Divider(),
-		m.VStack(secretRows...).Gap(0).Style(m.NewStyle().WPct(100)),
-	)
-
-	auditBtnsTotalW := max(0, len(auditBtnWidths)-1) * L.GapInline
-	for _, bw := range auditBtnWidths {
-		auditBtnsTotalW += bw
-	}
-	auditHeadH := 2
-	if auditWrapBtns && m.StringWidth(auditLeadText)+L.GapCol+auditBtnsTotalW > secRightContentW {
-		leadLines := 1
-		if auditLeadWraps {
-			leadLines = max(1, settingsWrappedLines(auditLeadText, secRightContentW))
-		}
-		auditHeadH = 1 + leadLines + settingsWrapRowLines(auditBtnWidths, L.GapInline, secRightContentW)
-	} else if auditLeadWraps {
-		auditHeadH = 1 + max(1, settingsWrappedLines(auditLeadText, max(12, secRightContentW-auditBtnsTotalW-L.GapCol)))
-	}
-	if secErr != "" {
-		auditHeadH += settingsWrappedLines("Audit error: "+secErr, secRightContentW)
-	}
-	if !secScanning && secReport != nil && len(visibleFindings) == 0 {
-		auditHeadH++
-	}
-	estRightH := 2*secPadY + max(0, len(rightNodes)-1)*L.GapBlock + auditHeadH + findingsH + 1 + (len(vaultRows) + vaultExtraLines) + 1 + (len(secretRows) + secretExtraLines)
-	secRightScrolls := estRightH > secAvailH
-
-	var unlockModal m.Node
-	if unlockSourceName != "" {
-		uName := unlockSourceName
-		uLabel := cmp.Or(unlockSourceLabel, uName)
-		submitUnlock := func() {
-			pass := unlockPassBuf
-			cli := p.app.Client()
-			if cli == nil || vaultBusy || pass == "" {
-				return
-			}
-			setVaultBusy(true)
-			go func() {
-				defer setVaultBusy(false)
-				ctx, cancel := context.WithTimeout(p.app.Context(), 20*time.Second)
-				defer cancel()
-				r, err := vaultv1connect.NewVaultServiceClient(cli.Conn()).Unlock(ctx, &vaultv1.UnlockRequest{
-					Name:           uName,
-					MasterPassword: pass,
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					return prev
 				})
-				if err != nil {
-					p.app.Notify("error", uLabel, state.ErrorMessage(err))
-					return
+			}
+			if notifyOffline {
+				p.app.Notify("error", "Status", "Not connected to server.")
+			}
+			return
+		}
+		gen := genRef.Current.Load()
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updateStatState(func(prev sysStatusState) sysStatusState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.loading = false
+					prev.rollbackResync = true
+					return prev
+				})
+			}
+			return
+		}
+		seq := seqRef.Current.Add(1)
+		updateStatState(func(prev sysStatusState) sysStatusState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.seq = seq
+			prev.loading = true
+			prev.err = ""
+			prev.rollbackResync = false
+			return prev
+		})
+		go func() {
+			committed := false
+			abortedSwitch := false
+			defer func() {
+				if !committed && genRef.Current.Load() == gen && seqRef.Current.Load() == seq {
+					if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							updateStatState(func(prev sysStatusState) sysStatusState {
+								if prev.gen != gen || prev.seq != seq {
+									return prev
+								}
+								prev.loading = false
+								prev.rollbackResync = true
+								return prev
+							})
+						}
+						return
+					}
+					updateStatState(func(prev sysStatusState) sysStatusState {
+						if prev.gen != gen || prev.seq != seq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.rollbackResync = true
+							}
+							return prev
+						}
+						prev.loading = false
+						prev.loaded = true
+						return prev
+					})
 				}
-				setUnlockSourceName("")
-				setUnlockSourceLabel("")
-				setUnlockPassBuf("")
-				note := "Unlocked " + uLabel + "."
-				if r != nil && r.GetNote() != "" {
-					note = state.CleanText(r.GetNote())
-				}
-				p.app.Notify("success", uLabel, note)
-				loadVaultAndSecrets()
 			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			defer cancel()
+			r, err := statusv1connect.NewStatusServiceClient(cli.Conn()).Report(ctx, &statusv1.ReportRequest{})
+			if genRef.Current.Load() != gen || seqRef.Current.Load() != seq {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			if err != nil {
+				errMsg := rewriteSlashFindingText(state.ErrorMessage(err), nil)
+				committed = true
+				updateStatState(func(prev sysStatusState) sysStatusState {
+					if prev.gen != gen || prev.seq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.err = errMsg
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					return prev
+				})
+				return
+			}
+			committed = true
+			updateStatState(func(prev sysStatusState) sysStatusState {
+				if prev.gen != gen || prev.seq != seq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.loading = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+					}
+					return prev
+				}
+				prev.err = ""
+				if r != nil {
+					prev.report = r
+				}
+				prev.loading = false
+				prev.loaded = true
+				prev.rollbackResync = false
+				return prev
+			})
+		}()
+	}
+
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if prevLayoutProfileRef.Current != p.profile || prevLayoutProfileSwitchSeqRef.Current != profileSwitchSeq || prevLayoutLinkRevRef.Current != p.linkRev {
+			prevLayoutProfileRef.Current = p.profile
+			prevLayoutProfileSwitchSeqRef.Current = profileSwitchSeq
+			prevLayoutLinkRevRef.Current = p.linkRev
+			linkWasFocusedRef.Current = linkWasFocusedRef.Current || paneFocusedRef.Current.Load()
 		}
-		closeUnlock := func() {
-			setUnlockSourceName("")
-			setUnlockSourceLabel("")
-			setUnlockPassBuf("")
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	resetPendingThisCommit := false
+	m.UseEffect(c, func() m.Cleanup {
+		profileChanged := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq
+		linkChanged := !profileChanged && prevLinkRevRef.Current != p.linkRev
+		prevProfileRef.Current = p.profile
+		prevProfileSwitchSeqRef.Current = profileSwitchSeq
+		prevLinkRevRef.Current = p.linkRev
+		wasFocused := paneFocusedRef.Current.Load() || linkWasFocusedRef.Current
+		linkWasFocusedRef.Current = false
+		isOfflineNow := p.app.Client() == nil
+		newGen := genRef.Current.Add(1)
+		newSeq := seqRef.Current.Add(1)
+		resetPendingThisCommit = true
+		pendingFocusRef.Current = ""
+		clickGuard.clearOrigin()
+		nextPendingFocus := ""
+		if profileChanged {
+			focusPromRef.Current.cancel()
+			if wasFocused {
+				if isOfflineNow {
+					nextPendingFocus = "stat-refresh"
+				} else {
+					nextPendingFocus = "__stat_primary__"
+				}
+			}
+		} else if linkChanged && isOfflineNow && wasFocused {
+			nextPendingFocus = "stat-refresh"
 		}
-		unlockFooter := m.HStack(
-			uiBtn("vault-unlock-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, vaultBusy, closeUnlock),
-			uiBtnLoading("vault-unlock-submit", "Unlock", m.ButtonSolid, m.RolePrimary, vaultBusy || unlockPassBuf == "", vaultBusy, submitUnlock),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		unlockModal = uiModal(
-			true,
-			"Unlock "+uLabel,
-			"Master password is kept in memory only until locked or timed out.",
-			L.DialogFormW,
-			win.W,
-			win.H,
-			unlockFooter,
-			closeUnlock,
-			m.Input(m.InputProps{
-				ID:          "vault-unlock-pass",
-				Value:       &unlockPassBuf,
-				Password:    true,
-				AutoFocus:   true,
-				Placeholder: "Master password…",
-				Rounded:     m.RadiusNone,
-				OnChange:    setUnlockPassBuf,
-				OnSubmit:    func(string) { submitUnlock() },
-				Style:       formInputStyle(th).WPct(100),
-			}),
-		)
-	}
+		updateStatState(func(prev sysStatusState) sysStatusState {
+			next := prev
+			next.gen = newGen
+			next.seq = newSeq
+			next.pendingFocus = nextPendingFocus
+			next.rollbackResync = false
+			if profileChanged {
+				next.report = nil
+				next.loaded = false
+				next.err = ""
+				next.loading = false
+			}
+			return next
+		})
+		loadStatus(false)
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
 
-	leftScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "sec-left-scroll",
-		Focusable: secLeftScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-	}, m.VStack(leftNodes...).Gap(L.GapBlock).Style(cardScrollPad(L, secLeftScrolls)))
-
-	rightScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "sec-right-scroll",
-		Focusable: secRightScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-	}, m.VStack(rightNodes...).Gap(L.GapBlock).Style(cardScrollPad(L, secRightScrolls)))
-
-	buildLeftPane := func(st m.Style) m.Node {
-		return m.Box(m.Props{Style: st},
-			paneHeader(L, th, paneTitleText(th, "Emergency Stop & Approvals"), refreshBtn("sec-left-refresh", "Refresh", reloadLeft)),
-			leftScroll,
-		)
-	}
-	buildRightPane := func(st m.Style) m.Node {
-		return m.Box(m.Props{Style: st},
-			paneHeader(L, th, paneTitleText(th, auditTitle), refreshBtn("sec-right-refresh", "Refresh", reloadRight)),
-			rightScroll,
-		)
-	}
-
-	var body m.Node
-	if narrowSingle {
-		switcher := m.HStack(
-			segmentedChip("sec-pane-controls", "Stop & Approvals", m.Color{}, narrowPane != "audit", func() {
-				setNarrowPane("controls")
-			}),
-			segmentedChip("sec-pane-audit", auditTitle, m.Color{}, narrowPane == "audit", func() {
-				setNarrowPane("audit")
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).MinW(0).Clip())
-		activeRefresh := refreshBtn("sec-left-refresh", "Refresh", reloadLeft)
-		activeScroll := leftScroll
-		if narrowPane == "audit" {
-			activeRefresh = refreshBtn("sec-right-refresh", "Refresh", reloadRight)
-			activeScroll = rightScroll
+	lastRollbackSeqRef := m.UseRef(c, rollbackSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset {
+			lastRollbackSeqRef.Current = rollbackSeq
+			return nil
 		}
-		body = m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col().Clip()},
-			paneHeader(L, th, switcher, activeRefresh),
-			activeScroll,
-		)
-	} else if narrow {
-		body = m.VStack(
-			buildLeftPane(m.NewStyle().WPct(100).Flex(1).MinH(0).Col()),
-			m.Divider(),
-			buildRightPane(m.NewStyle().WPct(100).Flex(1).MinH(0).Col()),
-		).Gap(0).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	} else {
-		body = m.HStack(
-			buildLeftPane(m.NewStyle().Flex(1).MinW(0).HPct(100).Col().WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border)),
-			buildRightPane(m.NewStyle().Flex(1).MinW(0).HPct(100).Col()),
-		).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	}
+		rollbackChanged := rollbackSeq != lastRollbackSeqRef.Current
+		if (!rollbackChanged && !statRollbackResync) || p.app.Client() == nil || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+			return nil
+		}
+		lastRollbackSeqRef.Current = rollbackSeq
+		if !statLoaded || statRollbackResync || (rollbackChanged && statLoading) {
+			loadStatus(false)
+		}
+		return nil
+	}, rollbackSeq, statRollbackResync)
 
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100)}, body, unlockModal)
-})
-
-// 3. Tools & Managed Programs (ToolService + PackageService)
-var sysToolsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
-	th := m.UseTheme(c)
-	win := m.UseWindowSize(c)
-	appHandle := m.UseApp(c)
-	L := p.layout
-
-	tools, setTools := m.UseState(c, []*toolsv1.Tool(nil))
-	toolGroups, setToolGroups := m.UseState(c, []*toolsv1.Group(nil))
-	filter, setFilter := m.UseState(c, "")
-	selectedIdx, setSelectedIdx := m.UseState(c, 0)
-	loading, setLoading := m.UseState(c, false)
-	loadErr, setLoadErr := m.UseState(c, "")
-	narrowPane, setNarrowPane := m.UseState(c, "tools")
-
-	programs, setPrograms := m.UseState(c, []*packagesv1.Program(nil))
-	pkgFilter, setPkgFilter := m.UseState(c, "")
-	pkgSelectedIdx, setPkgSelectedIdx := m.UseState(c, 0)
-	pkgLoading, setPkgLoading := m.UseState(c, false)
-	pkgErr, setPkgErr := m.UseState(c, "")
-	pkgBusy, setPkgBusy := m.UseState(c, false)
-	pkgAction, setPkgAction := m.UseState(c, "")
-	pkgStatus, setPkgStatus := m.UseState(c, "")
-	pkgStatusCol, setPkgStatusCol := m.UseState(c, "")
-	pendingPkgConfirm, setPendingPkgConfirm := m.UseState(c, (*pendingPkgAction)(nil))
-	pkgCancelRef := m.UseRef(c, &streamCancelBox{})
-	toolsFilterFocusedRef := m.UseRef(c, false)
-	pkgFilterFocusedRef := m.UseRef(c, false)
-	toolsListFocusedRef := m.UseRef(c, false)
-	pkgListFocusedRef := m.UseRef(c, false)
-	pkgPaneFocusedRef := m.UseRef(c, false)
-
-	winW := win.W
-	if winW <= 0 {
-		winW = 180
-	}
+	effW := sysEffectiveW(p.paneW, win.W)
+	contentW := sysEditorialContentW(L, effW)
+	cardInnerW := max(16, contentW-2*L.CardX-2)
 	winH := win.H
 	if winH <= 0 {
 		winH = 28
 	}
-	narrow := win.W > 0 && win.W < toolsSplitBreakpoint
-	narrowSingle := narrow && winH <= 34
+	availH := max(1, winH-6)
+	padY := max(1, L.PaneY)
 
-	m.UseEffect(c, func() m.Cleanup {
-		return func() {
-			pkgCancelRef.Current.stop()
+	statusMarkColor := func(mk statusv1.Mark) m.Color {
+		switch mk {
+		case statusv1.Mark_MARK_GOOD:
+			return th.Success
+		case statusv1.Mark_MARK_OFF:
+			return th.FGSecondary
+		case statusv1.Mark_MARK_WARN:
+			return th.Warning
+		case statusv1.Mark_MARK_BAD:
+			return th.Error
+		default:
+			return th.FG
 		}
-	}, m.OnMount)
+	}
 
-	m.UseKey(c, func(ev *m.KeyEvent) {
-		if pendingPkgConfirm != nil || anyUIModalOpen() {
-			return
+	statInitialPending := !statLoaded && statusRep == nil && statErr == "" && !offline
+	statPending := statLoading || statInitialPending
+
+	var statNodes []m.Node
+	estH := 2 * padY
+
+	if offline && statusRep != nil {
+		offMsg := "Not connected to server."
+		statNodes = append(statNodes, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+		estH += settingsWrappedLines(offMsg, contentW)
+	}
+	if !offline && statErr != "" {
+		msg := "Failed to load status: " + statErr
+		statNodes = append(statNodes, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+		estH += settingsWrappedLines(msg, contentW)
+	}
+	if statPending && statusRep == nil {
+		statNodes = append(statNodes, m.Spinner(m.SpinnerProps{Label: "Loading status…"}))
+		estH++
+	} else if offline && statusRep == nil {
+		offMsg := "Not connected to server."
+		statNodes = append(statNodes, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+		estH += settingsWrappedLines(offMsg, contentW)
+	} else if !statPending && statErr == "" && (statusRep == nil || len(statusRep.GetSections()) == 0) {
+		statNodes = append(statNodes, m.Text("No status report available.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+		estH++
+	}
+
+	if statusRep != nil {
+		if left, leftAct := cleanStatusCopy(state.CleanText(statusRep.GetLeft())); left != "" {
+			var leftBtn m.Node
+			leftActW := 0
+			if leftAct.kind != "" && !(leftAct.kind == "system" && leftAct.target == "status") {
+				targetAct := leftAct
+				if targetAct.kind == "workspace" && targetAct.target == "providers" && p.openWorkspace == nil && p.onSelect != nil {
+					targetAct = docNavAction{kind: "system", label: "Open Setup", target: "setup"}
+				}
+				if btn := buildDocNavBtn("stat-left-act", targetAct, p, th); btn != nil {
+					leftBtn = btn
+					leftActW = m.StringWidth(targetAct.label) + L.GapInline
+				}
+			}
+			if leftBtn != nil {
+				statNodes = append(statNodes, m.HStack(
+					m.Text(left, m.NewStyle().FGColor(th.Warning).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+					leftBtn,
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignStart)).Key("stat-left"))
+				estH += max(1, settingsWrappedLines(left, max(12, contentW-leftActW)))
+			} else {
+				statNodes = append(statNodes, m.Text(left, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)).Key("stat-left"))
+				estH += max(1, settingsWrappedLines(left, contentW))
+			}
 		}
-		if !toolsFilterFocusedRef.Current && !pkgFilterFocusedRef.Current && !ev.PropagationStopped() && !ev.DefaultPrevented() && ev.Key == m.KeyRune && ev.Rune == '/' && ev.Mod == m.ModNone {
-			ev.StopPropagation()
-			ev.PreventDefault()
-			if appHandle.SetFocus != nil {
-				if (narrowSingle && narrowPane == "programs") || (!narrowSingle && (pkgListFocusedRef.Current || pkgPaneFocusedRef.Current)) {
-					appHandle.SetFocus("pkg-filter")
-				} else {
-					appHandle.SetFocus("tools-filter")
+		valAvailW := max(12, cardInnerW-L.StatusLabelW-L.GapInline)
+		var appendStatusRows func(dst *[]m.Node, secLines *int, secTitle string, rows []*statusv1.Row, depth int, keyPrefix string)
+		appendStatusRows = func(dst *[]m.Node, secLines *int, secTitle string, rows []*statusv1.Row, depth int, keyPrefix string) {
+			indent := strings.Repeat("  ", depth)
+			noteIndent := 2 + depth*2
+			if cardInnerW >= 56 {
+				noteIndent = L.StatusLabelW + L.GapInline + depth*2
+			}
+			noteAvailW := max(12, cardInnerW-noteIndent)
+			for j, row := range rows {
+				lbl := state.CleanText(row.GetLabel())
+				if depth == 0 && strings.EqualFold(secTitle, "Server") && strings.EqualFold(lbl, "Server") {
+					lbl = "Runtime"
+				}
+				val, rowAct := cleanStatusCopy(condenseStatusValue(row.GetValue()))
+				cleanedNotes := make([]string, 0, len(row.GetNotes()))
+				for _, noteRaw := range row.GetNotes() {
+					note, noteAct := cleanStatusCopy(strings.TrimRight(state.CleanText(noteRaw), "\n"))
+					if rowAct.kind == "" && noteAct.kind != "" {
+						rowAct = noteAct
+					}
+					if note != "" {
+						cleanedNotes = append(cleanedNotes, note)
+					}
+				}
+				valCol := statusMarkColor(row.GetMark())
+				rowKey := fmt.Sprintf("%s-%d", keyPrefix, j)
+				rowItems := []m.Node{
+					m.Text(indent+lbl, m.NewStyle().W(L.StatusLabelW).Fixed().FGColor(th.FGSecondary).Truncate()),
+					m.Text(val, m.NewStyle().FGColor(valCol).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+				}
+				actionW := 0
+				if rowAct.kind != "" && !(rowAct.kind == "system" && rowAct.target == "status") {
+					targetAct := rowAct
+					if targetAct.kind == "workspace" && targetAct.target == "providers" && p.openWorkspace == nil && p.onSelect != nil {
+						targetAct = docNavAction{kind: "system", label: "Open Setup", target: "setup"}
+					}
+					if btn := buildDocNavBtn("stat-act-"+rowKey, targetAct, p, th); btn != nil {
+						actionW = m.StringWidth(targetAct.label) + L.GapInline
+						rowItems = append(rowItems, btn)
+					}
+				}
+				*dst = append(*dst, m.HStack(rowItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignStart)).Key(rowKey))
+				*secLines += max(1, settingsWrappedLines(val, max(12, valAvailW-actionW)))
+				for k, note := range cleanedNotes {
+					noteCol := th.FGSecondary
+					if row.GetMark() == statusv1.Mark_MARK_WARN {
+						noteCol = th.Warning
+					} else if row.GetMark() == statusv1.Mark_MARK_BAD {
+						noteCol = th.Error
+					}
+					noteKey := fmt.Sprintf("%s-n%d", rowKey, k)
+					*dst = append(*dst, m.Box(m.Props{
+						Key:   noteKey,
+						Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, noteIndent),
+					}, m.Text(note, m.NewStyle().FGColor(noteCol).WrapMode(m.WrapWord))))
+					*secLines += max(1, settingsWrappedLines(note, noteAvailW))
+				}
+				if sub := row.GetRows(); len(sub) > 0 {
+					appendStatusRows(dst, secLines, secTitle, sub, depth+1, rowKey+"-c")
 				}
 			}
 		}
-	})
-
-	reloadTools := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
+		for i, sec := range statusRep.GetSections() {
+			secTitle := cleanStatusSectionTitle(sec.GetTitle())
+			var rows []m.Node
+			secLines := 0
+			appendStatusRows(&rows, &secLines, secTitle, sec.GetRows(), 0, fmt.Sprintf("sr-%d", i))
+			estH += 2 + max(1, settingsWrappedLines(secTitle, cardInnerW)) + secLines
+			statNodes = append(statNodes, keyedNode(fmt.Sprintf("ss-%d", i), cardBox(L, th, true,
+				m.Text(secTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().WrapMode(m.WrapWord)),
+				m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)),
+			)))
 		}
-		setLoading(true)
-		setLoadErr("")
-		go func() {
-			defer setLoading(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := toolsv1connect.NewToolServiceClient(cli.Conn()).List(ctx, &toolsv1.ListRequest{})
-			if err != nil {
-				setLoadErr(state.ErrorMessage(err))
-				return
-			}
-			if r != nil {
-				setTools(r.GetTools())
-				setToolGroups(r.GetGroups())
-			}
-		}()
 	}
 
-	reloadPkgs := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
+	estH += max(0, len(statNodes)-1) * L.GapBlock
+	statScrolls := estH > availH
+	statPrimaryTarget := func() string {
+		if statScrolls {
+			return "stat-scroll"
 		}
-		setPkgLoading(true)
-		setPkgErr("")
-		go func() {
-			defer setPkgLoading(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-			defer cancel()
-			r, err := packagesv1connect.NewPackageServiceClient(cli.Conn()).List(ctx, &packagesv1.ListRequest{})
-			if err != nil {
-				setPkgErr(state.ErrorMessage(err))
-				return
-			}
-			if r != nil {
-				setPrograms(r.GetPrograms())
-			}
-		}()
+		return "stat-refresh"
 	}
 
 	m.UseEffect(c, func() m.Cleanup {
-		reloadTools()
-		reloadPkgs()
+		if uiModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		prom := focusPromRef.Current
+		if p.focusSeq > 0 && p.focusSeq != prom.lastSeq {
+			prom.lastSeq = p.focusSeq
+			if statInitialPending {
+				prom.pending = true
+				prom.autoFallbackID = "stat-refresh"
+				appHandle.SetFocus("stat-refresh")
+				return nil
+			}
+			prom.cancel()
+			appHandle.SetFocus(statPrimaryTarget())
+			return nil
+		}
+		if prom.pending && !statInitialPending {
+			prom.cancel()
+			appHandle.SetFocus(statPrimaryTarget())
+		}
 		return nil
-	}, p.linkRev, p.profile)
+	}, p.focusSeq, statInitialPending, statLoaded, statScrolls, uiModalOpen)
 
-	toggleTool := func(name string, on bool) {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 10*time.Second)
-			defer cancel()
-			resp, err := toolsv1connect.NewToolServiceClient(cli.Conn()).Turn(ctx, &toolsv1.TurnRequest{
-				Words: []string{name},
-				On:    on,
-			})
-			if err != nil {
-				p.app.Notify("error", name, state.ErrorMessage(err))
-				return
-			}
-			if resp != nil {
-				if said := state.CleanText(resp.GetSaid()); said != "" {
-					p.app.Notify("info", name, said)
-				}
-			}
-			reloadTools()
-		}()
-	}
-
-	runPkgStream := func(actionKey, title string, open func(context.Context, packagesv1connect.PackageServiceClient) (func() (*packagesv1.Event, error), func() error, error)) {
-		cli := p.app.Client()
-		if cli == nil || pkgBusy {
-			return
-		}
-		ctx, cancel := context.WithTimeout(p.app.Context(), 5*time.Minute)
-		pkgCancelRef.Current.replace(cancel)
-		setPkgBusy(true)
-		setPkgAction(actionKey)
-		setPkgStatus(title + "…")
-		setPkgStatusCol("info")
-		go func() {
-			defer func() {
-				cancel()
-				setPkgBusy(false)
-				setPkgAction("")
-			}()
-			recv, closeStream, err := open(ctx, packagesv1connect.NewPackageServiceClient(cli.Conn()))
-			if err != nil {
-				msg := state.ErrorMessage(err)
-				setPkgStatus(msg)
-				setPkgStatusCol("error")
-				p.app.Notify("error", title, msg)
-				return
-			}
-			defer func() { _ = closeStream() }()
-			var lastSummary string
-			var failed bool
-			for {
-				ev, rerr := recv()
-				if rerr != nil {
-					if rerr != io.EOF && !errors.Is(rerr, context.Canceled) {
-						msg := state.ErrorMessage(rerr)
-						setPkgStatus(msg)
-						setPkgStatusCol("error")
-						p.app.Notify("error", title, msg)
-						failed = true
-					}
-					break
-				}
-				switch {
-				case ev.GetProgress() != nil && ev.GetProgress().GetText() != "":
-					setPkgStatus(state.CleanText(ev.GetProgress().GetText()))
-				case ev.GetLine() != nil && ev.GetLine().GetText() != "":
-					setPkgStatus(state.CleanText(ev.GetLine().GetText()))
-				case ev.GetStep() != nil:
-					st := ev.GetStep()
-					setPkgStatus(fmt.Sprintf("%s: %s", st.GetName(), cmp.Or(state.CleanText(st.GetDetail()), "done")))
-				case ev.GetRefusal() != "":
-					lastSummary = state.CleanText(ev.GetRefusal())
-					setPkgStatus(lastSummary)
-					setPkgStatusCol("error")
-					failed = true
-				case ev.GetWarning() != "":
-					setPkgStatus(state.CleanText(ev.GetWarning()))
-				case ev.GetDone() != nil:
-					d := ev.GetDone()
-					if d.GetOk() {
-						lastSummary = cmp.Or(state.CleanText(d.GetResult()), title+" complete.")
-						setPkgStatus(lastSummary)
-						setPkgStatusCol("success")
-					} else {
-						lastSummary = cmp.Or(state.CleanText(d.GetError()), title+" failed.")
-						setPkgStatus(lastSummary)
-						setPkgStatusCol("error")
-						failed = true
-					}
-				}
-			}
-			if !failed {
-				p.app.Notify("success", title, cmp.Or(lastSummary, title+" complete."))
-			} else if lastSummary != "" {
-				p.app.Notify("error", title, lastSummary)
-			}
-			reloadPkgs()
-		}()
-	}
-
-	installPkgs := func(names []string) {
-		lbl := "Install Missing"
-		if len(names) == 1 {
-			lbl = "Install " + names[0]
-		}
-		runPkgStream("install", lbl, func(ctx context.Context, svc packagesv1connect.PackageServiceClient) (func() (*packagesv1.Event, error), func() error, error) {
-			st, err := svc.Install(ctx, &packagesv1.InstallRequest{Names: names})
-			if err != nil {
-				return nil, nil, err
-			}
-			return st.Receive, st.Close, nil
-		})
-	}
-
-	updatePkgs := func(names []string) {
-		lbl := "Update Programs"
-		if len(names) == 1 {
-			lbl = "Update " + names[0]
-		}
-		runPkgStream("update", lbl, func(ctx context.Context, svc packagesv1connect.PackageServiceClient) (func() (*packagesv1.Event, error), func() error, error) {
-			st, err := svc.Update(ctx, &packagesv1.UpdateRequest{Names: names})
-			if err != nil {
-				return nil, nil, err
-			}
-			return st.Receive, st.Close, nil
-		})
-	}
-
-	checkPkgs := func(names []string) {
-		lbl := "Check Programs"
-		if len(names) == 1 {
-			lbl = "Check " + names[0]
-		}
-		runPkgStream("check", lbl, func(ctx context.Context, svc packagesv1connect.PackageServiceClient) (func() (*packagesv1.Event, error), func() error, error) {
-			st, err := svc.Check(ctx, &packagesv1.CheckRequest{Names: names})
-			if err != nil {
-				return nil, nil, err
-			}
-			return st.Receive, st.Close, nil
-		})
-	}
-
-	removePkgs := func(names []string) {
-		lbl := "Remove Programs"
-		if len(names) == 1 {
-			lbl = "Remove " + names[0]
-		}
-		runPkgStream("remove", lbl, func(ctx context.Context, svc packagesv1connect.PackageServiceClient) (func() (*packagesv1.Event, error), func() error, error) {
-			st, err := svc.Remove(ctx, &packagesv1.RemoveRequest{Names: names})
-			if err != nil {
-				return nil, nil, err
-			}
-			return st.Receive, st.Close, nil
-		})
-	}
-
-	resetPkgPin := func(name string) {
-		runPkgStream("reset", "Reset "+name, func(ctx context.Context, svc packagesv1connect.PackageServiceClient) (func() (*packagesv1.Event, error), func() error, error) {
-			st, err := svc.Pin(ctx, &packagesv1.PinRequest{Name: name})
-			if err != nil {
-				return nil, nil, err
-			}
-			return st.Receive, st.Close, nil
-		})
-	}
-
-	verifyPkgs := func() {
-		cli := p.app.Client()
-		if cli == nil || pkgBusy {
-			return
-		}
-		setPkgBusy(true)
-		setPkgAction("verify")
-		setPkgStatus("Verifying installed programs…")
-		setPkgStatusCol("info")
-		go func() {
-			defer func() {
-				setPkgBusy(false)
-				setPkgAction("")
-			}()
-			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
-			defer cancel()
-			r, err := packagesv1connect.NewPackageServiceClient(cli.Conn()).Verify(ctx, &packagesv1.VerifyRequest{})
-			if err != nil {
-				msg := state.ErrorMessage(err)
-				setPkgStatus(msg)
-				setPkgStatusCol("error")
-				p.app.Notify("error", "Verify Programs", msg)
-				return
-			}
-			if r != nil && r.GetOk() {
-				msg := fmt.Sprintf("Verified %d programs cleanly.", len(r.GetPrograms()))
-				setPkgStatus(msg)
-				setPkgStatusCol("success")
-				p.app.Notify("success", "Verify Programs", msg)
-			} else if r != nil {
-				issues := 0
-				for _, vp := range r.GetPrograms() {
-					if vp.GetVerdict() != packagesv1.Verdict_VERDICT_OK &&
-						vp.GetVerdict() != packagesv1.Verdict_VERDICT_ABSENT &&
-						vp.GetVerdict() != packagesv1.Verdict_VERDICT_PROVIDED {
-						issues++
-					}
-				}
-				msg := fmt.Sprintf("Verification found %s.", pluralCount(max(issues, len(r.GetCorrupt())), "issue", "issues"))
-				setPkgStatus(msg)
-				setPkgStatusCol("warning")
-				p.app.Notify("warning", "Verify Programs", msg)
-			}
-		}()
-	}
-
-	groupByTitle := make(map[string]*toolsv1.Group, len(toolGroups))
-	for _, g := range toolGroups {
-		if t := strings.ToLower(strings.TrimSpace(g.GetTitle())); t != "" {
-			groupByTitle[t] = g
-		}
-	}
-	toolGroupFor := func(t *toolsv1.Tool) *toolsv1.Group {
-		if t == nil {
+	statModalOpen := uiModalOpen || anyUIModalOpen()
+	statModalClosing, statPostModalTick := useSysModalCloseDelay(c, statModalOpen)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset || statModalOpen || statModalClosing || pendingFocus == "" || statPending || appHandle.SetFocus == nil {
 			return nil
 		}
-		return groupByTitle[strings.ToLower(strings.TrimSpace(t.GetGroup()))]
-	}
-	isExternalTool := func(t *toolsv1.Tool) bool {
-		g := toolGroupFor(t)
-		return g != nil && g.GetManagement() == toolsv1.GroupManagement_GROUP_MANAGEMENT_EXTERNAL
-	}
-	toolSummary := func(t *toolsv1.Tool) string {
-		if t == nil {
-			return ""
+		target := pendingFocus
+		if offline {
+			clickGuard.clearOrigin()
+			setPendingFocus("")
+			if target == "stat-refresh" || target == "__stat_primary__" || paneFocusedRef.Current.Load() {
+				appHandle.SetFocus("stat-refresh")
+			}
+			return nil
 		}
-		return oneLineSummary(cmp.Or(t.GetAbout(), t.GetDescription()))
+		if target == "__stat_primary__" {
+			target = statPrimaryTarget()
+		}
+		clickGuard.clearOrigin()
+		setPendingFocus("")
+		appHandle.SetFocus(target)
+		return nil
+	}, pendingFocus, offline, statPending, statLoaded, statScrolls, uiModalOpen, statModalOpen, scopePendingReset, statModalClosing, statPostModalTick)
+
+	statHdrRight := refreshBtn("stat-refresh", "Refresh", func() { loadStatus(true) })
+	if offline {
+		statHdrRight = m.HStack(
+			statusTag(th, "Disconnected", th.FGSecondary),
+			m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()),
+			statHdrRight,
+		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 	}
 
-	onFilter := func(v string) {
-		setFilter(v)
-		setSelectedIdx(0)
-	}
-
-	q := strings.ToLower(strings.TrimSpace(filter))
-	var filtered []*toolsv1.Tool
-	for _, t := range tools {
-		if q != "" && !strings.Contains(strings.ToLower(t.GetName()+" "+t.GetGroup()+" "+t.GetAbout()+" "+t.GetDescription()), q) {
-			continue
-		}
-		filtered = append(filtered, t)
-	}
-	slices.SortFunc(filtered, func(a, b *toolsv1.Tool) int {
-		if d := strings.Compare(strings.ToLower(a.GetGroup()), strings.ToLower(b.GetGroup())); d != 0 {
-			return d
-		}
-		if d := strings.Compare(strings.ToLower(a.GetName()), strings.ToLower(b.GetName())); d != 0 {
-			return d
-		}
-		return strings.Compare(a.GetName(), b.GetName())
+	statScrollRef := m.UseRef[*m.ScrollHandle](c, nil)
+	useSysScrollReset(c, statScrollRef, p.profile, profileSwitchSeq)
+	statScrollRescue := useSysScrollFocusRescue(c, "stat-scroll", statScrolls, func() string {
+		return "stat-refresh"
 	})
 
-	selIdx := selectedIdx
-	if len(filtered) == 0 {
-		selIdx = 0
-	} else if selIdx >= len(filtered) {
-		selIdx = len(filtered) - 1
-	} else if selIdx < 0 {
-		selIdx = 0
-	}
-
-	nameW := toolsColNameW
-	if narrow || (win.W > 0 && win.W < 150) {
-		nameW = toolsColNameCompactW
-	}
-	tightVertical := narrow && !narrowSingle
-	toolsFilterPadTop, toolsFilterPadBot := max(1, L.PaneY), 1
-	detailTopPad, detailBotPad := 1, 1
-	pkgFilterPadTop := 1
-	pkgToolbarPadTop := 1
-	pkgBodyPadY := 1
-	if tightVertical {
-		toolsFilterPadTop, toolsFilterPadBot = 0, 0
-		detailTopPad, detailBotPad = 0, 0
-		pkgFilterPadTop = 0
-		pkgToolbarPadTop = 0
-		pkgBodyPadY = 0
-	}
-
-	toolsTitle := "Tools"
-	if len(tools) > 0 {
-		if q != "" {
-			toolsTitle = fmt.Sprintf("Tools (%d of %d)", len(filtered), len(tools))
-		} else {
-			toolsTitle = fmt.Sprintf("Tools (%d)", len(tools))
-		}
-	}
-
-	filterRow := []m.Node{
-		m.Box(m.Props{
-			Style:          m.NewStyle().Grow(1).MinW(0),
-			OnFocusCapture: func(*m.FocusEvent) { toolsFilterFocusedRef.Current = true },
-			OnBlurCapture:  func(*m.FocusEvent) { toolsFilterFocusedRef.Current = false },
-		}, m.Input(m.InputProps{
-			ID:          "tools-filter",
-			Value:       &filter,
-			Placeholder: "Filter tools…",
-			Rounded:     m.RadiusNone,
-			OnChange:    onFilter,
-			OnSubmit: func(string) {
-				if len(filtered) > 0 && appHandle.SetFocus != nil {
-					appHandle.SetFocus("tools-list")
-				}
-			},
-			OnKeyDown: func(ev *m.KeyEvent) {
-				if ev.Mod != m.ModNone {
-					return
-				}
-				switch ev.Key {
-				case m.KeyDown:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if len(filtered) > 0 && appHandle.SetFocus != nil {
-						appHandle.SetFocus("tools-list")
-					}
-				case m.KeyEscape:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if filter != "" {
-						onFilter("")
-					} else if len(filtered) > 0 && appHandle.SetFocus != nil {
-						appHandle.SetFocus("tools-list")
-					}
-				}
-			},
-			Style: formInputStyle(th).WPct(100),
-		})),
-	}
-	if filter != "" {
-		filterRow = append(filterRow, uiBtn("tools-filter-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
-			onFilter("")
-		}))
-	}
-
-	toggleColW := toggleChipColW + L.GapInline
-	toolsEstVisH := max(1, winH-17-detailTopPad)
-	if narrowSingle {
-		toolsEstVisH = max(1, winH-15-detailTopPad)
-	} else if narrow {
-		toolsEstVisH = max(1, (winH-6)/2-7)
-	}
-	toolsScrolls := len(filtered) > toolsEstVisH
-	rowRightPad := max(0, L.PaneX-1)
-	colRightPad := L.PaneX
-	if toolsScrolls {
-		rowRightPad = L.ScrollGap
-		colRightPad = L.ScrollGap + 2
-	}
-	colHeader := m.HStack(
-		m.Text("Tool", m.NewStyle().W(nameW).Fixed().FGColor(th.FGSecondary).Bold().NoWrapText()),
-		m.Text("Description", m.NewStyle().Grow(1).MinW(0).FGColor(th.FGSecondary).Bold().NoWrapText()),
-		m.Text("Group", m.NewStyle().W(toolsColGroupW).Fixed().FGColor(th.FGSecondary).Bold().NoWrapText()),
-	).Gap(L.GapCol).Style(m.NewStyle().WPct(100).H(1).Fixed().Align(m.AlignCenter).PadTRBL(0, colRightPad, 0, L.PaneX+toggleColW))
-
-	var toolsBody m.Node
-	switch {
-	case loading && len(tools) == 0:
-		toolsBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, max(1, L.PaneY))},
-			m.Spinner(m.SpinnerProps{Label: "Loading tools…"}),
-		)
-	case loadErr != "" && len(filtered) == 0:
-		toolsBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, max(1, L.PaneY))},
-			m.Text("Failed to load tools: "+loadErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)),
-		)
-	case !loading && loadErr == "" && len(filtered) == 0:
-		emptyMsg := "No tools reported."
-		if q != "" {
-			emptyMsg = "No tools match the current filter."
-		}
-		toolsBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, max(1, L.PaneY))},
-			m.Text(emptyMsg, m.NewStyle().FGColor(th.FGSecondary)),
-		)
-	default:
-		listNode := m.VirtualList(m.VirtualListProps[*toolsv1.Tool]{
-			ID:         "tools-list",
-			AutoFocus:  !narrowSingle || narrowPane != "programs",
-			Items:      filtered,
-			Selected:   &selIdx,
-			ItemHeight: 1,
-			ItemKey:    func(t *toolsv1.Tool) string { return t.GetName() },
-			Style:      m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-			OnSelect:   func(i int, _ *toolsv1.Tool) { setSelectedIdx(i) },
-			RenderItem: func(t *toolsv1.Tool, idx int, selected, focused bool) m.Node {
-				name := t.GetName()
-				enabled := !t.GetDisabled()
-				external := isExternalTool(t)
-				blocked := enabled && !t.GetAvailable()
-				nameSt := m.NewStyle().Grow(1).MinW(0).Truncate()
-				descSt := m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate()
-				grpSt := m.NewStyle().W(toolsColGroupW).Fixed().FGColor(th.FGSecondary).Truncate()
-				if selected && focused {
-					nameSt = nameSt.FGColor(th.FGHighlightStrong).Bold()
-					descSt = descSt.FGColor(th.FGHighlight)
-					grpSt = grpSt.FGColor(th.FGHighlight)
-				} else if selected {
-					nameSt = nameSt.FGColor(th.FGHighlight).Bold()
-					descSt = descSt.FGColor(th.FG)
-					grpSt = grpSt.FGColor(th.FG)
-				}
-				var nameNode m.Node = m.Text(name, nameSt)
-				if blocked {
-					nameNode = m.HStack(
-						m.Text("●", m.NewStyle().FGColor(th.Warning).NoWrapText().Fixed()),
-						m.Text(name, nameSt),
-					).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
-				}
-				lead := m.HStack(
-					toggleChipRow("tool-tog-"+name, enabled, selected, focused, external, func(v bool) {
-						setSelectedIdx(idx)
-						if external {
-							return
-						}
-						toggleTool(name, v)
-					}),
-					nameNode,
-				).Gap(L.GapInline).Style(m.NewStyle().W(toggleColW + nameW).Fixed().Align(m.AlignCenter).Clip())
-				rowContent := m.HStack(
-					lead,
-					m.Text(toolSummary(t), descSt),
-					m.Text(oneLineSummary(t.GetGroup()), grpSt),
-				).Gap(L.GapCol).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter))
-				return listRowFocus(L, th, selected, focused, rowRightPad, rowContent)
-			},
-		})
-		listWrap := m.Box(m.Props{
-			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-			OnFocusCapture: func(*m.FocusEvent) {
-				toolsListFocusedRef.Current = true
-			},
-			OnBlurCapture: func(*m.FocusEvent) {
-				toolsListFocusedRef.Current = false
-			},
-			OnKeyDownCapture: func(ev *m.KeyEvent) {
-				if !toolsListFocusedRef.Current || ev.Mod != m.ModNone || (ev.Key != m.KeySpace && ev.Key != m.KeyEnter) || len(filtered) == 0 {
-					return
-				}
-				ev.StopPropagation()
-				ev.PreventDefault()
-				t := filtered[selIdx]
-				if isExternalTool(t) {
-					if g := toolGroupFor(t); g != nil {
-						if note := state.CleanText(g.GetManagedNote()); note != "" {
-							p.app.Notify("info", t.GetName(), note)
-						}
-					}
-					return
-				}
-				toggleTool(t.GetName(), t.GetDisabled())
-			},
-		}, listNode)
-		if loadErr != "" {
-			toolsBody = m.VStack(
-				m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadXY(L.PaneX, max(1, L.PaneY))},
-					m.Text("Failed to load tools: "+loadErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)),
-				),
-				listWrap,
-			).Gap(0).Style(m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)))
-		} else {
-			toolsBody = listWrap
-		}
-	}
-
-	var detailStrip m.Node
-	if len(filtered) > 0 {
-		curTool := filtered[selIdx]
-		curGroup := toolGroupFor(curTool)
-		external := curGroup != nil && curGroup.GetManagement() == toolsv1.GroupManagement_GROUP_MANAGEMENT_EXTERNAL
-		rawDesc := toolSummary(curTool)
-		desc, descSettingKey := extractSettingsSlashHint(rawDesc)
-		if desc == "" {
-			desc = "No description available."
-		}
-		paneW := winW
-		if !narrow {
-			paneW = (winW*3)/5 - 1
-		}
-		availW := max(20, paneW-2*L.PaneX)
-		lacksRaw := oneLineSummary(curTool.GetLacks())
-		lacks, lacksSettingKey := extractSettingsSlashHint(lacksRaw)
-		managedNote := ""
-		managedSettingKey := ""
-		if external && curGroup != nil {
-			managedNote, managedSettingKey = extractSettingsSlashHint(oneLineSummary(curGroup.GetManagedNote()))
-		}
-		hintSettingKey := cmp.Or(lacksSettingKey, descSettingKey, managedSettingKey)
-
-		var detailActionBtn m.Node
-		detailActionW := 0
-		if external && curGroup != nil && curGroup.GetLink() != nil {
-			link := curGroup.GetLink()
-			btnLbl := cmp.Or(state.CleanText(link.GetLabel()), "Open Settings")
-			if sec := strings.TrimSpace(link.GetConfigSection()); sec != "" && p.openSettings != nil {
-				targetSec := sec
-				detailActionW = m.StringWidth(btnLbl) + 4
-				detailActionBtn = uiBtn("tool-group-link", btnLbl, m.ButtonFlat, m.RolePrimary, false, func() {
-					p.openSettings(targetSec, "")
-				})
-			} else if sc := strings.TrimSpace(link.GetSlashCommand()); sc != "" {
-				cmd := sc
-				detailActionW = m.StringWidth(btnLbl) + 4
-				detailActionBtn = uiBtn("tool-group-link", btnLbl, m.ButtonFlat, m.RolePrimary, false, func() {
-					if rest, ok := strings.CutPrefix(cmd, "/settings "); ok && p.openSettings != nil {
-						p.openSettings("", strings.TrimSpace(rest))
-						return
-					}
-					p.app.Send(cmd)
-					if p.openChat != nil {
-						p.openChat()
-					}
-				})
+	return m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).Col().Clip(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			statScrollRescue.onFocusCapture(ev)
+			paneFocusedRef.Current.Store(true)
+			focusPromRef.Current.onFocusCapture(ev)
+			if clickGuard.shouldCancelPending(ev, pendingFocusRef.Current != "") {
+				setPendingFocus("")
 			}
-		} else if hintSettingKey != "" && p.openSettings != nil {
-			keyTarget := hintSettingKey
-			detailActionW = m.StringWidth("Open Setting") + 4
-			detailActionBtn = uiBtn("tool-open-setting", "Open Setting", m.ButtonFlat, m.RolePrimary, false, func() {
-				p.openSettings("", keyTarget)
-			})
-		}
-
-		statusLbl, statusCol := "Enabled", th.Success
-		switch {
-		case external:
-			statusLbl = cmp.Or(state.CleanText(curGroup.GetManagedState()), "Managed externally")
-			statusCol = th.Primary
-			if !curTool.GetAvailable() {
-				statusCol = th.Warning
-			}
-		case curTool.GetDisabled():
-			statusLbl, statusCol = "Disabled", th.FGSecondary
-		case !curTool.GetAvailable() && lacks != "":
-			statusLbl, statusCol = "Blocked: "+lacks, th.Warning
-		case !curTool.GetAvailable():
-			statusLbl, statusCol = "Unavailable", th.Warning
-		}
-		clampTwoLinesW := func(text string, maxW int) []string {
-			w := max(12, maxW)
-			lines := m.WrapText(text, w, m.WrapWord)
-			if len(lines) > 2 {
-				line2 := strings.TrimRight(lines[1], ",;:- .…")
-				for m.StringWidth(line2) > w-1 {
-					if idx := strings.LastIndexByte(line2, ' '); idx > 0 {
-						line2 = strings.TrimRight(line2[:idx], ",;:- .…")
-					} else {
-						runes := []rune(line2)
-						if len(runes) == 0 {
-							break
-						}
-						line2 = strings.TrimRight(string(runes[:len(runes)-1]), ",;:- .…")
-					}
-				}
-				lines = []string{lines[0], line2 + "…"}
-			}
-			return lines
-		}
-		hdrW := availW
-		if detailActionBtn != nil {
-			hdrW = max(16, availW-detailActionW-L.GapInline)
-		}
-		var descRows []m.Node
-		if external || (!curTool.GetDisabled() && !curTool.GetAvailable() && lacks != "") {
-			namePart := curTool.GetName()
-			sepPart := " · "
-			hdrText := statusLbl
-			if external && managedNote != "" {
-				hdrText = statusLbl + " · " + managedNote
-			}
-			prefix := namePart + sepPart
-			hdrLines := clampTwoLinesW(prefix+hdrText, hdrW)
-			var firstLine m.Node
-			if len(hdrLines) > 0 {
-				if rest, ok := strings.CutPrefix(hdrLines[0], prefix); ok {
-					firstLine = m.RichText(m.Props{Style: m.NewStyle().Grow(1).MinW(0).H(1).Truncate()},
-						m.S(namePart, m.NewStyle().FGColor(th.FGHighlight).Bold()),
-						m.S(sepPart, m.NewStyle().FGColor(th.FGSecondary)),
-						m.S(rest, m.NewStyle().FGColor(statusCol).Bold()),
-					)
-				} else {
-					firstLine = m.Text(hdrLines[0], m.NewStyle().Grow(1).MinW(0).H(1).FGColor(th.FGHighlight).Bold().Truncate())
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			statScrollRescue.onBlurCapture(ev)
+			focusPromRef.Current.onBlurOutside(ev)
+			clickGuard.onBlurOutside(ev)
+			if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				paneFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil && pendingFocusRef.Current != "" {
+					clickGuard.clearOrigin()
+					setPendingFocus("")
 				}
 			}
-			if firstLine != nil {
-				if detailActionBtn != nil {
-					descRows = append(descRows, m.HStack(firstLine, detailActionBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).H(1).Fixed().Align(m.AlignCenter)))
-				} else {
-					descRows = append(descRows, firstLine)
-				}
-			}
-			if len(hdrLines) > 1 {
-				descRows = append(descRows, m.Text(hdrLines[1], m.NewStyle().WPct(100).H(1).Fixed().FGColor(statusCol).Bold().Truncate()))
-			}
-			for _, dl := range clampTwoLinesW(desc, availW) {
-				descRows = append(descRows, m.Text(dl, m.NewStyle().WPct(100).H(1).Fixed().FGColor(th.FGSecondary).Truncate()))
-			}
-		} else {
-			namePart := curTool.GetName()
-			sepPart := " · "
-			midPart := ": "
-			prefix := namePart + sepPart + statusLbl + midPart
-			lines := clampTwoLinesW(prefix+desc, hdrW)
-			var firstLine m.Node
-			if len(lines) > 0 {
-				if rest, ok := strings.CutPrefix(lines[0], prefix); ok {
-					firstLine = m.RichText(m.Props{Style: m.NewStyle().Grow(1).MinW(0).H(1).Truncate()},
-						m.S(namePart, m.NewStyle().FGColor(th.FGHighlight).Bold()),
-						m.S(sepPart, m.NewStyle().FGColor(th.FGSecondary)),
-						m.S(statusLbl, m.NewStyle().FGColor(statusCol).Bold()),
-						m.S(midPart, m.NewStyle().FGColor(th.FGSecondary)),
-						m.S(rest, m.NewStyle().FGColor(th.FGSecondary)),
-					)
-				} else {
-					firstLine = m.RichText(m.Props{Style: m.NewStyle().Grow(1).MinW(0).H(1).Truncate()},
-						m.S(namePart, m.NewStyle().FGColor(th.FGHighlight).Bold()),
-						m.S(sepPart, m.NewStyle().FGColor(th.FGSecondary)),
-						m.S(statusLbl, m.NewStyle().FGColor(statusCol).Bold()),
-					)
-				}
-			}
-			if firstLine != nil {
-				if detailActionBtn != nil {
-					descRows = append(descRows, m.HStack(firstLine, detailActionBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).H(1).Fixed().Align(m.AlignCenter)))
-				} else {
-					descRows = append(descRows, firstLine)
-				}
-			}
-			if len(lines) > 1 {
-				descRows = append(descRows, m.Text(lines[1], m.NewStyle().WPct(100).H(1).Fixed().FGColor(th.FGSecondary).Truncate()))
-			}
-		}
-		detailStrip = m.VStack(
-			m.Divider(),
-			m.VStack(descRows...).Gap(0).Style(m.NewStyle().WPct(100).Fixed().PadTRBL(detailTopPad, L.PaneX, detailBotPad, L.PaneX)),
-		).Gap(0).Style(m.NewStyle().WPct(100).Fixed())
-	}
-
-	toolsBodyCols := []m.Node{
-		m.HStack(filterRow...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).PadTRBL(toolsFilterPadTop, L.PaneX, toolsFilterPadBot, max(0, L.PaneX-1))),
-		colHeader,
-		m.Divider(),
-		toolsBody,
-	}
-	if detailStrip != nil {
-		toolsBodyCols = append(toolsBodyCols, detailStrip)
-	}
-	leftCols := make([]m.Node, 0, 1+len(toolsBodyCols))
-	leftCols = append(leftCols, paneHeader(L, th, paneTitleText(th, toolsTitle), refreshBtn("tools-refresh", "Refresh", reloadTools)))
-	leftCols = append(leftCols, toolsBodyCols...)
-
-	// Build Right Column: Managed Programs (PackageService).
-	installedCnt, missingCnt := 0, 0
-	for _, pr := range programs {
-		switch pr.GetState() {
-		case packagesv1.State_STATE_CURRENT, packagesv1.State_STATE_OUTDATED:
-			installedCnt++
-		case packagesv1.State_STATE_ABSENT, packagesv1.State_STATE_BROKEN:
-			missingCnt++
-		}
-	}
-	pq := strings.ToLower(strings.TrimSpace(pkgFilter))
-	filteredPrograms := make([]*packagesv1.Program, 0, len(programs))
-	for _, pr := range programs {
-		if pq != "" {
-			hay := strings.ToLower(pr.GetName() + " " + pr.GetTitle() + " " + pr.GetFeature() + " " + pr.GetAbout() + " " + pr.GetNote() + " " + pr.GetUnsupported() + " " + pr.GetVersion())
-			if !strings.Contains(hay, pq) {
-				continue
-			}
-		}
-		filteredPrograms = append(filteredPrograms, pr)
-	}
-	pkgTitle := "Managed Programs"
-	if len(programs) > 0 {
-		if pq != "" {
-			pkgTitle = fmt.Sprintf("Managed Programs (%d of %d)", len(filteredPrograms), len(programs))
-		} else {
-			pkgTitle = fmt.Sprintf("Managed Programs (%d/%d)", installedCnt, len(programs))
-		}
-	}
-
-	onPkgFilter := func(v string) {
-		setPkgFilter(v)
-		setPkgSelectedIdx(0)
-	}
-
-	pkgSelIdx := pkgSelectedIdx
-	if len(filteredPrograms) == 0 {
-		pkgSelIdx = 0
-	} else if pkgSelIdx >= len(filteredPrograms) {
-		pkgSelIdx = len(filteredPrograms) - 1
-	} else if pkgSelIdx < 0 {
-		pkgSelIdx = 0
-	}
-
-	pkgFilterRow := []m.Node{
-		m.Box(m.Props{
-			Style:          m.NewStyle().Grow(1).MinW(0),
-			OnFocusCapture: func(*m.FocusEvent) { pkgFilterFocusedRef.Current = true },
-			OnBlurCapture:  func(*m.FocusEvent) { pkgFilterFocusedRef.Current = false },
-		}, m.Input(m.InputProps{
-			ID:          "pkg-filter",
-			Value:       &pkgFilter,
-			Placeholder: "Filter programs…",
-			Rounded:     m.RadiusNone,
-			OnChange:    onPkgFilter,
-			OnSubmit: func(string) {
-				if len(filteredPrograms) > 0 && appHandle.SetFocus != nil {
-					appHandle.SetFocus("pkg-list")
-				}
-			},
-			OnKeyDown: func(ev *m.KeyEvent) {
-				if ev.Mod != m.ModNone {
-					return
-				}
-				switch ev.Key {
-				case m.KeyDown:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if len(filteredPrograms) > 0 && appHandle.SetFocus != nil {
-						appHandle.SetFocus("pkg-list")
-					}
-				case m.KeyEscape:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					if pkgFilter != "" {
-						onPkgFilter("")
-					} else if len(filteredPrograms) > 0 && appHandle.SetFocus != nil {
-						appHandle.SetFocus("pkg-list")
-					}
-				}
-			},
-			Style: formInputStyle(th).WPct(100),
-		})),
-	}
-	if pkgFilter != "" {
-		pkgFilterRow = append(pkgFilterRow, uiBtn("pkg-filter-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
-			onPkgFilter("")
-		}))
-	}
-
-	rightPaneW := winW
-	if !narrow {
-		rightPaneW = (winW * 2) / 5
-	}
-	rightInnerW := max(0, rightPaneW-2*L.PaneX)
-	instAllLabel := "Install Missing"
-	if !narrow && win.W > 0 && win.W < 150 {
-		instAllLabel = "Install"
-	}
-	pkgToolbarWrap := narrow || (win.W > 0 && rightInnerW < 50)
-	pkgToolbarStyle := m.NewStyle().WPct(100).H(1+pkgToolbarPadTop).Fixed().Align(m.AlignCenter).GapXY(L.GapInline, 0).PadTRBL(pkgToolbarPadTop, L.PaneX, 0, L.PaneX).Clip()
-	if pkgToolbarWrap {
-		pkgToolbarStyle = m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems().PadTRBL(pkgToolbarPadTop, L.PaneX, 0, L.PaneX)
-	}
-	pkgToolbar := m.HStack(
-		uiBtnLoading("pkg-inst-all", instAllLabel, m.ButtonSolid, m.RolePrimary, pkgBusy || missingCnt == 0, pkgBusy && pkgAction == "install", func() {
-			installPkgs(nil)
-		}),
-		uiBtnLoading("pkg-upd-all", "Update", m.ButtonText, m.RoleDefault, pkgBusy, pkgBusy && pkgAction == "update", func() {
-			updatePkgs(nil)
-		}),
-		uiBtnLoading("pkg-chk-all", "Check", m.ButtonText, m.RoleDefault, pkgBusy, pkgBusy && pkgAction == "check", func() {
-			checkPkgs(nil)
-		}),
-		uiBtnLoading("pkg-ver-all", "Verify", m.ButtonText, m.RoleDefault, pkgBusy, pkgBusy && pkgAction == "verify", verifyPkgs),
-	).Gap(0).Style(pkgToolbarStyle)
-
-	type progActionSpec struct {
-		verb    string
-		label   string
-		role    m.ColorRole
-		confirm string
-	}
-	programActionsFor := func(prog *packagesv1.Program) []progActionSpec {
-		if prog == nil {
-			return nil
-		}
-		isAbsent := prog.GetState() == packagesv1.State_STATE_ABSENT
-		var out []progActionSpec
-		seen := make(map[string]bool)
-		for _, a := range prog.GetActions() {
-			verb := strings.ToLower(strings.TrimSpace(a.GetVerb()))
-			if seen[verb] {
-				continue
-			}
-			switch verb {
-			case "install":
-				seen[verb] = true
-				out = append(out, progActionSpec{verb: verb, label: "Install", role: m.RolePrimary, confirm: state.CleanText(a.GetConfirm())})
-			case "update":
-				if isAbsent {
-					continue
-				}
-				seen[verb] = true
-				out = append(out, progActionSpec{verb: verb, label: "Update", role: m.RoleWarning, confirm: state.CleanText(a.GetConfirm())})
-			case "check":
-				seen[verb] = true
-				out = append(out, progActionSpec{verb: verb, label: "Check", role: m.RoleDefault, confirm: state.CleanText(a.GetConfirm())})
-			case "remove":
-				seen[verb] = true
-				if isAbsent {
-					if !prog.GetDefault() {
-						continue
-					}
-					out = append(out, progActionSpec{verb: verb, label: "Skip", role: m.RoleDefault, confirm: state.CleanText(a.GetConfirm())})
-					continue
-				}
-				out = append(out, progActionSpec{verb: verb, label: "Remove", role: m.RoleDanger, confirm: state.CleanText(a.GetConfirm())})
-			case "reset":
-				seen[verb] = true
-				out = append(out, progActionSpec{verb: verb, label: "Reset", role: m.RoleDefault, confirm: state.CleanText(a.GetConfirm())})
-			}
-		}
-		if len(out) > 0 || prog.GetState() == packagesv1.State_STATE_UNSUPPORTED {
-			return out
-		}
-		// Fall back to state-derived actions only when the server returned no actions list.
-		if len(prog.GetActions()) == 0 {
-			switch prog.GetState() {
-			case packagesv1.State_STATE_ABSENT:
-				out = append(out, progActionSpec{verb: "install", label: "Install", role: m.RolePrimary})
-			case packagesv1.State_STATE_BROKEN:
-				out = append(out,
-					progActionSpec{verb: "install", label: "Install", role: m.RolePrimary},
-					progActionSpec{verb: "check", label: "Check", role: m.RoleDefault},
-				)
-			case packagesv1.State_STATE_OUTDATED:
-				out = append(out,
-					progActionSpec{verb: "update", label: "Update", role: m.RoleWarning},
-					progActionSpec{verb: "check", label: "Check", role: m.RoleDefault},
-				)
-			case packagesv1.State_STATE_CURRENT:
-				out = append(out, progActionSpec{verb: "check", label: "Check", role: m.RoleDefault})
-			}
-		}
-		return out
-	}
-
-	executeProgramVerb := func(verb, pname string) {
-		if pkgBusy || pname == "" {
-			return
-		}
-		switch verb {
-		case "install":
-			installPkgs([]string{pname})
-		case "update":
-			updatePkgs([]string{pname})
-		case "check":
-			checkPkgs([]string{pname})
-		case "remove":
-			removePkgs([]string{pname})
-		case "reset":
-			resetPkgPin(pname)
-		}
-	}
-
-	triggerProgramAction := func(prog *packagesv1.Program, act progActionSpec) {
-		if prog == nil || pkgBusy {
-			return
-		}
-		if act.confirm != "" {
-			setPendingPkgConfirm(&pendingPkgAction{
-				verb:    act.verb,
-				label:   act.label,
-				role:    act.role,
-				name:    prog.GetName(),
-				title:   cmp.Or(state.CleanText(prog.GetTitle()), prog.GetName()),
-				confirm: act.confirm,
-			})
-			return
-		}
-		executeProgramVerb(act.verb, prog.GetName())
-	}
-
-	runProgramPrimary := func(prog *packagesv1.Program) {
-		acts := programActionsFor(prog)
-		if len(acts) == 0 {
-			return
-		}
-		triggerProgramAction(prog, acts[0])
-	}
-
-	runProgramVerbKey := func(prog *packagesv1.Program, wantVerb string) bool {
-		for _, act := range programActionsFor(prog) {
-			if act.verb == wantVerb {
-				triggerProgramAction(prog, act)
-				return true
-			}
-		}
-		return false
-	}
-
-	var pkgBanners []m.Node
-	if pkgErr != "" {
-		pkgBanners = append(pkgBanners, m.Box(m.Props{
-			Style: m.NewStyle().WPct(100).Fixed().PadTRBL(1, L.PaneX, 0, L.PaneX),
-		}, m.Text("Failed to load programs: "+pkgErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord))))
-	}
-	if pkgStatus != "" {
-		stCol := th.FGSecondary
-		switch pkgStatusCol {
-		case "success":
-			stCol = th.Success
-		case "warning":
-			stCol = th.Warning
-		case "error":
-			stCol = th.Error
-		case "info":
-			stCol = th.Primary
-		}
-		pkgBanners = append(pkgBanners, m.Box(m.Props{
-			Style: m.NewStyle().WPct(100).Fixed().PadTRBL(1, L.PaneX, 0, L.PaneX),
-		}, m.Text(pkgStatus, m.NewStyle().FGColor(stCol).WrapMode(m.WrapWord))))
-	}
-
-	pkgVisRows := max(3, winH-15)
-	if narrowSingle {
-		pkgVisRows = max(3, winH-14)
-	} else if narrow {
-		pkgVisRows = max(3, (winH-6)/2-7)
-	}
-	pkgVisRows = max(3, pkgVisRows-2*len(pkgBanners))
-	pkgScrolls := len(filteredPrograms) > max(1, pkgVisRows/3)
-	pkgRowRightPad := max(0, L.PaneX-1)
-	if pkgScrolls {
-		pkgRowRightPad = L.ScrollGap
-	}
-	pkgRowLeftPad := max(0, L.PaneX-1)
-	pkgSelBG := unfocusedSelBG(th)
-
-	var pkgBody m.Node
-	switch {
-	case pkgLoading && len(programs) == 0:
-		pkgBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, max(1, L.PaneY))},
-			m.Spinner(m.SpinnerProps{Label: "Loading managed programs…"}),
-		)
-	case !pkgLoading && pkgErr == "" && len(filteredPrograms) == 0:
-		emptyMsg := "No managed programs registered."
-		if pq != "" {
-			emptyMsg = "No programs match the current filter."
-		}
-		pkgBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, max(1, L.PaneY))},
-			m.Text(emptyMsg, m.NewStyle().FGColor(th.FGSecondary)),
-		)
-	default:
-		pkgBody = m.Box(m.Props{
-			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).PadTRBL(pkgBodyPadY, 0, pkgBodyPadY, 0),
-			OnFocusCapture: func(*m.FocusEvent) {
-				pkgListFocusedRef.Current = true
-			},
-			OnBlurCapture: func(*m.FocusEvent) {
-				pkgListFocusedRef.Current = false
-			},
-			OnKeyDownCapture: func(ev *m.KeyEvent) {
-				if !pkgListFocusedRef.Current || ev.Mod != m.ModNone || len(filteredPrograms) == 0 {
-					return
-				}
-				curProg := filteredPrograms[pkgSelIdx]
-				switch {
-				case ev.Key == m.KeyEnter:
-					ev.StopPropagation()
-					ev.PreventDefault()
-					runProgramPrimary(curProg)
-				case ev.Key == m.KeyRune && (ev.Rune == 'c' || ev.Rune == 'C'):
-					if runProgramVerbKey(curProg, "check") {
-						ev.StopPropagation()
-						ev.PreventDefault()
-					}
-				case ev.Key == m.KeyRune && (ev.Rune == 'u' || ev.Rune == 'U'):
-					if runProgramVerbKey(curProg, "update") {
-						ev.StopPropagation()
-						ev.PreventDefault()
-					}
-				case ev.Key == m.KeyRune && (ev.Rune == 'r' || ev.Rune == 'R'):
-					if runProgramVerbKey(curProg, "reset") {
-						ev.StopPropagation()
-						ev.PreventDefault()
-					}
-				case (ev.Key == m.KeyRune && (ev.Rune == 'x' || ev.Rune == 'X')) || ev.Key == m.KeyDelete:
-					if runProgramVerbKey(curProg, "remove") {
-						ev.StopPropagation()
-						ev.PreventDefault()
-					}
-				}
-			},
-		}, m.VirtualList(m.VirtualListProps[*packagesv1.Program]{
-			ID:         "pkg-list",
-			AutoFocus:  narrowSingle && narrowPane == "programs",
-			Items:      filteredPrograms,
-			Selected:   &pkgSelIdx,
-			ItemHeight: 3,
-			ItemKey:    func(pr *packagesv1.Program) string { return pr.GetName() },
-			Style:      m.NewStyle().WPct(100).HPct(100),
-			OnSelect:   func(i int, _ *packagesv1.Program) { setPkgSelectedIdx(i) },
-			RenderItem: func(prog *packagesv1.Program, idx int, selected, focused bool) m.Node {
-				pname := prog.GetName()
-				title := cmp.Or(state.CleanText(prog.GetTitle()), pname)
-				stLbl, stCol := "Unknown", th.FGSecondary
-				switch prog.GetState() {
-				case packagesv1.State_STATE_CURRENT:
-					stLbl, stCol = "Installed", th.Success
-				case packagesv1.State_STATE_OUTDATED:
-					stLbl, stCol = "Outdated", th.Warning
-				case packagesv1.State_STATE_ABSENT:
-					stLbl, stCol = "Missing", th.FGSecondary
-				case packagesv1.State_STATE_BROKEN:
-					stLbl, stCol = "Broken", th.Error
-				case packagesv1.State_STATE_UNSUPPORTED:
-					stLbl, stCol = "Unsupported", th.FGSecondary
-				}
-
-				actionSpecs := programActionsFor(prog)
-				compactChips := len(actionSpecs) >= 3 || rightInnerW < 52
-				pActs := make([]m.Node, 0, len(actionSpecs))
-				hasInstallBtn := false
-				hasCheckBtn := false
-				for _, spec := range actionSpecs {
-					act := spec
-					if act.verb == "install" || act.verb == "update" {
-						hasInstallBtn = true
-					}
-					if act.verb == "check" {
-						hasCheckBtn = true
-					}
-					pActs = append(pActs, pkgActionChip(act.label, act.role, selected, focused, pkgBusy, compactChips, func() {
-						setPkgSelectedIdx(idx)
-						triggerProgramAction(prog, act)
-					}))
-				}
-
-				var metaParts []string
-				if prog.GetState() == packagesv1.State_STATE_UNSUPPORTED {
-					if unsup := oneLineSummary(prog.GetUnsupported()); unsup != "" {
-						metaParts = append(metaParts, unsup)
-					}
-				}
-				if ver := cmp.Or(prog.GetVersion(), prog.GetPinned()); ver != "" {
-					metaParts = append(metaParts, ver)
-				}
-				if feat := state.CleanText(prog.GetFeature()); feat != "" {
-					metaParts = append(metaParts, feat)
-				}
-				note := cleanProgramNote(prog.GetNote(), hasInstallBtn, hasCheckBtn)
-				if note == "" {
-					note = oneLineSummary(prog.GetAbout())
-				}
-				if note != "" {
-					metaParts = append(metaParts, note)
-				}
-
-				var rowBG m.Color
-				var rail m.Node
-				bodySt := m.NewStyle().WPct(100).H(2).Fixed().Row().PadTRBL(0, 1, 0, 0)
-				if selected && focused {
-					rowBG = th.FGHighlightBG
-					railCol := m.Mix(th.Primary, th.FGHighlightStrong, 0.45)
-					railSt := m.NewStyle().W(1).H(1).Fixed().FGColor(railCol).BGColor(rowBG)
-					rail = m.VStack(m.Text("▎", railSt), m.Text("▎", railSt)).Gap(0).
-						Style(m.NewStyle().W(1).H(2).Fixed().BGColor(rowBG))
-					bodySt = bodySt.BGColor(rowBG)
-				} else if selected {
-					rowBG = pkgSelBG
-					railCol := m.Mix(th.Border, th.FGSecondary, 0.40)
-					railSt := m.NewStyle().W(1).H(1).Fixed().FGColor(railCol).BGColor(rowBG)
-					rail = m.VStack(m.Text("▎", railSt), m.Text("▎", railSt)).Gap(0).
-						Style(m.NewStyle().W(1).H(2).Fixed().BGColor(rowBG))
-					bodySt = bodySt.BGColor(rowBG)
-				} else {
-					rail = m.Box(m.Props{Style: m.NewStyle().W(1).H(2).Fixed()})
-				}
-
-				titleSt := m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).Truncate()
-				tagFG := stCol
-				if selected && focused {
-					titleSt = titleSt.FGColor(th.FGHighlightStrong).BGColor(rowBG).Bold()
-					if tagFG == th.FGSecondary {
-						tagFG = th.FGHighlight
-					}
-				} else if selected {
-					titleSt = titleSt.FGColor(th.FG).BGColor(rowBG)
-				}
-				tagSt := m.NewStyle().FGColor(tagFG).Bold().NoWrapText().Fixed()
-				if rowBG.IsSet() {
-					tagSt = tagSt.BGColor(rowBG)
-				}
-				row1St := m.NewStyle().WPct(100).H(1).Fixed().Align(m.AlignCenter)
-				if rowBG.IsSet() {
-					row1St = row1St.BGColor(rowBG)
-				}
-				row1Parts := []m.Node{
-					m.Text(title, titleSt),
-					m.Text(stLbl, tagSt),
-				}
-				if len(pActs) > 0 {
-					actsSt := m.NewStyle().H(1).Fixed().Align(m.AlignCenter).Justify(m.JustifyEnd)
-					if rowBG.IsSet() {
-						actsSt = actsSt.BGColor(rowBG)
-					}
-					row1Parts = append(row1Parts, m.HStack(pActs...).Gap(L.GapInline).Style(actsSt))
-				}
-				row1 := m.HStack(row1Parts...).Gap(L.GapInline).Style(row1St)
-
-				var row2 m.Node
-				if len(metaParts) > 0 {
-					metaSt := m.NewStyle().WPct(100).H(1).Fixed().FGColor(th.FGSecondary).Truncate()
-					if selected && focused {
-						metaSt = metaSt.FGColor(th.FGHighlight).BGColor(rowBG)
-					} else if selected {
-						metaSt = metaSt.BGColor(rowBG)
-					}
-					row2 = m.Text(strings.Join(metaParts, " · "), metaSt)
-				} else {
-					emptySt := m.NewStyle().WPct(100).H(1).Fixed()
-					if rowBG.IsSet() {
-						emptySt = emptySt.BGColor(rowBG)
-					}
-					row2 = m.Box(m.Props{Style: emptySt})
-				}
-
-				contentSt := m.NewStyle().Grow(1).MinW(0).H(2).Clip()
-				if rowBG.IsSet() {
-					contentSt = contentSt.BGColor(rowBG)
-				}
-				itemBlock := m.Box(m.Props{
-					Style: m.NewStyle().WPct(100).H(2).Fixed().PadTRBL(0, pkgRowRightPad, 0, pkgRowLeftPad),
-				}, m.Box(m.Props{Style: bodySt},
-					rail,
-					m.VStack(row1, row2).Gap(0).Style(contentSt),
-				))
-				sepRow := m.Box(m.Props{Style: m.NewStyle().WPct(100).H(1).Fixed()})
-				return m.VStack(itemBlock, sepRow).Gap(0).Style(m.NewStyle().WPct(100).H(3).Fixed())
-			},
-		}))
-	}
-
-	pkgBodyCols := []m.Node{
-		m.HStack(pkgFilterRow...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).PadTRBL(pkgFilterPadTop, L.PaneX, 0, max(0, L.PaneX-1))),
-		pkgToolbar,
-		m.Divider(),
-	}
-	pkgBodyCols = append(pkgBodyCols, pkgBanners...)
-	pkgBodyCols = append(pkgBodyCols, pkgBody)
-
-	buildLeft := func(st m.Style) m.Node {
-		return m.Box(m.Props{Style: st}, leftCols...)
-	}
-	buildRight := func(st m.Style) m.Node {
-		rightCols := make([]m.Node, 0, 1+len(pkgBodyCols))
-		rightCols = append(rightCols, paneHeader(L, th, paneTitleText(th, pkgTitle), refreshBtn("pkg-refresh", "Refresh", reloadPkgs)))
-		rightCols = append(rightCols, pkgBodyCols...)
-		return m.Box(m.Props{
-			Style:          st,
-			OnFocusCapture: func(*m.FocusEvent) { pkgPaneFocusedRef.Current = true },
-			OnBlurCapture:  func(*m.FocusEvent) { pkgPaneFocusedRef.Current = false },
-		}, rightCols...)
-	}
-
-	var pkgConfirmModal m.Node
-	if pendingPkgConfirm != nil {
-		act := pendingPkgConfirm
-		actionLabel := cmp.Or(act.label, humanLabel(act.verb))
-		confirmFooter := m.HStack(
-			uiBtn("pkg-confirm-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() {
-				setPendingPkgConfirm(nil)
-			}),
-			uiBtn("pkg-confirm-ok", actionLabel, m.ButtonSolid, act.role, false, func() {
-				setPendingPkgConfirm(nil)
-				executeProgramVerb(act.verb, act.name)
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		pkgConfirmModal = uiModal(
-			true,
-			actionLabel+" "+act.title+"?",
-			"",
-			L.DialogFormW,
-			win.W,
-			win.H,
-			confirmFooter,
-			func() { setPendingPkgConfirm(nil) },
-			m.Text(act.confirm, m.NewStyle().FGColor(th.FG).BGColor(th.BG).WrapMode(m.WrapWord)),
-		)
-	}
-
-	var toolsView m.Node
-	if narrowSingle {
-		switcher := m.HStack(
-			segmentedChip("tools-pane-tools", toolsTitle, m.Color{}, narrowPane != "programs", func() {
-				setNarrowPane("tools")
-			}),
-			segmentedChip("tools-pane-pkgs", pkgTitle, m.Color{}, narrowPane == "programs", func() {
-				setNarrowPane("programs")
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).MinW(0).Clip())
-		var activeRefresh m.Node = refreshBtn("tools-refresh", "Refresh", reloadTools)
-		activeCols := toolsBodyCols
-		if narrowPane == "programs" {
-			activeRefresh = refreshBtn("pkg-refresh", "Refresh", reloadPkgs)
-			activeCols = pkgBodyCols
-		}
-		paneCols := make([]m.Node, 0, 1+len(activeCols))
-		paneCols = append(paneCols, paneHeader(L, th, switcher, activeRefresh))
-		paneCols = append(paneCols, activeCols...)
-		toolsView = m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col().Clip()}, paneCols...)
-	} else if narrow {
-		toolsView = m.VStack(
-			buildLeft(m.NewStyle().WPct(100).Flex(1).MinH(0).Col()),
-			m.Divider(),
-			buildRight(m.NewStyle().WPct(100).Flex(1).MinH(0).Col()),
-		).Gap(0).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	} else {
-		toolsView = m.HStack(
-			buildLeft(m.NewStyle().Flex(3).MinW(0).HPct(100).Col().WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border)),
-			buildRight(m.NewStyle().Flex(2).MinW(0).HPct(100).Col()),
-		).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	}
-
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100)}, toolsView, pkgConfirmModal)
+		},
+	},
+		paneHeader(L, th, paneTitleText(th, "Status"), statHdrRight),
+		m.ScrollView(m.ScrollViewProps{
+			ID:        focusableID("stat-scroll", statScrolls),
+			Focusable: statScrolls,
+			HandleRef: statScrollRef,
+			Style:     m.NewStyle().WPct(100).MaxW(L.MaxFormW).Grow(1).MinH(0).Basis(m.Cells(0)),
+		}, m.VStack(statNodes...).Gap(L.GapBlock).Style(sysEditorialPad(L, statScrolls))),
+	)
 })
 
-// 4. Doctor & Status (DoctorService, StatusService, DaemonService, UpdateService, BackupService)
-var sysDoctorComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
+// 3. Doctor (DoctorService: Checks, Run, Dismiss)
+var sysDoctorOnlyComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
 	appHandle := m.UseApp(c)
+	uiModalOpen := useAnyUIModalOpen(c)
+	profileSwitchSeq := useSysProfileSwitchSeq(c, p.app)
+	rollbackSeq := useSysSwitchRollbackSeq(c, p.app)
 	L := p.layout
 
-	results, setResults := m.UseState(c, []*doctorv1.Result(nil))
-	docChecks, setDocChecks := m.UseState(c, (*doctorv1.ChecksResponse)(nil))
-	running, setRunning := m.UseState(c, false)
-	docBusy, setDocBusy := m.UseState(c, false)
-	docErr, setDocErr := m.UseState(c, "")
-	narrowPane, setNarrowPane := m.UseState(c, "doctor")
-	docCancelRef := m.UseRef(c, &streamCancelBox{})
-
-	statusRep, setStatusRep := m.UseState(c, (*statusv1.ReportResponse)(nil))
-	statLoading, setStatLoading := m.UseState(c, false)
-	statErr, setStatErr := m.UseState(c, "")
-
-	// Background service (DaemonService).
-	daemonRep, setDaemonRep := m.UseState(c, (*installv1.ReportResponse)(nil))
-	daemonErr, setDaemonErr := m.UseState(c, "")
-	daemonBusy, setDaemonBusy := m.UseState(c, false)
-	confirmDaemonRemove, setConfirmDaemonRemove := m.UseState(c, false)
-	type pendingDaemonInterrupt struct {
-		action string
-		title  string
-		reason string
+	type sysDoctorState struct {
+		gen                   uint64
+		runSeq                uint64
+		actSeq                uint64
+		checksSeq             uint64
+		results               []*doctorv1.Result
+		checks                *doctorv1.ChecksResponse
+		checksLoading         bool
+		checksLoaded          bool
+		rollbackResync        bool
+		resultsRollbackResync bool
+		runMode               string
+		action                string
+		err                   string
+		pendingFocus          string
 	}
-	daemonInterrupt, setDaemonInterrupt := m.UseState(c, (*pendingDaemonInterrupt)(nil))
 
-	// Updates (UpdateService).
-	updStatus, setUpdStatus := m.UseState(c, (*updatev1.StatusResponse)(nil))
-	updErr, setUpdErr := m.UseState(c, "")
-	updChecking, setUpdChecking := m.UseState(c, false)
-	updApplying, setUpdApplying := m.UseState(c, false)
-	updApplyStatus, setUpdApplyStatus := m.UseState(c, "")
-	updConfirmQuestion, setUpdConfirmQuestion := m.UseState(c, "")
-	updCancelRef := m.UseRef(c, &streamCancelBox{})
+	docState, updateDocState := m.UseUpdater(c, sysDoctorState{})
+	results := docState.results
+	docChecks := docState.checks
+	checksLoading := docState.checksLoading
+	checksLoaded := docState.checksLoaded
+	docRollbackResync := docState.rollbackResync
+	docResultsRollbackResync := docState.resultsRollbackResync
+	runMode := docState.runMode
+	running := runMode != ""
+	docAction := docState.action
+	docBusy := docAction != ""
+	docErr := docState.err
+	docFilter, setDocFilter := m.UseState(c, "auto")
+	pendingDocFocus := docState.pendingFocus
+	pendingDocFocusRef := m.UseRef(c, "")
+	pendingDocFocusRef.Current = pendingDocFocus
+	setPendingDoc := func(id string) {
+		updateDocState(func(prev sysDoctorState) sysDoctorState {
+			prev.pendingFocus = id
+			return prev
+		})
+	}
 
-	// Backups & Snapshots (BackupService).
-	archResp, setArchResp := m.UseState(c, (*backupv1.ArchivesResponse)(nil))
-	snapResp, setSnapResp := m.UseState(c, (*backupv1.SnapshotsResponse)(nil))
-	backupErr, setBackupErr := m.UseState(c, "")
-	snapBusy, setSnapBusy := m.UseState(c, false)
-	bkpStreamBusy, setBkpStreamBusy := m.UseState(c, false)
-	bkpStatus, setBkpStatus := m.UseState(c, "")
-	backupsExpanded, setBackupsExpanded := m.UseState(c, false)
-	pendingRestore, setPendingRestore := m.UseState(c, (*pendingBackupRestore)(nil))
-	bkpCancelRef := m.UseRef(c, &streamCancelBox{})
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	clickGuard := useSysClickFocusGuard(c)
+	lastFocusSeqRef := m.UseRef(c, uint64(0))
+	docCancelRef := m.UseRef(c, &streamCancelBox{})
+	docRepairCancelRef := m.UseRef(c, &streamCancelBox{})
+	genRef := m.UseRef(c, &atomic.Uint64{})
+	runSeqRef := m.UseRef(c, &atomic.Uint64{})
+	actSeqRef := m.UseRef(c, &atomic.Uint64{})
+	checksSeqRef := m.UseRef(c, &atomic.Uint64{})
+	prevProfileRef := m.UseRef(c, p.profile)
+	prevProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLinkRevRef := m.UseRef(c, p.linkRev)
 
 	m.UseEffect(c, func() m.Cleanup {
+		if p.onSubContext != nil {
+			p.onSubContext("")
+		}
 		return func() {
+			genRef.Current.Add(1)
+			checksSeqRef.Current.Add(1)
 			docCancelRef.Current.stop()
-			updCancelRef.Current.stop()
-			bkpCancelRef.Current.stop()
+			docRepairCancelRef.Current.stop()
 		}
 	}, m.OnMount)
 
-	loadStatus := func() {
+	offline := p.app.Client() == nil
+	scopePendingReset := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq || prevLinkRevRef.Current != p.linkRev
+
+	loadDoctorChecks := func(notifyOffline, notifyErr bool) {
+		reqSwitchSeq := profileSwitchSeq
 		cli := p.app.Client()
 		if cli == nil {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				gen := genRef.Current.Load()
+				updateDocState(func(prev sysDoctorState) sysDoctorState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.checksLoading = false
+					prev.checksLoaded = true
+					prev.rollbackResync = false
+					return prev
+				})
+			}
+			if notifyOffline {
+				p.app.Notify("error", "Doctor", "Not connected to server.")
+			}
 			return
 		}
-		setStatLoading(true)
-		setStatErr("")
+		gen := genRef.Current.Load()
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updateDocState(func(prev sysDoctorState) sysDoctorState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.checksLoading = false
+					prev.rollbackResync = true
+					return prev
+				})
+			}
+			return
+		}
+		seq := checksSeqRef.Current.Add(1)
+		updateDocState(func(prev sysDoctorState) sysDoctorState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.checksSeq = seq
+			prev.checksLoading = true
+			prev.rollbackResync = false
+			return prev
+		})
 		go func() {
-			defer setStatLoading(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := statusv1connect.NewStatusServiceClient(cli.Conn()).Report(ctx, &statusv1.ReportRequest{})
-			if err != nil {
-				setStatErr(state.ErrorMessage(err))
+			committed := false
+			abortedSwitch := false
+			defer func() {
+				if !committed && genRef.Current.Load() == gen && checksSeqRef.Current.Load() == seq {
+					if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							updateDocState(func(prev sysDoctorState) sysDoctorState {
+								if prev.gen != gen || prev.checksSeq != seq {
+									return prev
+								}
+								prev.checksLoading = false
+								prev.rollbackResync = true
+								return prev
+							})
+						}
+						return
+					}
+					updateDocState(func(prev sysDoctorState) sysDoctorState {
+						if prev.gen != gen || prev.checksSeq != seq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.checksLoading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.rollbackResync = true
+							}
+							return prev
+						}
+						prev.checksLoading = false
+						prev.checksLoaded = true
+						return prev
+					})
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
 				return
 			}
-			if r != nil {
-				setStatusRep(r)
-			}
-		}()
-	}
-
-	loadDaemon := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setDaemonErr("")
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := installv1connect.NewDaemonServiceClient(cli.Conn()).Report(ctx, &installv1.ReportRequest{})
-			if err != nil {
-				setDaemonErr(state.ErrorMessage(err))
-				return
-			}
-			setDaemonRep(r)
-		}()
-	}
-
-	loadUpdate := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setUpdErr("")
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := updatev1connect.NewUpdateServiceClient(cli.Conn()).Status(ctx, &updatev1.StatusRequest{})
-			if err != nil {
-				setUpdErr(state.ErrorMessage(err))
-				return
-			}
-			setUpdStatus(r)
-		}()
-	}
-
-	loadBackup := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setBackupErr("")
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			svc := backupv1connect.NewBackupServiceClient(cli.Conn())
-			ar, aerr := svc.Archives(ctx, &backupv1.ArchivesRequest{})
-			sr, serr := svc.Snapshots(ctx, &backupv1.SnapshotsRequest{})
-			if aerr != nil {
-				setBackupErr(state.ErrorMessage(aerr))
-			} else {
-				setArchResp(ar)
-			}
-			if serr != nil && aerr == nil {
-				setBackupErr(state.ErrorMessage(serr))
-			} else if serr == nil {
-				setSnapResp(sr)
-			}
-		}()
-	}
-
-	loadDoctorChecks := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		go func() {
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			r, err := doctorv1connect.NewDoctorServiceClient(cli.Conn()).Checks(ctx, &doctorv1.ChecksRequest{})
-			if err == nil && r != nil {
-				setDocChecks(r)
-			}
-		}()
-	}
-
-	reloadAllStatus := func() {
-		loadDoctorChecks()
-		loadStatus()
-		loadDaemon()
-		loadUpdate()
-		loadBackup()
-	}
-
-	runDaemonAction := func(title string, fn func(context.Context, installv1connect.DaemonServiceClient) error) {
-		cli := p.app.Client()
-		if cli == nil || daemonBusy {
-			return
-		}
-		setDaemonBusy(true)
-		go func() {
-			defer setDaemonBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 25*time.Second)
-			defer cancel()
-			if err := fn(ctx, installv1connect.NewDaemonServiceClient(cli.Conn())); err != nil {
-				p.app.Notify("error", title, state.ErrorMessage(err))
+			if genRef.Current.Load() != gen || checksSeqRef.Current.Load() != seq {
 				return
 			}
-			p.app.Notify("success", "Background Service", title+" completed.")
-			loadDaemon()
-		}()
-	}
-
-	runDaemonStopOrRestart := func(action string, interrupt bool) {
-		cli := p.app.Client()
-		if cli == nil || daemonBusy {
-			return
-		}
-		title := "Restart service"
-		if action == "stop" {
-			title = "Stop service"
-		}
-		setDaemonBusy(true)
-		go func() {
-			defer setDaemonBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 25*time.Second)
-			defer cancel()
-			svc := installv1connect.NewDaemonServiceClient(cli.Conn())
-			var err error
-			if action == "stop" {
-				_, err = svc.Stop(ctx, &installv1.StopRequest{Interrupt: interrupt})
-			} else {
-				_, err = svc.Restart(ctx, &installv1.RestartRequest{Interrupt: interrupt})
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
 			}
 			if err != nil {
-				if !interrupt && connect.CodeOf(err) == connect.CodeFailedPrecondition {
-					setDaemonInterrupt(&pendingDaemonInterrupt{
-						action: action,
-						title:  title,
-						reason: state.ErrorMessage(err),
-					})
-					return
-				}
-				p.app.Notify("error", title, state.ErrorMessage(err))
-				return
-			}
-			p.app.Notify("success", "Background Service", title+" completed.")
-			loadDaemon()
-		}()
-	}
-
-	checkUpdates := func() {
-		cli := p.app.Client()
-		if cli == nil || updChecking || updApplying {
-			return
-		}
-		setUpdChecking(true)
-		go func() {
-			defer setUpdChecking(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 25*time.Second)
-			defer cancel()
-			r, err := updatev1connect.NewUpdateServiceClient(cli.Conn()).Check(ctx, &updatev1.CheckRequest{})
-			if err != nil {
-				p.app.Notify("error", "Updates", state.ErrorMessage(err))
-				return
-			}
-			msg := "Checked for updates."
-			if r != nil && r.GetOffer() != nil {
-				off := r.GetOffer()
-				if off.GetNewer() && off.GetVersion() != "" {
-					msg = "Update available: " + off.GetVersion()
-				} else if off.GetSaid() != "" {
-					msg = state.CleanText(off.GetSaid())
-				} else {
-					msg = "Already up to date."
-				}
-			}
-			p.app.Notify("info", "Updates", msg)
-			loadUpdate()
-		}()
-	}
-
-	applyUpdate := func(yes bool) {
-		cli := p.app.Client()
-		if cli == nil || updApplying {
-			return
-		}
-		ctx, cancel := context.WithTimeout(p.app.Context(), 5*time.Minute)
-		updCancelRef.Current.replace(cancel)
-		setUpdApplying(true)
-		setUpdApplyStatus("Applying update…")
-		go func() {
-			defer func() {
-				cancel()
-				setUpdApplying(false)
-			}()
-			stream, err := updatev1connect.NewUpdateServiceClient(cli.Conn()).Apply(ctx, &updatev1.ApplyRequest{
-				Options: &updatev1.Options{Yes: yes},
-			})
-			if err != nil {
-				msg := state.ErrorMessage(err)
-				setUpdApplyStatus(msg)
-				p.app.Notify("error", "Updates", msg)
-				return
-			}
-			defer func() { _ = stream.Close() }()
-			var receipt *updatev1.Receipt
-			var question string
-			for {
-				ev, rerr := stream.Receive()
-				if rerr != nil {
-					if rerr != io.EOF && !errors.Is(rerr, context.Canceled) {
-						msg := state.ErrorMessage(rerr)
-						setUpdApplyStatus(msg)
-						p.app.Notify("error", "Updates", msg)
+				committed = true
+				updateDocState(func(prev sysDoctorState) sysDoctorState {
+					if prev.gen != gen || prev.checksSeq != seq {
+						return prev
 					}
-					break
-				}
-				switch {
-				case ev.GetStatus() != "":
-					setUpdApplyStatus(state.CleanText(ev.GetStatus()))
-				case ev.GetLine() != "":
-					setUpdApplyStatus(state.CleanText(ev.GetLine()))
-				case ev.GetQuestion() != "":
-					question = state.CleanText(ev.GetQuestion())
-				case ev.GetReceipt() != nil:
-					receipt = ev.GetReceipt()
-				}
-			}
-			if question != "" {
-				setUpdApplyStatus("")
-				setUpdConfirmQuestion(question)
-				return
-			}
-			if receipt != nil {
-				out := strings.ToLower(strings.TrimSpace(receipt.GetOutcome()))
-				reason := state.CleanText(receipt.GetReason())
-				switch out {
-				case "success", "current":
-					msg := cmp.Or(reason, "Update applied.")
-					setUpdApplyStatus(msg)
-					p.app.Notify("success", "Updates", msg)
-				case "partial", "held":
-					msg := cmp.Or(reason, "Update "+out+".")
-					setUpdApplyStatus(msg)
-					p.app.Notify("warning", "Updates", msg)
-				default:
-					msg := cmp.Or(reason, "Update "+cmp.Or(out, "failed")+".")
-					setUpdApplyStatus(msg)
-					p.app.Notify("error", "Updates", msg)
-				}
-			}
-			loadUpdate()
-		}()
-	}
-
-	takeSnapshot := func() {
-		cli := p.app.Client()
-		if cli == nil || snapBusy || bkpStreamBusy {
-			return
-		}
-		setSnapBusy(true)
-		go func() {
-			defer setSnapBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
-			defer cancel()
-			r, err := backupv1connect.NewBackupServiceClient(cli.Conn()).Snapshot(ctx, &backupv1.SnapshotRequest{})
-			if err != nil {
-				p.app.Notify("error", "Snapshot", state.ErrorMessage(err))
-				return
-			}
-			msg := "Created snapshot."
-			if r != nil && r.GetSnapshot() != nil && r.GetSnapshot().GetId() != "" {
-				msg = "Created snapshot " + r.GetSnapshot().GetId() + "."
-			}
-			p.app.Notify("success", "Backups", msg)
-			loadBackup()
-		}()
-	}
-
-	createBackupArchive := func() {
-		cli := p.app.Client()
-		if cli == nil || snapBusy || bkpStreamBusy {
-			return
-		}
-		ctx, cancel := context.WithTimeout(p.app.Context(), 3*time.Minute)
-		bkpCancelRef.Current.replace(cancel)
-		setBkpStreamBusy(true)
-		setBkpStatus("Creating backup archive…")
-		go func() {
-			defer func() {
-				cancel()
-				setBkpStreamBusy(false)
-			}()
-			stream, err := backupv1connect.NewBackupServiceClient(cli.Conn()).Create(ctx, &backupv1.CreateRequest{})
-			if err != nil {
-				msg := state.ErrorMessage(err)
-				setBkpStatus(msg)
-				p.app.Notify("error", "Backup Archive", msg)
-				return
-			}
-			defer func() { _ = stream.Close() }()
-			var done *backupv1.Done
-			for {
-				ev, rerr := stream.Receive()
-				if rerr != nil {
-					if rerr != io.EOF && !errors.Is(rerr, context.Canceled) {
-						msg := state.ErrorMessage(rerr)
-						setBkpStatus(msg)
-						p.app.Notify("error", "Backup Archive", msg)
-					}
-					break
-				}
-				if line := state.CleanText(ev.GetLine()); line != "" {
-					setBkpStatus(line)
-				} else if pr := ev.GetProgress(); pr != nil && pr.GetTotal() > 0 {
-					setBkpStatus(fmt.Sprintf("Archiving files (%d/%d)…", pr.GetDone(), pr.GetTotal()))
-				} else if d := ev.GetDone(); d != nil {
-					done = d
-				}
-			}
-			if done != nil {
-				if len(done.GetProblems()) > 0 {
-					msg := strings.Join(done.GetProblems(), "; ")
-					setBkpStatus(msg)
-					p.app.Notify("warning", "Backup Archive", msg)
-				} else {
-					name := ""
-					if done.GetArchive() != nil {
-						name = state.CleanText(done.GetArchive().GetName())
-					}
-					msg := "Created backup archive."
-					if name != "" {
-						msg = "Created archive " + name + "."
-					}
-					setBkpStatus(msg)
-					p.app.Notify("success", "Backups", msg)
-				}
-			}
-			loadBackup()
-		}()
-	}
-
-	runBackupRestore := func(req pendingBackupRestore) {
-		cli := p.app.Client()
-		if cli == nil || snapBusy || bkpStreamBusy {
-			return
-		}
-		ctx, cancel := context.WithTimeout(p.app.Context(), 3*time.Minute)
-		bkpCancelRef.Current.replace(cancel)
-		setBkpStreamBusy(true)
-		setBkpStatus("Restoring " + req.label + "…")
-		go func() {
-			defer func() {
-				cancel()
-				setBkpStreamBusy(false)
-			}()
-			rreq := &backupv1.RestoreRequest{
-				Trust:  req.trust,
-				Others: req.others,
-			}
-			if req.kind == "snapshot" {
-				rreq.Snapshot = req.target
-			} else {
-				rreq.Path = req.target
-			}
-			stream, err := backupv1connect.NewBackupServiceClient(cli.Conn()).Restore(ctx, rreq)
-			if err != nil {
-				msg := state.ErrorMessage(err)
-				setBkpStatus(msg)
-				p.app.Notify("error", "Restore", msg)
-				return
-			}
-			defer func() { _ = stream.Close() }()
-			var done *backupv1.Done
-			for {
-				ev, rerr := stream.Receive()
-				if rerr != nil {
-					if rerr != io.EOF && !errors.Is(rerr, context.Canceled) {
-						msg := state.ErrorMessage(rerr)
-						setBkpStatus(msg)
-						p.app.Notify("error", "Restore", msg)
-					}
-					break
-				}
-				if line := state.CleanText(ev.GetLine()); line != "" {
-					setBkpStatus(line)
-				} else if pr := ev.GetProgress(); pr != nil && pr.GetTotal() > 0 {
-					setBkpStatus(fmt.Sprintf("Restoring files (%d/%d)…", pr.GetDone(), pr.GetTotal()))
-				} else if d := ev.GetDone(); d != nil {
-					done = d
-				}
-			}
-			if done != nil {
-				if done.GetUntrusted() {
-					next := req
-					next.untrusted = true
-					next.key = state.CleanText(done.GetKey())
-					setBkpStatus("")
-					setPendingRestore(&next)
-					return
-				}
-				if done.GetWindows() > 0 {
-					next := req
-					next.windows = done.GetWindows()
-					setBkpStatus("")
-					setPendingRestore(&next)
-					return
-				}
-				var detailParts []string
-				if len(done.GetProblems()) > 0 {
-					detailParts = append(detailParts, strings.Join(done.GetProblems(), "; "))
-				} else {
-					detailParts = append(detailParts, fmt.Sprintf("Restored %s.", pluralCount(int(done.GetWritten()), "file", "files")))
-				}
-				if undo := state.CleanText(done.GetUndo()); undo != "" {
-					detailParts = append(detailParts, "Safety snapshot: "+undo+".")
-				}
-				if staging := state.CleanText(done.GetStaging()); staging != "" {
-					detailParts = append(detailParts, "Staging: "+staging+".")
-				}
-				if parked := done.GetParked(); len(parked) > 0 {
-					var parkedDesc []string
-					for _, pk := range parked {
-						if s := cmp.Or(state.CleanText(pk.GetSaid()), state.CleanText(pk.GetPath()), state.CleanText(pk.GetReason())); s != "" {
-							parkedDesc = append(parkedDesc, s)
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.checksLoading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
 						}
+						return prev
 					}
-					if len(parkedDesc) > 0 {
-						detailParts = append(detailParts, fmt.Sprintf("Kept aside (%d): %s.", len(parked), strings.Join(parkedDesc, "; ")))
-					} else {
-						detailParts = append(detailParts, fmt.Sprintf("Kept %s aside.", pluralCount(len(parked), "item", "items")))
-					}
+					prev.checksLoading = false
+					prev.checksLoaded = true
+					prev.rollbackResync = false
+					return prev
+				})
+				if notifyErr && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Doctor", scrubSlashError(err))
 				}
-				if relinked := state.CleanText(done.GetRelinked()); relinked != "" {
-					detailParts = append(detailParts, relinked)
-				}
-				msg := strings.Join(detailParts, " ")
-				setBkpStatus(msg)
-				if len(done.GetProblems()) > 0 || len(done.GetParked()) > 0 {
-					p.app.Notify("warning", "Restore", msg)
-				} else {
-					p.app.Notify("success", "Backups", msg)
-				}
+				return
 			}
-			reloadAllStatus()
+			committed = true
+			updateDocState(func(prev sysDoctorState) sysDoctorState {
+				if prev.gen != gen || prev.checksSeq != seq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.checksLoading = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+					}
+					return prev
+				}
+				if r != nil {
+					prev.checks = r
+				}
+				prev.checksLoading = false
+				prev.checksLoaded = true
+				prev.rollbackResync = false
+				return prev
+			})
 		}()
 	}
 
-	dismissDoctorFinding := func(ref string, restore bool) {
-		cli := p.app.Client()
-		if cli == nil || docBusy || running || ref == "" {
+	resetPendingThisCommit := false
+	m.UseEffect(c, func() m.Cleanup {
+		profileChanged := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq
+		linkChanged := !profileChanged && prevLinkRevRef.Current != p.linkRev
+		prevProfileRef.Current = p.profile
+		prevProfileSwitchSeqRef.Current = profileSwitchSeq
+		prevLinkRevRef.Current = p.linkRev
+		wasFocused := paneFocusedRef.Current.Load()
+		isOfflineNow := p.app.Client() == nil
+		newGen := genRef.Current.Add(1)
+		newRunSeq := runSeqRef.Current.Add(1)
+		newActSeq := actSeqRef.Current.Add(1)
+		newChecksSeq := checksSeqRef.Current.Add(1)
+		docCancelRef.Current.stop()
+		docRepairCancelRef.Current.stop()
+		resetPendingThisCommit = true
+		pendingDocFocusRef.Current = ""
+		clickGuard.clearOrigin()
+		nextPendingFocus := ""
+		if profileChanged {
+			setDocFilter("auto")
+			if wasFocused {
+				if isOfflineNow {
+					nextPendingFocus = "doc-refresh"
+				} else {
+					nextPendingFocus = "doc-run-btn"
+				}
+			}
+		} else if linkChanged && isOfflineNow && wasFocused {
+			nextPendingFocus = "doc-refresh"
+		}
+		updateDocState(func(prev sysDoctorState) sysDoctorState {
+			next := prev
+			next.gen = newGen
+			next.runSeq = newRunSeq
+			next.actSeq = newActSeq
+			next.checksSeq = newChecksSeq
+			next.runMode = ""
+			next.action = ""
+			next.checksLoading = false
+			next.rollbackResync = false
+			next.resultsRollbackResync = false
+			next.pendingFocus = nextPendingFocus
+			if profileChanged {
+				next.results = nil
+				next.checks = nil
+				next.checksLoaded = false
+				next.err = ""
+			}
+			return next
+		})
+		loadDoctorChecks(false, false)
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	var runDoctor func(repair, notifyOffline bool)
+	lastRollbackSeqRef := m.UseRef(c, rollbackSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset {
+			lastRollbackSeqRef.Current = rollbackSeq
+			return nil
+		}
+		rollbackChanged := rollbackSeq != lastRollbackSeqRef.Current
+		anyResync := docRollbackResync || docResultsRollbackResync
+		if (!rollbackChanged && !anyResync) || p.app.Client() == nil || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+			return nil
+		}
+		lastRollbackSeqRef.Current = rollbackSeq
+		if !checksLoaded || docRollbackResync || (rollbackChanged && checksLoading) {
+			loadDoctorChecks(false, false)
+		}
+		if docResultsRollbackResync && !running && !docBusy {
+			runDoctor(false, false)
+		}
+		return nil
+	}, rollbackSeq, docRollbackResync, docResultsRollbackResync, running, docBusy)
+
+	dismissDoctorFinding := func(actionKey, ref string, restore bool) {
+		if scopePendingReset {
 			return
 		}
-		setDocBusy(true)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Doctor", "Not connected to server.")
+			return
+		}
+		if docBusy || running || ref == "" {
+			return
+		}
+		paneFocusedRef.Current.Store(true)
+		gen := genRef.Current.Load()
+		runSeq := runSeqRef.Current.Load()
+		actSeq := actSeqRef.Current.Add(1)
+		updateDocState(func(prev sysDoctorState) sysDoctorState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.action = actionKey
+			return prev
+		})
 		go func() {
-			defer setDocBusy(false)
+			committed := false
+			abortedPostMutation := false
+			defer func() {
+				if !committed && genRef.Current.Load() == gen {
+					actMatch := actSeqRef.Current.Load() == actSeq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || resync {
+						updateDocState(func(prev sysDoctorState) sysDoctorState {
+							if prev.gen != gen {
+								return prev
+							}
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+							}
+							if resync {
+								prev.rollbackResync = true
+								prev.resultsRollbackResync = true
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || genRef.Current.Load() != gen || actSeqRef.Current.Load() != actSeq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			if _, err := doctorv1connect.NewDoctorServiceClient(cli.Conn()).Dismiss(ctx, &doctorv1.DismissRequest{
 				Ref:     ref,
 				Restore: restore,
 			}); err != nil {
-				p.app.Notify("error", "Doctor", state.ErrorMessage(err))
+				if genRef.Current.Load() != gen {
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedPostMutation = true
+					return
+				}
+				p.app.Notify("error", "Doctor", rewriteSlashFindingText(state.ErrorMessage(err), nil))
 				return
 			}
-			next := make([]*doctorv1.Result, 0, len(results))
-			for _, res := range results {
-				cloned, _ := proto.Clone(res).(*doctorv1.Result)
-				if cloned == nil {
-					continue
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if runSeqRef.Current.Load() != runSeq {
+				return
+			}
+			wantFocus := ""
+			if actSeqRef.Current.Load() == actSeq && paneFocusedRef.Current.Load() {
+				wantFocus = "doc-run-btn"
+			}
+			committed = true
+			updateDocState(func(prev sysDoctorState) sysDoctorState {
+				if prev.gen != gen {
+					return prev
 				}
-				for _, f := range cloned.GetFindings() {
-					if f.GetRef() == ref {
-						f.Dismissed = !restore
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					if prev.actSeq == actSeq {
+						prev.action = ""
+					}
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+						prev.resultsRollbackResync = true
+					}
+					return prev
+				}
+				next := prev
+				if prev.actSeq == actSeq {
+					next.action = ""
+					if wantFocus != "" {
+						next.pendingFocus = wantFocus
 					}
 				}
-				next = append(next, cloned)
-			}
-			setResults(next)
+				if prev.runSeq == runSeq {
+					updated := make([]*doctorv1.Result, 0, len(prev.results))
+					for _, res := range prev.results {
+						cloned, _ := proto.Clone(res).(*doctorv1.Result)
+						if cloned == nil {
+							continue
+						}
+						for _, f := range cloned.GetFindings() {
+							if f.GetRef() == ref {
+								f.Dismissed = !restore
+							}
+						}
+						updated = append(updated, cloned)
+					}
+					next.results = updated
+				}
+				return next
+			})
 		}()
 	}
 
-	repairDoctorFinding := func(ref string) {
-		cli := p.app.Client()
-		if cli == nil || docBusy || running || ref == "" {
+	repairDoctorFinding := func(actionKey, ref string) {
+		if scopePendingReset {
 			return
 		}
-		setDocBusy(true)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Doctor Repair", "Not connected to server.")
+			return
+		}
+		if docBusy || running || ref == "" {
+			return
+		}
+		paneFocusedRef.Current.Store(true)
+		gen := genRef.Current.Load()
+		runSeq := runSeqRef.Current.Load()
+		actSeq := actSeqRef.Current.Add(1)
+		ctx, cancel := context.WithTimeout(p.app.Context(), 45*time.Second)
+		docRepairCancelRef.Current.replace(cancel)
+		updateDocState(func(prev sysDoctorState) sysDoctorState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.action = actionKey
+			return prev
+		})
 		go func() {
-			defer setDocBusy(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 45*time.Second)
-			defer cancel()
+			committed := false
+			abortedPostMutation := false
+			defer func() {
+				cancel()
+				if !committed && genRef.Current.Load() == gen {
+					actMatch := actSeqRef.Current.Load() == actSeq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || resync {
+						updateDocState(func(prev sysDoctorState) sysDoctorState {
+							if prev.gen != gen {
+								return prev
+							}
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+							}
+							if resync {
+								prev.rollbackResync = true
+								prev.resultsRollbackResync = true
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || genRef.Current.Load() != gen || actSeqRef.Current.Load() != actSeq {
+				return
+			}
 			stream, err := doctorv1connect.NewDoctorServiceClient(cli.Conn()).Run(ctx, &doctorv1.RunRequest{
 				Repair:  true,
 				Finding: ref,
 			})
 			if err != nil {
-				p.app.Notify("error", "Doctor Repair", state.ErrorMessage(err))
+				if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
+					return
+				}
+				if genRef.Current.Load() != gen {
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedPostMutation = true
+					return
+				}
+				p.app.Notify("error", "Doctor Repair", rewriteSlashFindingText(state.ErrorMessage(err), nil))
 				return
 			}
 			var updated []*doctorv1.Result
 			for {
 				msg, rerr := stream.Receive()
+				if genRef.Current.Load() != gen {
+					_ = stream.Close()
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					_ = stream.Close()
+					abortedPostMutation = true
+					return
+				}
+				if runSeqRef.Current.Load() != runSeq {
+					_ = stream.Close()
+					return
+				}
 				if rerr != nil {
-					if rerr != io.EOF && !errors.Is(rerr, context.Canceled) {
-						p.app.Notify("error", "Doctor Repair", state.ErrorMessage(rerr))
+					if rerr != io.EOF && !errors.Is(rerr, context.Canceled) && ctx.Err() != context.Canceled {
+						p.app.Notify("error", "Doctor Repair", rewriteSlashFindingText(state.ErrorMessage(rerr), nil))
 					}
 					break
 				}
@@ -5667,159 +10058,487 @@ var sysDoctorComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				}
 			}
 			_ = stream.Close()
-			if len(updated) == 0 {
+			if genRef.Current.Load() != gen {
 				return
 			}
-			next := slices.Clone(results)
-			for _, u := range updated {
-				name := u.GetCheck().GetName()
-				replaced := false
-				for idx, existing := range next {
-					if name != "" && existing.GetCheck().GetName() == name {
-						next[idx] = u
-						replaced = true
-						break
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if ctx.Err() == context.Canceled || len(updated) == 0 || runSeqRef.Current.Load() != runSeq {
+				return
+			}
+			wantFocus := ""
+			if actSeqRef.Current.Load() == actSeq && paneFocusedRef.Current.Load() {
+				wantFocus = "doc-run-btn"
+			}
+			committed = true
+			updateDocState(func(prev sysDoctorState) sysDoctorState {
+				if prev.gen != gen {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					if prev.actSeq == actSeq {
+						prev.action = ""
+					}
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+						prev.resultsRollbackResync = true
+					}
+					return prev
+				}
+				next := prev
+				if prev.actSeq == actSeq {
+					next.action = ""
+					if wantFocus != "" {
+						next.pendingFocus = wantFocus
 					}
 				}
-				if !replaced {
-					next = append(next, u)
+				if prev.runSeq == runSeq {
+					merged := slices.Clone(prev.results)
+					for _, u := range updated {
+						name := u.GetCheck().GetName()
+						replaced := false
+						for idx, existing := range merged {
+							if name != "" && existing.GetCheck().GetName() == name {
+								merged[idx] = u
+								replaced = true
+								break
+							}
+						}
+						if !replaced {
+							merged = append(merged, u)
+						}
+					}
+					next.results = merged
 				}
-			}
-			setResults(next)
+				return next
+			})
 		}()
 	}
 
-	runDoctor := func(repair bool) {
-		cli := p.app.Client()
-		if cli == nil || running {
+	runDoctor = func(repair, notifyOffline bool) {
+		if scopePendingReset {
 			return
 		}
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			if notifyOffline && sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", "Doctor", "Not connected to server.")
+			}
+			return
+		}
+		if running || docBusy {
+			return
+		}
+		gen := genRef.Current.Load()
+		runSeq := runSeqRef.Current.Add(1)
 		ctx, cancel := context.WithTimeout(p.app.Context(), 60*time.Second)
 		docCancelRef.Current.replace(cancel)
-		setRunning(true)
-		setDocErr("")
-		setResults(nil)
+		mode := "run"
+		if repair {
+			mode = "fix"
+		}
+		wantFocus := ""
+		if paneFocusedRef.Current.Load() {
+			wantFocus = "doc-run-btn"
+		}
+		setDocFilter("auto")
+		updateDocState(func(prev sysDoctorState) sysDoctorState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.runSeq = runSeq
+			prev.runMode = mode
+			prev.err = ""
+			prev.results = nil
+			prev.resultsRollbackResync = false
+			if wantFocus != "" {
+				prev.pendingFocus = wantFocus
+			}
+			return prev
+		})
 		go func() {
+			committed := false
+			abortedSwitch := false
 			defer func() {
 				cancel()
-				setRunning(false)
+				if !committed && genRef.Current.Load() == gen {
+					runMatch := runSeqRef.Current.Load() == runSeq
+					resync := abortedSwitch && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if runMatch || resync {
+						updateDocState(func(prev sysDoctorState) sysDoctorState {
+							if prev.gen != gen {
+								return prev
+							}
+							if runMatch && prev.runSeq == runSeq {
+								prev.runMode = ""
+							}
+							if resync {
+								prev.rollbackResync = true
+								prev.resultsRollbackResync = true
+							}
+							return prev
+						})
+					}
+				}
 			}()
+			if genRef.Current.Load() != gen || runSeqRef.Current.Load() != runSeq {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
 			stream, err := doctorv1connect.NewDoctorServiceClient(cli.Conn()).Run(ctx, &doctorv1.RunRequest{Repair: repair})
 			if err != nil {
 				if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled {
 					return
 				}
-				msg := state.ErrorMessage(err)
-				setDocErr(msg)
-				p.app.Notify("error", "Doctor", msg)
+				if genRef.Current.Load() != gen {
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedSwitch = true
+					return
+				}
+				if runSeqRef.Current.Load() != runSeq {
+					return
+				}
+				msg := rewriteSlashFindingText(state.ErrorMessage(err), nil)
+				committed = true
+				updateDocState(func(prev sysDoctorState) sysDoctorState {
+					if prev.gen != gen || prev.runSeq != runSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.runMode = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							prev.resultsRollbackResync = true
+						}
+						return prev
+					}
+					prev.err = msg
+					prev.runMode = ""
+					prev.resultsRollbackResync = false
+					return prev
+				})
+				if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Doctor", msg)
+				}
 				return
 			}
 			var acc []*doctorv1.Result
+			var streamErrMsg string
 			for {
 				msg, rerr := stream.Receive()
+				if genRef.Current.Load() != gen {
+					_ = stream.Close()
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					_ = stream.Close()
+					abortedSwitch = true
+					return
+				}
+				if runSeqRef.Current.Load() != runSeq {
+					_ = stream.Close()
+					return
+				}
 				if rerr != nil {
 					if rerr != io.EOF && !errors.Is(rerr, context.Canceled) && ctx.Err() != context.Canceled {
-						errMsg := state.ErrorMessage(rerr)
-						setDocErr(errMsg)
-						p.app.Notify("error", "Doctor", errMsg)
+						streamErrMsg = rewriteSlashFindingText(state.ErrorMessage(rerr), nil)
+						p.app.Notify("error", "Doctor", streamErrMsg)
 					}
 					break
 				}
 				if res := msg.GetResult(); res != nil {
 					acc = append(acc, res)
-					setResults(append([]*doctorv1.Result(nil), acc...))
+					snap := append([]*doctorv1.Result(nil), acc...)
+					updateDocState(func(prev sysDoctorState) sysDoctorState {
+						if prev.gen != gen || prev.runSeq != runSeq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.runMode = ""
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.rollbackResync = true
+								prev.resultsRollbackResync = true
+							}
+							return prev
+						}
+						prev.results = snap
+						return prev
+					})
 				}
 			}
 			_ = stream.Close()
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			if runSeqRef.Current.Load() != runSeq {
+				return
+			}
+			committed = true
+			updateDocState(func(prev sysDoctorState) sysDoctorState {
+				if prev.gen != gen || prev.runSeq != runSeq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.runMode = ""
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+						prev.resultsRollbackResync = true
+					}
+					return prev
+				}
+				if streamErrMsg != "" {
+					prev.err = streamErrMsg
+				}
+				prev.runMode = ""
+				prev.resultsRollbackResync = false
+				return prev
+			})
 		}()
 	}
 
-	m.UseEffect(c, func() m.Cleanup { reloadAllStatus(); return nil }, p.linkRev, p.profile)
-
-	warnCount, failCount, dismissedCount := 0, 0, 0
+	warnCheckCount, failCheckCount, dismissedCount := 0, 0, 0
 	hasFixable := false
+	sortedResults := slices.Clone(results)
+	slices.SortStableFunc(sortedResults, func(a, b *doctorv1.Result) int {
+		return cmp.Compare(doctorResultRank(a), doctorResultRank(b))
+	})
+	issueCheckCount, totalCheckCount := 0, 0
+	for _, res := range sortedResults {
+		if len(res.GetFindings()) == 0 && len(res.GetRepairs()) == 0 {
+			continue
+		}
+		totalCheckCount++
+		switch doctorResultRank(res) {
+		case 0:
+			failCheckCount++
+			issueCheckCount++
+		case 1:
+			warnCheckCount++
+			issueCheckCount++
+		}
+		for _, f := range res.GetFindings() {
+			if f.GetDismissed() {
+				dismissedCount++
+				continue
+			}
+			if f.GetRepairable() {
+				hasFixable = true
+			}
+		}
+	}
+	effectiveDocFilter := docFilter
+	if effectiveDocFilter == "auto" {
+		if issueCheckCount > 0 {
+			effectiveDocFilter = "issues"
+		} else {
+			effectiveDocFilter = "all"
+		}
+	}
+	if effectiveDocFilter == "issues" && issueCheckCount == 0 {
+		effectiveDocFilter = "all"
+	}
+	displayResults := make([]*doctorv1.Result, 0, len(sortedResults))
+	for _, res := range sortedResults {
+		if len(res.GetFindings()) == 0 && len(res.GetRepairs()) == 0 {
+			continue
+		}
+		if effectiveDocFilter == "issues" && doctorResultRank(res) > 1 {
+			continue
+		}
+		displayResults = append(displayResults, res)
+	}
+
+	effW := sysEffectiveW(p.paneW, win.W)
+	docContentW := sysEditorialContentW(L, effW)
+	docCardContentW := max(16, docContentW-2*L.CardX-2)
+	wrapDocFindingHdr := docCardContentW < 50
+	docActGap := max(L.GapInline, L.GapTextBtn)
+	winH := win.H
+	if winH <= 0 {
+		winH = 28
+	}
+
+	docControlsDisabled := offline || running || docBusy
+
 	var docNodes []m.Node
 	docEmpty := !running && docErr == "" && len(results) == 0
+	if offline && !docEmpty {
+		docNodes = append(docNodes, m.Text("Not connected to server.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("doc-offline"))
+	}
 	if running {
-		docNodes = append(docNodes, m.Spinner(m.SpinnerProps{Label: "Running health checks…"}))
+		docNodes = append(docNodes, m.Spinner(m.SpinnerProps{Label: "Running health checks…"}).Key("doc-spinner"))
 	}
-	if docErr != "" {
-		docNodes = append(docNodes, m.Text("Doctor error: "+docErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+	if !offline && docErr != "" {
+		docNodes = append(docNodes, m.Text("Doctor error: "+docErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("doc-err"))
 	}
-	for i, res := range results {
+	for i, res := range displayResults {
+		checkKey := cmp.Or(res.GetCheck().GetName(), fmt.Sprintf("%d", i))
 		title := cmp.Or(res.GetCheck().GetTitle(), res.GetCheck().GetName())
 		var lines []m.Node
 		for j, f := range res.GetFindings() {
 			dismissed := f.GetDismissed()
 			col, mark := th.Success, "✓"
 			if dismissed {
-				dismissedCount++
 				col, mark = th.FGSecondary, "-"
 			} else {
-				if f.GetRepairable() {
-					hasFixable = true
-				}
 				switch f.GetStatus() {
 				case doctorv1.Status_STATUS_WARN:
 					col, mark = th.Warning, "!"
-					warnCount++
 				case doctorv1.Status_STATUS_FAIL:
 					col, mark = th.Error, "✕"
-					failCount++
 				case doctorv1.Status_STATUS_NOTE:
 					col, mark = th.FGSecondary, "·"
 				}
 			}
-			fText := mark + " " + state.CleanText(f.GetText())
+			fixInput := f.GetFix()
 			if dismissed {
-				fText += " (dismissed)"
+				fixInput = ""
+			}
+			fBodyText, cf := cleanDoctorFindingWithHeading(f.GetText(), f.GetDetail(), fixInput)
+			if dismissed {
+				fBodyText += " (dismissed)"
 			}
 			fRef := f.GetRef()
 			var fBtns []m.Node
+			var repairBtn m.Node
 			if !dismissed && f.GetRepairable() && fRef != "" {
-				fBtns = append(fBtns, uiBtn(fmt.Sprintf("doc-rep-%d-%d", i, j), "Repair", m.ButtonFlat, m.RoleWarning, docBusy || running, func() {
-					repairDoctorFinding(fRef)
+				repKey := "repair:" + fRef
+				repBtnID := fmt.Sprintf("doc-rep-%s-%d", checkKey, j)
+				repairBtn = keyedNode(repBtnID, uiBtnLoading(repBtnID, "Repair", m.ButtonFlat, m.RoleWarning, docControlsDisabled, docAction == repKey, func() {
+					if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+						return
+					}
+					clickGuard.markClickOrigin(repBtnID)
+					repairDoctorFinding(repKey, fRef)
 				}))
+				fBtns = append(fBtns, repairBtn)
 			}
+			var dismissBtn m.Node
 			if fRef != "" && (dismissed || f.GetStatus() == doctorv1.Status_STATUS_WARN || f.GetStatus() == doctorv1.Status_STATUS_FAIL) {
-				actLbl := "Dismiss"
+				actLbl, actRole := "Dismiss", m.RoleDefault
 				if dismissed {
-					actLbl = "Restore"
+					actLbl, actRole = "Restore", m.RolePrimary
 				}
-				fBtns = append(fBtns, flushTextBtn(fmt.Sprintf("doc-dis-%d-%d", i, j), actLbl, th.FGSecondary, func() {
-					dismissDoctorFinding(fRef, dismissed)
+				disKey := "dismiss:" + fRef
+				disBtnID := fmt.Sprintf("doc-dis-%s-%d", checkKey, j)
+				dismissBtn = keyedNode(disBtnID, uiBtnLoading(disBtnID, actLbl, m.ButtonText, actRole, docControlsDisabled, docAction == disKey, func() {
+					if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+						return
+					}
+					clickGuard.markClickOrigin(disBtnID)
+					dismissDoctorFinding(disKey, fRef, dismissed)
 				}))
+				fBtns = append(fBtns, dismissBtn)
 			}
-			if len(fBtns) > 0 {
-				lines = append(lines, m.HStack(
-					m.Text(fText, m.NewStyle().FGColor(col).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					m.HStack(fBtns...).Gap(L.GapInline).Style(m.NewStyle().Fixed().Align(m.AlignCenter)),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart)).Key(fmt.Sprintf("f-%d-%d", i, j)))
+			markSt := m.NewStyle().W(2).Fixed().FGColor(col).NoWrapText()
+			if !dismissed && (f.GetStatus() == doctorv1.Status_STATUS_FAIL || f.GetStatus() == doctorv1.Status_STATUS_WARN) {
+				markSt = markSt.Bold()
+			}
+			var fHeader m.Node
+			if !wrapDocFindingHdr && len(fBtns) > 0 {
+				leadRow := m.HStack(
+					m.Text(mark, markSt),
+					m.Text(fBodyText, m.NewStyle().FGColor(col).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+				).Gap(0).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignStart))
+				fHeader = m.HStack(
+					leadRow.Key("f-lead"),
+					m.HStack(fBtns...).Gap(docActGap).Style(m.NewStyle().Fixed().Align(m.AlignCenter)).Key("f-btns"),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart)).Key("f-hdr")
 			} else {
-				lines = append(lines, m.Text(fText, m.NewStyle().FGColor(col).WrapMode(m.WrapWord)).Key(fmt.Sprintf("f-%d-%d", i, j)))
+				fHeader = m.HStack(
+					m.Text(mark, markSt),
+					m.Text(fBodyText, m.NewStyle().FGColor(col).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+				).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignStart)).Key("f-hdr")
 			}
-			if det := state.CleanText(f.GetDetail()); det != "" {
-				lines = append(lines, m.Text(det, m.NewStyle().FGColor(th.FGSecondary).PadTRBL(0, 0, 0, 2).WrapMode(m.WrapWord)).Key(fmt.Sprintf("fd-%d-%d", i, j)))
+			findingRows := []m.Node{fHeader}
+			if cf.detail != "" {
+				findingRows = append(findingRows, m.Text(cf.detail, m.NewStyle().FGColor(th.FGSecondary).PadTRBL(0, 0, 0, 2).WrapMode(m.WrapWord)).Key("f-detail"))
 			}
-			if fix := state.CleanText(f.GetFix()); fix != "" && !dismissed {
-				lines = append(lines, m.Text("Fix: "+fix, m.NewStyle().FGColor(th.Primary).PadTRBL(0, 0, 0, 2).WrapMode(m.WrapWord)).Key(fmt.Sprintf("fx-%d-%d", i, j)))
+			if cf.fix != "" && !dismissed {
+				findingRows = append(findingRows, m.RichText(m.Props{
+					Key:   "f-fix",
+					Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, 2).WrapMode(m.WrapWord),
+				},
+					m.S("Fix: ", m.NewStyle().FGColor(th.FGSecondary).Bold()),
+					m.S(cf.fix, m.NewStyle().FGColor(th.FG)),
+				))
 			}
+			var navBtns []m.Node
+			if !dismissed && len(cf.actions) > 0 {
+				for k, act := range cf.actions {
+					if act.kind == "system" && act.target == "doctor" {
+						continue
+					}
+					navBtnID := fmt.Sprintf("doc-nav-%s-%d-%d", checkKey, j, k)
+					if btn := buildDocNavBtn(navBtnID, act, p, th); btn != nil {
+						navBtns = append(navBtns, keyedNode(navBtnID, btn))
+					}
+				}
+			}
+			if wrapDocFindingHdr {
+				mergedBtns := make([]m.Node, 0, len(fBtns)+len(navBtns))
+				if repairBtn != nil {
+					mergedBtns = append(mergedBtns, repairBtn)
+				}
+				mergedBtns = append(mergedBtns, navBtns...)
+				if dismissBtn != nil {
+					mergedBtns = append(mergedBtns, dismissBtn)
+				}
+				if len(mergedBtns) > 0 {
+					findingRows = append(findingRows, m.Box(m.Props{
+						Key:   "f-acts",
+						Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, 2),
+					}, m.HStack(mergedBtns...).Gap(0).Style(
+						m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(docActGap, L.GapWrapY).WrapItems(),
+					)))
+				}
+			} else if len(navBtns) > 0 {
+				findingRows = append(findingRows, m.Box(m.Props{
+					Key:   "f-nav",
+					Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, 2),
+				}, wrapTextActionRow(L, navBtns...)))
+			}
+			findingSt := m.NewStyle().WPct(100)
+			if j > 0 {
+				findingSt = findingSt.PadTRBL(1, 0, 0, 0)
+			}
+			lines = append(lines, m.VStack(findingRows...).Gap(0).Style(findingSt).Key(fmt.Sprintf("f-%s-%d", checkKey, j)))
 		}
 		for j, rep := range res.GetRepairs() {
-			if errText := state.CleanText(rep.GetError()); errText != "" {
-				lbl := cmp.Or(state.CleanText(rep.GetSaid()), rep.GetRef())
-				msg := "✕ Repair failed: " + errText
-				if lbl != "" {
-					msg = "✕ Repair failed (" + lbl + "): " + errText
-				}
-				lines = append(lines, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key(fmt.Sprintf("rp-%d-%d", i, j)))
+			repSt := m.NewStyle().WPct(100).Align(m.AlignStart)
+			if j > 0 || len(res.GetFindings()) > 0 {
+				repSt = repSt.PadTRBL(1, 0, 0, 0)
+			}
+			if msg, isErr := formatDoctorRepairMsg(rep); isErr {
+				lines = append(lines, m.HStack(
+					m.Text("✕", m.NewStyle().W(2).Fixed().FGColor(th.Error).Bold().NoWrapText()),
+					m.Text(msg, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+				).Gap(0).Style(repSt).Key(fmt.Sprintf("rp-%s-%d", checkKey, j)))
 			} else {
-				msg := "✓ Repaired: " + cmp.Or(state.CleanText(rep.GetSaid()), rep.GetRef(), "completed")
-				lines = append(lines, m.Text(msg, m.NewStyle().FGColor(th.Success).WrapMode(m.WrapWord)).Key(fmt.Sprintf("rp-%d-%d", i, j)))
+				lines = append(lines, m.HStack(
+					m.Text("✓", m.NewStyle().W(2).Fixed().FGColor(th.Success).NoWrapText()),
+					m.Text(msg, m.NewStyle().FGColor(th.Success).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+				).Gap(0).Style(repSt).Key(fmt.Sprintf("rp-%s-%d", checkKey, j)))
 			}
 		}
 		if len(lines) > 0 {
-			docNodes = append(docNodes, keyedNode(fmt.Sprintf("dr-%d", i), cardBox(L, th, true,
+			docNodes = append(docNodes, keyedNode("dr-"+checkKey, cardBox(L, th, true,
 				m.Text(state.CleanText(title), m.NewStyle().FGColor(th.FGHighlight).Bold().WrapMode(m.WrapWord)),
 				m.VStack(lines...).Gap(0).Style(m.NewStyle().WPct(100)),
 			)))
@@ -5828,24 +10547,42 @@ var sysDoctorComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 
 	docActions := func() m.Node {
 		btns := []m.Node{
-			uiBtnLoading("doc-run-btn", "Run Doctor", m.ButtonSolid, m.RolePrimary, running, running, func() {
-				runDoctor(false)
-			}),
+			keyedNode("doc-run-btn", uiBtnLoading("doc-run-btn", "Run Doctor", m.ButtonSolid, m.RolePrimary, docControlsDisabled, runMode == "run", func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				clickGuard.markClickOrigin("doc-run-btn")
+				paneFocusedRef.Current.Store(true)
+				runDoctor(false, true)
+			})),
 		}
-		if hasFixable {
-			btns = append(btns, uiBtn("doc-fix-btn", "Run Fix", m.ButtonFlat, m.RoleWarning, running, func() {
-				runDoctor(true)
-			}))
+		if hasFixable || runMode == "fix" {
+			btns = append(btns, keyedNode("doc-fix-btn", uiBtnLoading("doc-fix-btn", "Run Fix", m.ButtonFlat, m.RoleWarning, docControlsDisabled, runMode == "fix", func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				clickGuard.markClickOrigin("doc-fix-btn")
+				paneFocusedRef.Current.Store(true)
+				runDoctor(true, true)
+			})))
 		}
 		return m.HStack(btns...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 	}
 
 	var scheduledAreaRows []string
+	docLeadMsg := "Checks providers, config, tools, and runtime."
+	if offline && docChecks == nil {
+		docLeadMsg = "Not connected to server."
+	}
 	if docEmpty {
-		docNodes = append(docNodes, m.VStack(
-			m.Text("Checks providers, config, tools, and runtime.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-			docActions(),
-		).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)))
+		emptyTop := []m.Node{
+			m.Text(docLeadMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("doc-empty-lead"),
+			keyedNode("doc-empty-actions", docActions()),
+		}
+		if offline && docChecks != nil {
+			emptyTop = append(emptyTop, m.Text("Not connected to server.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("doc-empty-offline"))
+		}
+		docNodes = append(docNodes, m.VStack(emptyTop...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)).Key("doc-empty"))
 		if docChecks != nil && len(docChecks.GetChecks()) > 0 {
 			areaTitles := make(map[string]string, len(docChecks.GetAreas()))
 			var areaOrder []string
@@ -5865,7 +10602,7 @@ var sysDoctorComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			}
 			var previewRows []m.Node
 			previewHdr := fmt.Sprintf("Scheduled Checks (%d)", len(docChecks.GetChecks()))
-			previewRows = append(previewRows, microLabel(th, previewHdr))
+			previewRows = append(previewRows, keyedNode("chk-area-hdr", microLabel(th, previewHdr)))
 			for idx, aname := range areaOrder {
 				names := byArea[aname]
 				if len(names) == 0 {
@@ -5882,716 +10619,109 @@ var sysDoctorComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				))
 			}
 			if len(previewRows) > 1 {
-				docNodes = append(docNodes, m.Divider(), m.VStack(previewRows...).Gap(0).Style(m.NewStyle().WPct(100)))
+				docNodes = append(docNodes,
+					m.Divider().Key("doc-sched-div"),
+					m.VStack(previewRows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("doc-sched-list"),
+				)
 			}
 		}
 	}
 
 	var docSummary m.Node
 	if len(results) > 0 {
-		parts := []string{pluralCount(len(results), "check", "checks")}
-		if failCount > 0 {
-			parts = append(parts, fmt.Sprintf("%d failed", failCount))
+		summaryChecks := totalCheckCount
+		if summaryChecks == 0 {
+			summaryChecks = len(results)
 		}
-		if warnCount > 0 {
-			parts = append(parts, fmt.Sprintf("%d warn", warnCount))
+		sepSpan := m.S(" · ", m.NewStyle().FGColor(th.FGSecondary))
+		spans := []m.Span{
+			m.S(pluralCount(summaryChecks, "check", "checks"), m.NewStyle().FGColor(th.FGSecondary)),
+		}
+		if failCheckCount == 0 && warnCheckCount == 0 {
+			spans = append(spans, sepSpan, m.S("All clear", m.NewStyle().FGColor(th.Success).Bold()))
+		} else {
+			if failCheckCount > 0 {
+				spans = append(spans, sepSpan, m.S(fmt.Sprintf("%d failed", failCheckCount), m.NewStyle().FGColor(th.Error).Bold()))
+			}
+			if warnCheckCount > 0 {
+				spans = append(spans, sepSpan, m.S(fmt.Sprintf("%d warn", warnCheckCount), m.NewStyle().FGColor(th.Warning).Bold()))
+			}
 		}
 		if dismissedCount > 0 {
-			parts = append(parts, fmt.Sprintf("%d dismissed", dismissedCount))
+			spans = append(spans, sepSpan, m.S(fmt.Sprintf("%d dismissed", dismissedCount), m.NewStyle().FGColor(th.FGSecondary)))
 		}
-		sumCol := th.FGSecondary
-		if failCount > 0 {
-			sumCol = th.Error
-		} else if warnCount > 0 {
-			sumCol = th.Warning
-		}
-		docSummary = m.Text(strings.Join(parts, " · "), m.NewStyle().FGColor(sumCol).MinW(0).Truncate())
-	}
-
-	// Build compact actionable cards for Background Service, Updates, and Backups.
-	docWinW := win.W
-	if docWinW <= 0 {
-		docWinW = 180
-	}
-	docWinH := win.H
-	if docWinH <= 0 {
-		docWinH = 28
-	}
-	narrow := win.W > 0 && win.W < doctorNarrowBreakpoint
-	narrowSingle := narrow && docWinH <= 34
-	threeCol := !narrow && (win.W == 0 || win.W >= doctorWideCardBreak)
-
-	daemonTagLbl, daemonTagCol := "Checking", th.FGSecondary
-	daemonInstalled := false
-	var daemonUnitName string
-	var daemonWorking string
-	var daemonBtns []m.Node
-	var daemonDetail string
-	if daemonErr != "" {
-		daemonTagLbl, daemonTagCol = "Unavailable", th.Error
-		daemonDetail = daemonErr
-	} else if daemonRep != nil {
-		daemonWorking = state.CleanText(daemonRep.GetWorking())
-		u := daemonRep.GetUnit()
-		daemonInstalled = u != nil && u.GetName() != ""
-		managedBy := state.CleanText(daemonRep.GetManagedBy())
-		switch {
-		case daemonInstalled:
-			daemonUnitName = u.GetName()
-			st := cmp.Or(u.GetState(), daemonRep.GetRuntime().GetState(), "installed")
-			daemonTagLbl = humanLabel(st)
-			daemonRunning := strings.EqualFold(st, "active") || strings.EqualFold(st, "running")
-			if daemonRunning {
-				daemonTagCol = th.Success
-			} else {
-				daemonTagCol = th.Warning
-			}
-			var parts []string
-			if managedBy != "" {
-				parts = append(parts, "Managed by "+managedBy)
-			} else if b := state.CleanText(daemonRep.GetBackend()); b != "" {
-				parts = append(parts, "Manager: "+b)
-			}
-			parts = append(parts, u.GetName())
-			if addr := state.CleanText(daemonRep.GetRuntime().GetAddress()); addr != "" {
-				parts = append(parts, addr)
-			}
-			daemonDetail = strings.Join(parts, " · ")
-			if daemonRunning {
-				daemonBtns = append(daemonBtns,
-					uiBtn("svc-restart", "Restart", m.ButtonText, m.RoleDefault, daemonBusy, func() {
-						runDaemonStopOrRestart("restart", false)
-					}),
-					uiBtn("svc-stop", "Stop", m.ButtonText, m.RoleDanger, daemonBusy, func() {
-						runDaemonStopOrRestart("stop", false)
-					}),
-				)
-			} else {
-				daemonBtns = append(daemonBtns,
-					uiBtn("svc-start", "Start", m.ButtonFlat, m.RolePrimary, daemonBusy, func() {
-						runDaemonAction("Start service", func(ctx context.Context, svc installv1connect.DaemonServiceClient) error {
-							_, err := svc.Start(ctx, &installv1.StartRequest{})
-							return err
-						})
-					}),
-				)
-			}
-			if u.GetOwned() && managedBy == "" {
-				daemonBtns = append(daemonBtns, uiBtn("svc-uninstall", "Uninstall", m.ButtonText, m.RoleDanger, daemonBusy, func() {
-					setConfirmDaemonRemove(true)
-				}))
-			}
-		case daemonRep.GetAvailable() && managedBy == "":
-			daemonTagLbl, daemonTagCol = "Not installed", th.FGSecondary
-			if b := state.CleanText(daemonRep.GetBackend()); b != "" {
-				daemonDetail = "Manager: " + b
-			} else {
-				daemonDetail = "Service manager available"
-			}
-			installLbl := "Install Service"
-			if threeCol {
-				installLbl = "Install"
-			}
-			daemonBtns = append(daemonBtns, uiBtn("svc-install", installLbl, m.ButtonFlat, m.RolePrimary, daemonBusy, func() {
-				runDaemonAction("Install service", func(ctx context.Context, svc installv1connect.DaemonServiceClient) error {
-					_, err := svc.Install(ctx, &installv1.InstallRequest{Start: true})
-					return err
-				})
-			}))
-		default:
-			if managedBy != "" {
-				daemonTagLbl, daemonTagCol = "Managed", th.FGSecondary
-				daemonDetail = "Managed by " + managedBy
-			} else {
-				daemonTagLbl, daemonTagCol = "Unavailable", th.FGSecondary
-				daemonDetail = cmp.Or(state.CleanText(daemonRep.GetUnavailable()), state.CleanText(daemonRep.GetRefusal()), "No background service manager detected.")
-			}
-		}
-	}
-
-	updTagLbl, updTagCol := "Checking", th.FGSecondary
-	updMeta := ""
-	updMetaCompact := ""
-	updCanApply := false
-	var updNotices []struct {
-		text string
-		col  m.Color
-	}
-	if updErr != "" {
-		updTagLbl, updTagCol = "Error", th.Error
-		updMeta = updErr
-		updMetaCompact = updErr
-	} else if updStatus != nil {
-		ver := cmp.Or(updStatus.GetBuild().GetShown(), updStatus.GetBuild().GetVersion(), "unknown")
-		ch := cmp.Or(updStatus.GetChannel(), "default")
-		updMeta = fmt.Sprintf("%s · %s", ver, ch)
-		updMetaCompact = fmt.Sprintf("%s · %s", compactUpdateVersion(updStatus.GetBuild()), ch)
-		off := updStatus.GetOffer()
-		checked := off != nil && ((off.GetChecked() != nil && off.GetChecked().IsValid()) || off.GetNewer() || off.GetFailure() != "")
-		switch {
-		case !checked:
-			updTagLbl, updTagCol = "Not checked", th.FGSecondary
-		case off.GetFailure() != "":
-			updTagLbl, updTagCol = "Check failed", th.Error
-			updNotices = append(updNotices, struct {
-				text string
-				col  m.Color
-			}{text: "Update check failed: " + state.CleanText(off.GetFailure()), col: th.Error})
-		case off.GetNewer() && off.GetVersion() != "":
-			updTagLbl, updTagCol = "Update "+off.GetVersion(), th.Warning
-			updCanApply = updStatus.GetRefusal() == ""
-		case off.GetNewer():
-			updTagLbl, updTagCol = "Update available", th.Warning
-			updCanApply = updStatus.GetRefusal() == ""
-		default:
-			updTagLbl, updTagCol = "Up to date", th.Success
-		}
-		if ref := state.CleanText(updStatus.GetRefusal()); ref != "" {
-			updNotices = append(updNotices, struct {
-				text string
-				col  m.Color
-			}{text: ref, col: th.Warning})
-		}
-		if owed := updStatus.GetOwed(); len(owed) > 0 {
-			fails := updStatus.GetFailures()
-			var parts []string
-			for _, item := range owed {
-				if ferr := state.CleanText(fails[item]); ferr != "" {
-					parts = append(parts, item+" ("+ferr+")")
-				} else {
-					parts = append(parts, item)
-				}
-			}
-			updNotices = append(updNotices, struct {
-				text string
-				col  m.Color
-			}{text: "Pending update tasks: " + strings.Join(parts, ", "), col: th.Warning})
-		}
-		if stale := updStatus.GetStale(); len(stale) > 0 {
-			updNotices = append(updNotices, struct {
-				text string
-				col  m.Color
-			}{text: "Restart needed: " + strings.Join(stale, ", "), col: th.Warning})
-		}
-	}
-	updBtns := []m.Node{
-		uiBtnLoading("upd-check-btn", "Check", m.ButtonFlat, m.RolePrimary, updChecking || updApplying, updChecking, checkUpdates),
-	}
-	if updCanApply {
-		updBtns = append(updBtns, uiBtnLoading("upd-apply-btn", "Apply", m.ButtonSolid, m.RoleWarning, updApplying || updChecking, updApplying, func() {
-			applyUpdate(false)
-		}))
-	}
-
-	archCnt := 0
-	if archResp != nil {
-		archCnt = len(archResp.GetArchives())
-	}
-	snapCnt := 0
-	if snapResp != nil {
-		snapCnt = len(snapResp.GetSnapshots())
-	}
-	backupCounts := fmt.Sprintf("%s · %s", pluralCount(archCnt, "archive", "archives"), pluralCount(snapCnt, "snapshot", "snapshots"))
-	backupSched := ""
-	if archResp != nil {
-		backupSched = formatBackupSchedule(archResp.GetSchedule())
-	}
-	backupMeta := backupCounts
-	if backupErr != "" {
-		backupMeta = backupErr
-	} else if backupSched != "" {
-		backupMeta += " · " + backupSched
-	}
-	bkpTag := "Manual"
-	if archResp != nil {
-		bkpTag = formatBackupScheduleCompact(archResp.GetSchedule())
-	}
-	bkpTagCol := th.FGSecondary
-	if backupErr != "" {
-		bkpTag = "Error"
-		bkpTagCol = th.Error
-	}
-	snapBtnLabel := "Take Snapshot"
-	archBtnLabel := "Create Archive"
-	if threeCol || (win.W > 0 && win.W < 125) {
-		snapBtnLabel = "Snapshot"
-		archBtnLabel = "Archive"
-	}
-	bkpBusyAny := snapBusy || bkpStreamBusy
-	bkpActionBtns := []m.Node{
-		uiBtnLoading("bkp-snap-btn", snapBtnLabel, m.ButtonFlat, m.RolePrimary, bkpBusyAny, snapBusy, takeSnapshot),
-		uiBtnLoading("bkp-create-btn", archBtnLabel, m.ButtonFlat, m.RoleDefault, bkpBusyAny, bkpStreamBusy, createBackupArchive),
-	}
-	bkpBtns := slices.Clone(bkpActionBtns)
-	if archCnt > 0 || snapCnt > 0 {
-		listLbl := "Manage"
-		if threeCol {
-			listLbl = "List"
-		}
-		if backupsExpanded {
-			listLbl = "Hide"
-		}
-		bkpBtns = append(bkpBtns, uiBtn("bkp-toggle-list", listLbl, m.ButtonText, m.RoleDefault, false, func() {
-			setBackupsExpanded(!backupsExpanded)
-		}))
-	}
-
-	statPaneW := docWinW
-	if !narrow {
-		statPaneW = docWinW - (docWinW*2)/5
-	}
-	statContentW := max(20, statPaneW-2*L.PaneX)
-	statCardInnerW := max(16, statContentW-2*L.CardX-2)
-
-	var statNodes []m.Node
-	estTopCardsH := 0
-	if threeCol {
-		topCard3 := func(children ...m.Node) m.Node {
-			return m.Box(m.Props{
-				Style: m.NewStyle().WPct(100).HPct(100).Col().GapAll(0).
-					WithBorder(m.BorderRounded).WithBorderColor(th.Border).
-					PadXY(L.CardX, 0),
-			}, children...)
-		}
-		daemonDetailCol := th.FGSecondary
-		if daemonErr != "" {
-			daemonDetailCol = th.Error
-		}
-		daemonTitle := "Service"
-		daemonLine2 := cmp.Or(daemonDetail, "Checking service manager…")
-		if daemonInstalled {
-			daemonLine2 = cmp.Or(daemonDetail, "Installed")
-		}
-		daemonCard3 := topCard3(
-			m.HStack(
-				m.Text(daemonTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-				statusTag(th, daemonTagLbl, daemonTagCol),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-			m.Text(daemonLine2, m.NewStyle().FGColor(daemonDetailCol).Truncate()),
-			m.HStack(daemonBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
-		)
-		updLine2Col := th.FGSecondary
-		if updErr != "" {
-			updLine2Col = th.Error
-		}
-		updCard3Rows := []m.Node{
-			m.HStack(
-				m.Text("Updates", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-				statusTag(th, updTagLbl, updTagCol),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-			m.Text(cmp.Or(updMetaCompact, "Loading build info…"), m.NewStyle().FGColor(updLine2Col).Truncate()),
-			m.HStack(updBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
-		}
-		if updApplyStatus != "" {
-			updCard3Rows = append(updCard3Rows, m.Text(updApplyStatus, m.NewStyle().FGColor(th.Primary).Truncate()))
-		}
-		updCard3 := topCard3(updCard3Rows...)
-		bkpLine2 := backupCounts
-		bkpLine2Col := th.FGSecondary
-		if backupErr != "" {
-			bkpLine2 = backupErr
-			bkpLine2Col = th.Error
-		}
-		bkpCard3Rows := []m.Node{
-			m.HStack(
-				m.Text("Backups", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-				statusTag(th, bkpTag, bkpTagCol),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-			m.Text(bkpLine2, m.NewStyle().FGColor(bkpLine2Col).Truncate()),
-			m.HStack(bkpBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
-		}
-		backupCard3 := topCard3(bkpCard3Rows...)
-		statNodes = append(statNodes, m.HStack(
-			m.Box(m.Props{Style: m.NewStyle().Flex(1).Basis(m.Cells(0)).MinW(0)}, daemonCard3),
-			m.Box(m.Props{Style: m.NewStyle().Flex(1).Basis(m.Cells(0)).MinW(0)}, updCard3),
-			m.Box(m.Props{Style: m.NewStyle().Flex(1).Basis(m.Cells(0)).MinW(0)}, backupCard3),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStretch)))
-		estTopCardsH = 5
-		if len(daemonBtns) >= 3 || len(bkpBtns) >= 3 {
-			estTopCardsH++
-		}
-		if updApplyStatus != "" {
-			estTopCardsH++
-		}
-		if daemonWorking != "" {
-			workLine := "Service busy: " + daemonWorking
-			statNodes = append(statNodes, m.Text(workLine, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-			estTopCardsH += settingsWrappedLines(workLine, statContentW)
-		}
-		for _, un := range updNotices {
-			statNodes = append(statNodes, m.Text(un.text, m.NewStyle().FGColor(un.col).WrapMode(m.WrapWord)))
-			estTopCardsH += settingsWrappedLines(un.text, statContentW)
-		}
-	} else {
-		daemonStackBtns := win.W > 0 && (win.W < 125 || statCardInnerW < 62)
-		var daemonCardItems []m.Node
-		if daemonStackBtns {
-			daemonCardItems = append(daemonCardItems, m.HStack(
-				m.Text("Background Service", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-				statusTag(th, daemonTagLbl, daemonTagCol),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-		} else {
-			hdrParts := []m.Node{
-				m.Text("Background Service", m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed()),
-				statusTag(th, daemonTagLbl, daemonTagCol),
-				m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}),
-			}
-			if len(daemonBtns) > 0 {
-				hdrParts = append(hdrParts, m.HStack(daemonBtns...).Gap(L.GapInline).Style(m.NewStyle().Fixed().Align(m.AlignCenter)))
-			}
-			daemonCardItems = append(daemonCardItems, m.HStack(hdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-		}
-		if daemonDetail != "" {
-			detSt := m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)
-			if daemonErr != "" {
-				detSt = m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)
-			}
-			daemonCardItems = append(daemonCardItems, m.Text(daemonDetail, detSt))
-		}
-		if daemonWorking != "" {
-			daemonCardItems = append(daemonCardItems, m.Text("Active work: "+daemonWorking, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-		}
-		if daemonStackBtns && len(daemonBtns) > 0 {
-			daemonCardItems = append(daemonCardItems, m.HStack(daemonBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()))
-		}
-		daemonCard := cardBox(L, th, true, daemonCardItems...)
-
-		updMetaSt := m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)
-		if updErr != "" {
-			updMetaSt = m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)
-		}
-		updStackBtns := win.W > 0 && statCardInnerW < 58
-		var updCardRows []m.Node
-		if updStackBtns {
-			updCardRows = append(updCardRows,
-				m.HStack(
-					m.Text("Updates", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-					statusTag(th, updTagLbl, updTagCol),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.Text(cmp.Or(updMeta, "Loading build info…"), updMetaSt),
-				m.HStack(updBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
-			)
-		} else {
-			updCardRows = append(updCardRows,
-				m.HStack(
-					m.Text("Updates", m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed()),
-					statusTag(th, updTagLbl, updTagCol),
-					m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}),
-					m.HStack(updBtns...).Gap(L.GapInline).Style(m.NewStyle().Fixed().Align(m.AlignCenter)),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.Text(cmp.Or(updMeta, "Loading build info…"), updMetaSt),
-			)
-		}
-		for _, un := range updNotices {
-			updCardRows = append(updCardRows, m.Text(un.text, m.NewStyle().FGColor(un.col).WrapMode(m.WrapWord)))
-		}
-		if updApplyStatus != "" {
-			updCardRows = append(updCardRows, m.Text(updApplyStatus, m.NewStyle().FGColor(th.Primary).WrapMode(m.WrapWord)))
-		}
-		updCard := cardBox(L, th, true, updCardRows...)
-
-		backupMetaSt := m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)
-		if backupErr != "" {
-			backupMetaSt = m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)
-		}
-		bkpStackBtns := win.W > 0 && statCardInnerW < 58
-		var backupCardRows []m.Node
-		if bkpStackBtns {
-			backupCardRows = append(backupCardRows,
-				m.HStack(
-					m.Text("Backups", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-					statusTag(th, bkpTag, bkpTagCol),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.Text(backupMeta, backupMetaSt),
-				m.HStack(bkpBtns...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
-			)
-		} else {
-			backupCardRows = append(backupCardRows,
-				m.HStack(
-					m.Text("Backups", m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText().Fixed()),
-					statusTag(th, bkpTag, bkpTagCol),
-					m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0)}),
-					m.HStack(bkpBtns...).Gap(L.GapInline).Style(m.NewStyle().Fixed().Align(m.AlignCenter)),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.Text(backupMeta, backupMetaSt),
-			)
-		}
-		backupCard := cardBox(L, th, true, backupCardRows...)
-		statNodes = append(statNodes, daemonCard, updCard, backupCard)
-		estTopCardsH = (2 + len(daemonCardItems)) + (2 + len(updCardRows)) + (2 + len(backupCardRows))
-		if daemonDetail != "" {
-			estTopCardsH += max(0, settingsWrappedLines(daemonDetail, statCardInnerW)-1)
-		}
-		if daemonWorking != "" {
-			estTopCardsH += max(0, settingsWrappedLines("Active work: "+daemonWorking, statCardInnerW)-1)
-		}
-		for _, un := range updNotices {
-			estTopCardsH += max(0, settingsWrappedLines(un.text, statCardInnerW)-1)
-		}
-	}
-
-	if bkpStatus != "" && !backupsExpanded {
-		statNodes = append(statNodes, m.Text(bkpStatus, m.NewStyle().FGColor(th.Primary).WrapMode(m.WrapWord)))
-		estTopCardsH += settingsWrappedLines(bkpStatus, statContentW)
-	}
-
-	estBackupsListH := 0
-	if backupsExpanded {
-		var bRows []m.Node
-		bRows = append(bRows, m.HStack(
-			m.Text("Snapshots & Archives", m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
-			uiBtn("bkp-list-close", "Hide", m.ButtonFlat, m.RoleDefault, false, func() { setBackupsExpanded(false) }),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-		if bkpStatus != "" {
-			bRows = append(bRows, m.Text(bkpStatus, m.NewStyle().FGColor(th.Primary).WrapMode(m.WrapWord)))
-			estBackupsListH += max(0, settingsWrappedLines(bkpStatus, statCardInnerW)-1)
-		}
-		snaps := snapResp.GetSnapshots()
-		if len(snaps) > 0 {
-			bRows = append(bRows, m.Text(fmt.Sprintf("Snapshots (%d)", len(snaps)), m.NewStyle().FGColor(th.FGSecondary).Bold().NoWrapText().PadTRBL(1, 0, 0, 0)))
-			estBackupsListH++
-			limit := min(len(snaps), 10)
-			for i := 0; i < limit; i++ {
-				sn := snaps[i]
-				snID := sn.GetId()
-				meta := []string{snID}
-				if lbl := state.CleanText(sn.GetLabel()); lbl != "" {
-					meta = append(meta, lbl)
-				}
-				if ts := sn.GetMade(); ts != nil && ts.IsValid() {
-					meta = append(meta, ts.AsTime().Local().Format("2006-01-02 15:04"))
-				}
-				if rsn := state.CleanText(sn.GetReason()); rsn != "" {
-					meta = append(meta, rsn)
-				}
-				rowLabel := strings.Join(meta, " · ")
-				bRows = append(bRows, m.HStack(
-					m.Text(rowLabel, m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).Truncate()),
-					uiBtn(fmt.Sprintf("bkp-rest-sn-%d", i), "Restore", m.ButtonFlat, m.RoleWarning, bkpBusyAny, func() {
-						setPendingRestore(&pendingBackupRestore{
-							kind:   "snapshot",
-							target: snID,
-							label:  "snapshot " + snID,
-						})
-					}),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("sn-"+snID))
-			}
-			if len(snaps) > limit {
-				bRows = append(bRows, m.Text(fmt.Sprintf("Showing %d of %d", limit, len(snaps)), m.NewStyle().FGColor(th.FGSecondary).Italic()))
-			}
-		}
-		archs := archResp.GetArchives()
-		if len(archs) > 0 {
-			bRows = append(bRows, m.Text(fmt.Sprintf("Archives (%d)", len(archs)), m.NewStyle().FGColor(th.FGSecondary).Bold().NoWrapText().PadTRBL(1, 0, 0, 0)))
-			estBackupsListH++
-			limit := min(len(archs), 10)
-			for i := 0; i < limit; i++ {
-				ar := archs[i]
-				arPath := ar.GetPath()
-				arName := cmp.Or(state.CleanText(ar.GetName()), arPath)
-				meta := []string{arName}
-				if sz := sysFormatBytes(ar.GetSize()); sz != "" {
-					meta = append(meta, sz)
-				}
-				if ts := ar.GetMade(); ts != nil && ts.IsValid() {
-					meta = append(meta, ts.AsTime().Local().Format("2006-01-02 15:04"))
-				}
-				if sg := state.CleanText(ar.GetSigner()); sg != "" && sg != "own" {
-					meta = append(meta, sg)
-				}
-				rowLabel := strings.Join(meta, " · ")
-				bRows = append(bRows, m.HStack(
-					m.Text(rowLabel, m.NewStyle().FGColor(th.FG).Grow(1).MinW(0).Truncate()),
-					uiBtn(fmt.Sprintf("bkp-rest-ar-%d", i), "Restore", m.ButtonFlat, m.RoleWarning, bkpBusyAny, func() {
-						setPendingRestore(&pendingBackupRestore{
-							kind:   "archive",
-							target: arPath,
-							label:  "archive " + arName,
-						})
-					}),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("ar-"+arName))
-			}
-			if len(archs) > limit {
-				bRows = append(bRows, m.Text(fmt.Sprintf("Showing %d of %d", limit, len(archs)), m.NewStyle().FGColor(th.FGSecondary).Italic()))
-			}
-		}
-		if len(snaps) == 0 && len(archs) == 0 {
-			bRows = append(bRows, m.Text("No snapshots or archives recorded yet.", m.NewStyle().FGColor(th.FGSecondary)))
-		}
-		estBackupsListH += 2 + len(bRows)
-		statNodes = append(statNodes, cardBox(L, th, true, bRows...))
-	}
-
-	if statErr != "" {
-		statNodes = append(statNodes, m.Text("Failed to load status: "+statErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-	}
-	if statLoading && statusRep == nil {
-		statNodes = append(statNodes, m.Spinner(m.SpinnerProps{Label: "Loading status…"}))
-	} else if !statLoading && statErr == "" && (statusRep == nil || len(statusRep.GetSections()) == 0) {
-		statNodes = append(statNodes, m.Text("No status report available.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
-	}
-
-	statusMarkColor := func(mk statusv1.Mark) m.Color {
-		switch mk {
-		case statusv1.Mark_MARK_GOOD:
-			return th.Success
-		case statusv1.Mark_MARK_OFF:
-			return th.FGSecondary
-		case statusv1.Mark_MARK_WARN:
-			return th.Warning
-		case statusv1.Mark_MARK_BAD:
-			return th.Error
-		default:
-			return th.FG
-		}
-	}
-
-	estStatusSectionsH := 0
-	if statusRep != nil {
-		if left := state.CleanText(statusRep.GetLeft()); left != "" {
-			statNodes = append(statNodes, m.Text(left, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-			estStatusSectionsH += settingsWrappedLines(left, statContentW)
-		}
-		valAvailW := max(12, statCardInnerW-L.StatusLabelW-L.GapInline)
-		var appendStatusRows func(dst *[]m.Node, secLines *int, secTitle string, rows []*statusv1.Row, depth int, keyPrefix string)
-		appendStatusRows = func(dst *[]m.Node, secLines *int, secTitle string, rows []*statusv1.Row, depth int, keyPrefix string) {
-			indent := strings.Repeat("  ", depth)
-			noteIndent := 2 + depth*2
-			if statCardInnerW >= 56 {
-				noteIndent = L.StatusLabelW + L.GapInline + depth*2
-			}
-			noteAvailW := max(12, statCardInnerW-noteIndent)
-			for j, row := range rows {
-				lbl := state.CleanText(row.GetLabel())
-				if depth == 0 && strings.EqualFold(secTitle, "Server") && strings.EqualFold(lbl, "Server") {
-					lbl = "Runtime"
-				}
-				val, valSetupArg := extractSetupSlashHint(condenseStatusValue(row.GetValue()))
-				valCol := statusMarkColor(row.GetMark())
-				rowKey := fmt.Sprintf("%s-%d", keyPrefix, j)
-				rowItems := []m.Node{
-					m.Text(indent+lbl, m.NewStyle().W(L.StatusLabelW).Fixed().FGColor(th.FGSecondary).Truncate()),
-					m.Text(val, m.NewStyle().FGColor(valCol).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-				}
-				if valSetupArg != "" {
-					setupTarget := valSetupArg
-					btnLbl := "Open Setup"
-					if setupTarget == "model" && p.openProviders != nil && p.onTab == nil {
-						btnLbl = "Open Providers"
-					}
-					rowItems = append(rowItems, uiBtn("stat-setup-"+rowKey, btnLbl, m.ButtonFlat, m.RolePrimary, false, func() {
-						if p.onTab != nil {
-							p.onTab("setup")
-						} else if setupTarget == "model" && p.openProviders != nil {
-							p.openProviders()
-						}
-					}))
-				}
-				*dst = append(*dst, m.HStack(rowItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignStart)).Key(rowKey))
-				*secLines += max(1, settingsWrappedLines(val, valAvailW))
-				for k, noteRaw := range row.GetNotes() {
-					note, noteSetupArg := extractSetupSlashHint(strings.TrimRight(state.CleanText(noteRaw), "\n"))
-					if note == "" && noteSetupArg == "" {
-						continue
-					}
-					noteCol := th.FGSecondary
-					if row.GetMark() == statusv1.Mark_MARK_WARN {
-						noteCol = th.Warning
-					} else if row.GetMark() == statusv1.Mark_MARK_BAD {
-						noteCol = th.Error
-					}
-					noteKey := fmt.Sprintf("%s-n%d", rowKey, k)
-					if noteSetupArg != "" {
-						setupTarget := noteSetupArg
-						btnLbl := "Open Setup"
-						if setupTarget == "model" && p.openProviders != nil && p.onTab == nil {
-							btnLbl = "Open Providers"
-						}
-						noteText := cmp.Or(note, "Configure a model in Setup.")
-						*dst = append(*dst, m.Box(m.Props{
-							Key:   noteKey,
-							Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, noteIndent),
-						}, m.HStack(
-							m.Text(noteText, m.NewStyle().FGColor(noteCol).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-							uiBtn("stat-setup-"+noteKey, btnLbl, m.ButtonFlat, m.RolePrimary, false, func() {
-								if p.onTab != nil {
-									p.onTab("setup")
-								} else if setupTarget == "model" && p.openProviders != nil {
-									p.openProviders()
-								}
-							}),
-						).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart))))
-						*secLines += max(1, settingsWrappedLines(noteText, max(12, noteAvailW-m.StringWidth(btnLbl)-4-L.GapInline)))
-					} else {
-						*dst = append(*dst, m.Box(m.Props{
-							Key:   noteKey,
-							Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 0, noteIndent),
-						}, m.Text(note, m.NewStyle().FGColor(noteCol).WrapMode(m.WrapWord))))
-						*secLines += max(1, settingsWrappedLines(note, noteAvailW))
-					}
-				}
-				if sub := row.GetRows(); len(sub) > 0 {
-					appendStatusRows(dst, secLines, secTitle, sub, depth+1, rowKey+"-c")
-				}
-			}
-		}
-		for i, sec := range statusRep.GetSections() {
-			secTitle := cleanStatusSectionTitle(sec.GetTitle())
-			var rows []m.Node
-			secLines := 0
-			appendStatusRows(&rows, &secLines, secTitle, sec.GetRows(), 0, fmt.Sprintf("sr-%d", i))
-			estStatusSectionsH += 2 + max(1, settingsWrappedLines(secTitle, statCardInnerW)) + secLines
-			statNodes = append(statNodes, keyedNode(fmt.Sprintf("ss-%d", i), cardBox(L, th, true,
-				m.Text(secTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().WrapMode(m.WrapWord)),
-				m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)),
-			)))
-		}
+		docSummary = m.RichText(m.Props{
+			Style: m.NewStyle().NoWrapText().MinW(0).Truncate(),
+		}, spans...)
 	}
 
 	var docToolbar m.Node
+	docToolbarH := 0
 	if !docEmpty {
-		docToolbar = m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().Col()},
-			m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().Row().Align(m.AlignCenter).PadXY(L.PaneX, max(1, L.PaneY))},
-				docActions(),
-			),
+		toolbarItems := []m.Node{keyedNode("doc-toolbar-actions", docActions())}
+		actionsW := m.StringWidth("Run Doctor") + 4
+		if runMode == "run" {
+			actionsW += 2
+		}
+		if hasFixable || runMode == "fix" {
+			actionsW += L.GapInline + m.StringWidth("Run Fix") + 4
+			if runMode == "fix" {
+				actionsW += 2
+			}
+		}
+		toolbarWidths := []int{actionsW}
+		if totalCheckCount > 0 && issueCheckCount > 0 {
+			issuesLbl := fmt.Sprintf("Issues (%d)", issueCheckCount)
+			allLbl := fmt.Sprintf("All (%d)", totalCheckCount)
+			chipsW := (m.StringWidth(issuesLbl) + 2) + L.GapInline + (m.StringWidth(allLbl) + 2)
+			toolbarWidths = append(toolbarWidths, chipsW)
+			toolbarItems = append(toolbarItems, m.HStack(
+				keyedNode("doc-filter-issues", segmentedChip("doc-filter-issues", issuesLbl, m.Color{}, effectiveDocFilter == "issues", func() {
+					setDocFilter("issues")
+				})),
+				keyedNode("doc-filter-all", segmentedChip("doc-filter-all", allLbl, m.Color{}, effectiveDocFilter == "all", func() {
+					setDocFilter("all")
+				})),
+			).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()).Key("doc-toolbar-filter"))
+		}
+		toolbarLines := settingsWrapRowLines(toolbarWidths, L.GapInline, docContentW)
+		docToolbarH = 2*L.PaneY + toolbarLines + max(0, toolbarLines-1)*L.GapWrapY + 1
+		docToolbar = m.Box(m.Props{Style: m.NewStyle().WPct(100).MaxW(L.MaxFormW).Fixed().Col()},
+			m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Fixed().Row().
+					Justify(m.JustifySpaceBetween).Align(m.AlignCenter).
+					GapXY(L.GapInline, L.GapWrapY).WrapItems().
+					PadXY(L.PaneX, L.PaneY),
+			}, toolbarItems...),
 			m.Divider(),
 		)
 	}
 
-	docAvailH := max(1, docWinH-8)
-	statAvailH := max(1, docWinH-8)
-	if narrow && !narrowSingle {
-		docAvailH = max(1, (docWinH-11)/2)
-		statAvailH = max(1, (docWinH-11)/2)
-	}
+	docAvailH := max(1, winH-6-docToolbarH)
 	docPadY := max(1, L.PaneY)
-	if docToolbar != nil {
-		docAvailH = max(1, docAvailH-(2*docPadY+2))
-	}
-	docPaneW := docWinW
-	if !narrow {
-		docPaneW = (docWinW*2)/5 - 1
-	}
-	docContentW := max(16, docPaneW-2*L.PaneX)
-	docCardContentW := max(16, docContentW-2*L.CardX-2)
-
 	estDocH := 2*docPadY + max(0, len(docNodes)-1)*L.GapBlock
 	if docEmpty {
-		estDocH += settingsWrappedLines("Checks providers, config, tools, and runtime.", docContentW) + L.GapBlock + 1
+		estDocH += settingsWrappedLines(docLeadMsg, docContentW) + L.GapBlock + 1
+		if offline && docChecks != nil {
+			estDocH += L.GapBlock + settingsWrappedLines("Not connected to server.", docContentW)
+		}
 		if len(scheduledAreaRows) > 0 {
-			estDocH += 1 + 1 // divider + microLabel
+			estDocH += 2
 			for _, line := range scheduledAreaRows {
 				estDocH += max(1, settingsWrappedLines(line, docContentW))
 			}
 		}
 	} else {
+		if offline {
+			estDocH += settingsWrappedLines("Not connected to server.", docContentW)
+		}
 		if running {
 			estDocH++
 		}
-		if docErr != "" {
+		if !offline && docErr != "" {
 			estDocH += settingsWrappedLines("Doctor error: "+docErr, docContentW)
 		}
-		for _, res := range results {
+		for _, res := range displayResults {
 			findings := res.GetFindings()
 			repairs := res.GetRepairs()
 			if len(findings) == 0 && len(repairs) == 0 {
@@ -6599,542 +10729,1686 @@ var sysDoctorComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			}
 			title := state.CleanText(cmp.Or(res.GetCheck().GetTitle(), res.GetCheck().GetName()))
 			cardH := 2 + max(1, settingsWrappedLines(title, docCardContentW))
-			for _, f := range findings {
-				cardH += max(1, settingsWrappedLines("✓ "+state.CleanText(f.GetText()), max(12, docCardContentW-10)))
-				if det := state.CleanText(f.GetDetail()); det != "" {
-					cardH += max(1, settingsWrappedLines(det, max(10, docCardContentW-2)))
+			for j, f := range findings {
+				if j > 0 {
+					cardH++
 				}
-				if fix := state.CleanText(f.GetFix()); fix != "" && !f.GetDismissed() {
-					cardH += max(1, settingsWrappedLines("Fix: "+fix, max(10, docCardContentW-2)))
+				dismissed := f.GetDismissed()
+				fixInput := f.GetFix()
+				if dismissed {
+					fixInput = ""
+				}
+				fBodyText, cf := cleanDoctorFindingWithHeading(f.GetText(), f.GetDetail(), fixInput)
+				if dismissed {
+					fBodyText += " (dismissed)"
+				}
+				hasRepair := f.GetRef() != "" && !dismissed && f.GetRepairable()
+				hasDismiss := f.GetRef() != "" && (dismissed || f.GetStatus() == doctorv1.Status_STATUS_WARN || f.GetStatus() == doctorv1.Status_STATUS_FAIL)
+				if wrapDocFindingHdr {
+					cardH += max(1, settingsWrappedLines(fBodyText, max(12, docCardContentW-2)))
+				} else {
+					btnW := 0
+					if hasRepair {
+						btnW += m.StringWidth("Repair") + 4
+					}
+					if hasDismiss {
+						if btnW > 0 {
+							btnW += docActGap
+						}
+						if dismissed {
+							btnW += m.StringWidth("Restore")
+						} else {
+							btnW += m.StringWidth("Dismiss")
+						}
+					}
+					if btnW > 0 {
+						btnW += L.GapInline
+					}
+					cardH += max(1, settingsWrappedLines(fBodyText, max(12, docCardContentW-2-btnW)))
+				}
+				if cf.detail != "" {
+					cardH += max(1, settingsWrappedLines(cf.detail, max(10, docCardContentW-2)))
+				}
+				if cf.fix != "" && !dismissed {
+					cardH += max(1, settingsWrappedLines("Fix: "+cf.fix, max(10, docCardContentW-2)))
+				}
+				var navWidths []int
+				if !dismissed && len(cf.actions) > 0 {
+					for _, act := range cf.actions {
+						if (act.kind == "system" && act.target == "doctor") || !docNavActionEnabled(act, p) {
+							continue
+						}
+						navWidths = append(navWidths, m.StringWidth(act.label))
+					}
+				}
+				if wrapDocFindingHdr {
+					mergedWidths := make([]int, 0, 2+len(navWidths))
+					if hasRepair {
+						mergedWidths = append(mergedWidths, m.StringWidth("Repair")+4)
+					}
+					mergedWidths = append(mergedWidths, navWidths...)
+					if hasDismiss {
+						if dismissed {
+							mergedWidths = append(mergedWidths, m.StringWidth("Restore"))
+						} else {
+							mergedWidths = append(mergedWidths, m.StringWidth("Dismiss"))
+						}
+					}
+					if len(mergedWidths) > 0 {
+						actLines := settingsWrapRowLines(mergedWidths, docActGap, max(10, docCardContentW-2))
+						cardH += actLines + max(0, actLines-1)*L.GapWrapY
+					}
+				} else if len(navWidths) > 0 {
+					navLines := settingsWrapRowLines(navWidths, L.GapTextBtn, max(10, docCardContentW-2))
+					cardH += navLines + max(0, navLines-1)*L.GapWrapY
 				}
 			}
-			for _, rep := range repairs {
-				msg := cmp.Or(state.CleanText(rep.GetSaid()), state.CleanText(rep.GetError()), rep.GetRef())
-				cardH += max(1, settingsWrappedLines("✓ Repaired: "+msg, docCardContentW))
+			for j, rep := range repairs {
+				if j > 0 || len(findings) > 0 {
+					cardH++
+				}
+				msg, _ := formatDoctorRepairMsg(rep)
+				cardH += max(1, settingsWrappedLines(msg, max(10, docCardContentW-2)))
 			}
 			estDocH += cardH
 		}
 	}
 	docScrolls := estDocH > docAvailH
 
-	estStatH := 2*docPadY + max(0, len(statNodes)-1)*L.GapBlock + estTopCardsH + estBackupsListH + estStatusSectionsH
-	if statErr != "" {
-		estStatH += settingsWrappedLines("Failed to load status: "+statErr, statContentW)
+	doctorFocusTarget := func() string {
+		if offline {
+			return "doc-refresh"
+		}
+		if running || docBusy {
+			if docScrolls {
+				return "doc-scroll"
+			}
+			if totalCheckCount > 0 && issueCheckCount > 0 {
+				return "doc-filter-issues"
+			}
+			return "doc-refresh"
+		}
+		return "doc-run-btn"
 	}
-	statScrolls := estStatH > statAvailH
 
 	m.UseEffect(c, func() m.Cleanup {
-		if appHandle.SetFocus != nil {
-			appHandle.SetFocus("doc-run-btn")
+		if uiModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
 		}
+		if p.focusSeq == 0 || p.focusSeq == lastFocusSeqRef.Current {
+			return nil
+		}
+		lastFocusSeqRef.Current = p.focusSeq
+		target := doctorFocusTarget()
+		if !offline && target == "doc-run-btn" && (running || docBusy) {
+			setPendingDoc("doc-run-btn")
+			return nil
+		}
+		appHandle.SetFocus(target)
 		return nil
-	}, m.OnMount)
+	}, p.focusSeq, offline, running, docBusy, docScrolls, totalCheckCount, issueCheckCount, uiModalOpen)
 
-	var daemonRemoveModal m.Node
-	if confirmDaemonRemove {
-		rmFooter := m.HStack(
-			uiBtn("svc-rm-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setConfirmDaemonRemove(false) }),
-			uiBtn("svc-rm-confirm", "Uninstall", m.ButtonSolid, m.RoleDanger, false, func() {
-				setConfirmDaemonRemove(false)
-				runDaemonAction("Uninstall service", func(ctx context.Context, svc installv1connect.DaemonServiceClient) error {
-					_, err := svc.Remove(ctx, &installv1.RemoveRequest{})
-					return err
-				})
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		unitDesc := cmp.Or(daemonUnitName, "the background service")
-		daemonRemoveModal = uiModal(
-			true,
-			"Uninstall background service?",
-			"",
-			L.DialogFormW,
-			win.W,
-			win.H,
-			rmFooter,
-			func() { setConfirmDaemonRemove(false) },
-			m.Text("This stops "+unitDesc+" and removes the service definition written by icebath.", m.NewStyle().FGColor(th.FG).BGColor(th.BG).WrapMode(m.WrapWord)),
-		)
-	}
+	prevDocEmptyRef := m.UseRef(c, docEmpty)
+	prevRunModeRef := m.UseRef(c, runMode)
+	docModalOpen := uiModalOpen || anyUIModalOpen()
+	docModalClosing, docPostModalTick := useSysModalCloseDelay(c, docModalOpen)
+	useSysOfflineRefreshFocus(c, offline, docModalOpen || docModalClosing, paneFocusedRef, clickGuard, func() { setPendingDoc("") }, "doc-refresh")
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if docModalOpen || docModalClosing {
+			return nil
+		}
+		if resetPendingThisCommit || scopePendingReset {
+			prevDocEmptyRef.Current = docEmpty
+			prevRunModeRef.Current = runMode
+			return nil
+		}
+		emptyChanged := prevDocEmptyRef.Current != docEmpty
+		prevDocEmptyRef.Current = docEmpty
+		fixFinished := prevRunModeRef.Current == "fix" && runMode == ""
+		prevRunModeRef.Current = runMode
 
-	var daemonInterruptModal m.Node
-	if daemonInterrupt != nil {
-		pend := *daemonInterrupt
-		confirmLbl := "Interrupt & Restart"
-		if pend.action == "stop" {
-			confirmLbl = "Interrupt & Stop"
-		}
-		intBody := []m.Node{
-			m.Text(pend.reason, m.NewStyle().FGColor(th.Warning).BGColor(th.BG).WrapMode(m.WrapWord)),
-		}
-		if daemonWorking != "" && !strings.Contains(pend.reason, daemonWorking) {
-			intBody = append(intBody, m.Text("Active work: "+daemonWorking, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).WrapMode(m.WrapWord)))
-		}
-		intFooter := m.HStack(
-			uiBtn("svc-int-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setDaemonInterrupt(nil) }),
-			uiBtn("svc-int-confirm", confirmLbl, m.ButtonSolid, m.RoleDanger, daemonBusy, func() {
-				act := pend.action
-				setDaemonInterrupt(nil)
-				runDaemonStopOrRestart(act, true)
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		daemonInterruptModal = uiModal(
-			true,
-			pend.title+" while busy?",
-			"",
-			L.DialogFormW,
-			win.W,
-			win.H,
-			intFooter,
-			func() { setDaemonInterrupt(nil) },
-			intBody...,
-		)
-	}
-
-	var updConfirmModal m.Node
-	if updConfirmQuestion != "" {
-		qText := updConfirmQuestion
-		updFooter := m.HStack(
-			uiBtn("upd-confirm-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setUpdConfirmQuestion("") }),
-			uiBtn("upd-confirm-yes", "Confirm & Apply", m.ButtonSolid, m.RoleWarning, false, func() {
-				setUpdConfirmQuestion("")
-				applyUpdate(true)
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		updConfirmModal = uiModal(
-			true,
-			"Confirm update",
-			"",
-			L.DialogFormW,
-			win.W,
-			win.H,
-			updFooter,
-			func() { setUpdConfirmQuestion("") },
-			m.Text(qText, m.NewStyle().FGColor(th.FG).BGColor(th.BG).WrapMode(m.WrapWord)),
-		)
-	}
-
-	var restoreModal m.Node
-	if pendingRestore != nil {
-		req := *pendingRestore
-		bodyLines := []m.Node{
-			m.Text("Restore "+req.label+" into this installation? A safety snapshot of overwritten files will be taken first.", m.NewStyle().FGColor(th.FG).BGColor(th.BG).WrapMode(m.WrapWord)),
-		}
-		confirmLbl := "Restore"
-		if req.untrusted {
-			warnMsg := "This backup is unsigned or signed by an untrusted key."
-			if req.key != "" {
-				warnMsg += " Key: " + req.key
+		target := pendingDocFocus
+		if target == "" {
+			if emptyChanged && paneFocusedRef.Current.Load() {
+				target = doctorFocusTarget()
+			} else if fixFinished && !hasFixable && paneFocusedRef.Current.Load() {
+				target = doctorFocusTarget()
 			}
-			bodyLines = append(bodyLines, m.Text(warnMsg, m.NewStyle().FGColor(th.Warning).BGColor(th.BG).WrapMode(m.WrapWord)))
-			confirmLbl = "Trust & Restore"
 		}
-		if req.windows > 0 {
-			bodyLines = append(bodyLines, m.Text(fmt.Sprintf("%s currently hold affected profiles open.", pluralCount(int(req.windows), "other window", "other windows")), m.NewStyle().FGColor(th.Warning).BGColor(th.BG).WrapMode(m.WrapWord)))
-			confirmLbl = "Restore Anyway"
+		if target == "" || appHandle.SetFocus == nil {
+			return nil
 		}
-		restFooter := m.HStack(
-			uiBtn("bkp-rest-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setPendingRestore(nil) }),
-			uiBtn("bkp-rest-confirm", confirmLbl, m.ButtonSolid, m.RoleWarning, false, func() {
-				next := req
-				if req.untrusted {
-					next.trust = true
-					next.untrusted = false
-					next.key = ""
-				}
-				if req.windows > 0 {
-					next.others = true
-					next.windows = 0
-				}
-				setPendingRestore(nil)
-				runBackupRestore(next)
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		restoreModal = uiModal(
-			true,
-			"Restore "+req.label+"?",
-			"",
-			L.DialogFormW,
-			win.W,
-			win.H,
-			restFooter,
-			func() { setPendingRestore(nil) },
-			bodyLines...,
-		)
-	}
+		if offline {
+			if pendingDocFocus != "" {
+				clickGuard.clearOrigin()
+				setPendingDoc("")
+			}
+			if target == "doc-refresh" || paneFocusedRef.Current.Load() {
+				appHandle.SetFocus("doc-refresh")
+			}
+			return nil
+		}
+		if (target == "doc-fix-btn" && !hasFixable && runMode != "fix") ||
+			(target == "doc-scroll" && !docScrolls) ||
+			(target == "doc-filter-issues" && !(totalCheckCount > 0 && issueCheckCount > 0)) {
+			target = doctorFocusTarget()
+		}
+		if !offline && target == "doc-run-btn" && (docBusy || running) {
+			if pendingDocFocus != "doc-run-btn" {
+				setPendingDoc("doc-run-btn")
+			}
+			return nil
+		}
+		if pendingDocFocus != "" {
+			clickGuard.clearOrigin()
+			setPendingDoc("")
+		}
+		appHandle.SetFocus(target)
+		return nil
+	}, docEmpty, offline, runMode, hasFixable, pendingDocFocus, docBusy, docScrolls, totalCheckCount > 0 && issueCheckCount > 0, uiModalOpen, scopePendingReset, docModalClosing, docPostModalTick)
 
-	docScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "doc-scroll",
+	var docHdrParts []m.Node
+	if offline {
+		docHdrParts = append(docHdrParts, keyedNode("doc-hdr-offline", statusTag(th, "Disconnected", th.FGSecondary)))
+	} else if docSummary != nil {
+		docHdrParts = append(docHdrParts, keyedNode("doc-hdr-summary", docSummary))
+	}
+	if len(docHdrParts) > 0 {
+		docHdrParts = append(docHdrParts, m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()).Key("doc-hdr-sep"))
+	}
+	docHdrParts = append(docHdrParts, keyedNode("doc-hdr-refresh", refreshBtn("doc-refresh", "Refresh", func() { loadDoctorChecks(true, true) })))
+	docHdrRight := m.HStack(docHdrParts...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+
+	parts := []m.Node{
+		keyedNode("doc-hdr", paneHeader(L, th, paneTitleText(th, "Doctor"), docHdrRight)),
+	}
+	if docToolbar != nil {
+		parts = append(parts, keyedNode("doc-toolbar", docToolbar))
+	}
+	docScrollRef := m.UseRef[*m.ScrollHandle](c, nil)
+	useSysScrollReset(c, docScrollRef, p.profile, profileSwitchSeq, effectiveDocFilter, docState.runSeq)
+	parts = append(parts, keyedNode("doc-scroll-wrap-"+effectiveDocFilter, m.ScrollView(m.ScrollViewProps{
+		ID:        focusableID("doc-scroll", docScrolls),
 		Focusable: docScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-	}, m.VStack(docNodes...).Gap(L.GapBlock).Style(cardScrollPad(L, docScrolls)))
+		HandleRef: docScrollRef,
+		Style:     m.NewStyle().WPct(100).MaxW(L.MaxFormW).Grow(1).MinH(0).Basis(m.Cells(0)),
+	}, m.VStack(docNodes...).Gap(L.GapBlock).Style(sysEditorialPad(L, docScrolls)))))
 
-	statScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "stat-scroll",
-		Focusable: statScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-	}, m.VStack(statNodes...).Gap(L.GapBlock).Style(cardScrollPad(L, statScrolls)))
+	docScrollRescue := useSysScrollFocusRescue(c, "doc-scroll", docScrolls, func() string {
+		return doctorFocusTarget()
+	})
 
-	buildDoctorPane := func(st m.Style) m.Node {
-		parts := []m.Node{
-			paneHeader(L, th, paneTitleText(th, "Doctor"), docSummary),
-		}
-		if docToolbar != nil {
-			parts = append(parts, docToolbar)
-		}
-		parts = append(parts, docScroll)
-		return m.Box(m.Props{Style: st}, parts...)
-	}
-
-	buildStatusPane := func(st m.Style) m.Node {
-		return m.Box(m.Props{Style: st},
-			paneHeader(L, th, paneTitleText(th, "Status"), refreshBtn("doc-refresh", "Refresh", reloadAllStatus)),
-			statScroll,
-		)
-	}
-
-	var body m.Node
-	if narrowSingle {
-		switcher := m.HStack(
-			segmentedChip("doc-pane-doctor", "Doctor", m.Color{}, narrowPane != "status", func() {
-				setNarrowPane("doctor")
-			}),
-			segmentedChip("doc-pane-status", "Status", m.Color{}, narrowPane == "status", func() {
-				setNarrowPane("status")
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).MinW(0).Clip())
-		if narrowPane == "status" {
-			body = m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col().Clip()},
-				paneHeader(L, th, switcher, refreshBtn("doc-refresh", "Refresh", reloadAllStatus)),
-				statScroll,
-			)
-		} else {
-			parts := []m.Node{paneHeader(L, th, switcher, docSummary)}
-			if docToolbar != nil {
-				parts = append(parts, docToolbar)
+	return m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).Col().Clip(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			docScrollRescue.onFocusCapture(ev)
+			paneFocusedRef.Current.Store(true)
+			if clickGuard.shouldCancelPending(ev, pendingDocFocusRef.Current != "") {
+				setPendingDoc("")
 			}
-			parts = append(parts, docScroll)
-			body = m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col().Clip()}, parts...)
-		}
-	} else if narrow {
-		leftCol := buildDoctorPane(m.NewStyle().WPct(100).Flex(1).MinH(0).Col())
-		rightCol := buildStatusPane(m.NewStyle().WPct(100).Flex(1).MinH(0).Col())
-		body = m.VStack(leftCol, m.Divider(), rightCol).Gap(0).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	} else {
-		leftCol := buildDoctorPane(m.NewStyle().Flex(2).MinW(0).HPct(100).Col().WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border))
-		rightCol := buildStatusPane(m.NewStyle().Flex(3).MinW(0).HPct(100).Col())
-		body = m.HStack(leftCol, rightCol).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	}
-
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100)}, body, daemonRemoveModal, daemonInterruptModal, updConfirmModal, restoreModal)
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			docScrollRescue.onBlurCapture(ev)
+			clickGuard.onBlurOutside(ev)
+			if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				paneFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil && pendingDocFocusRef.Current != "" {
+					clickGuard.clearOrigin()
+					setPendingDoc("")
+				}
+			}
+		},
+	}, parts...)
 })
 
-// 5. Profiles, Remote Server & Peers (ProfileService, RemoteService, PeersService)
-var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
+// 4. Profiles (ProfileService: List, Create, Rename, Delete, SetOpening + SwitchProfile)
+var sysProfilesOnlyComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
 	appHandle := m.UseApp(c)
+	uiModalOpen := useAnyUIModalOpen(c)
+	profileSwitchSeq := useSysProfileSwitchSeq(c, p.app)
+	rollbackSeq := useSysSwitchRollbackSeq(c, p.app)
 	L := p.layout
 
-	// Profiles state.
-	profiles, setProfiles := m.UseState(c, []*profilev1.Profile(nil))
-	newName, setNewName := m.UseState(c, "")
-	renaming, setRenaming := m.UseState(c, "")
-	renameBuf, setRenameBuf := m.UseState(c, "")
+	type sysProfState struct {
+		gen            uint64
+		seq            uint64
+		actSeq         uint64
+		profiles       []*profilev1.Profile
+		newName        string
+		renaming       string
+		renameBuf      string
+		pendingRetry   *pendingProfRetry
+		loading        bool
+		loaded         bool
+		rollbackResync bool
+		loadErr        string
+		action         string
+		pendingFocusID string
+	}
+
+	profState, updateProfState := m.UseUpdater(c, sysProfState{})
+	profiles := profState.profiles
+	newName := profState.newName
+	setNewName := func(v string) {
+		updateProfState(func(prev sysProfState) sysProfState {
+			prev.newName = v
+			return prev
+		})
+	}
+	renaming := profState.renaming
+	renameBuf := profState.renameBuf
+	setRenameBuf := func(v string) {
+		updateProfState(func(prev sysProfState) sysProfState {
+			prev.renameBuf = v
+			return prev
+		})
+	}
 	confirmDel, setConfirmDel := m.UseState(c, "")
-	pendingRetry, setPendingRetry := m.UseState(c, (*pendingProfRetry)(nil))
-	loading, setLoading := m.UseState(c, false)
-	loadErr, setLoadErr := m.UseState(c, "")
-	busy, setBusy := m.UseState(c, false)
-	narrowPane, setNarrowPane := m.UseState(c, "profiles")
+	pendingRetry := profState.pendingRetry
+	loading := profState.loading
+	profLoaded := profState.loaded
+	profRollbackResync := profState.rollbackResync
+	loadErr := profState.loadErr
+	profAction := profState.action
+	busy := profAction != ""
+	pendingFocusID := profState.pendingFocusID
+	pendingFocusRef := m.UseRef(c, "")
+	pendingFocusRef.Current = pendingFocusID
+	localModal := confirmDel != "" || pendingRetry != nil
+	offline := p.app.Client() == nil
+	profControlsDisabled := busy || offline
+	setPendingFocusID := func(id string) {
+		updateProfState(func(prev sysProfState) sysProfState {
+			prev.pendingFocusID = id
+			return prev
+		})
+	}
+	setPendingRetry := func(pr *pendingProfRetry) {
+		updateProfState(func(prev sysProfState) sysProfState {
+			prev.pendingRetry = pr
+			return prev
+		})
+	}
 
-	// Remote Server state (RemoteService).
-	remoteResp, setRemoteResp := m.UseState(c, (*remotev1.GetResponse)(nil))
-	remoteErr, setRemoteErr := m.UseState(c, "")
-	remoteEditing, setRemoteEditing := m.UseState(c, false)
-	remoteAddrBuf, setRemoteAddrBuf := m.UseState(c, "")
-	remotePassBuf, setRemotePassBuf := m.UseState(c, "")
-	remoteBusy, setRemoteBusy := m.UseState(c, false)
-	remoteCheckRes, setRemoteCheckRes := m.UseState(c, (*remotev1.CheckResponse)(nil))
-	remoteChecking, setRemoteChecking := m.UseState(c, false)
+	genRef := m.UseRef(c, &atomic.Uint64{})
+	seqRef := m.UseRef(c, &atomic.Uint64{})
+	actSeqRef := m.UseRef(c, &atomic.Uint64{})
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	clickGuard := useSysClickFocusGuard(c)
+	lastFocusSeqRef := m.UseRef(c, uint64(0))
+	prevProfileRef := m.UseRef(c, p.profile)
+	prevProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLinkRevRef := m.UseRef(c, p.linkRev)
+	prevLayoutProfileRef := m.UseRef(c, p.profile)
+	prevLayoutProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLayoutLinkRevRef := m.UseRef(c, p.linkRev)
+	linkWasFocusedRef := m.UseRef(c, false)
+	switchStartNoticeRef := m.UseRef(c, uint64(0))
+	switchCancelRef := m.UseRef(c, &streamCancelBox{})
+	scopePendingReset := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq || prevLinkRevRef.Current != p.linkRev
 
-	// Peers state (PeersService).
-	peersResp, setPeersResp := m.UseState(c, (*peersv1.ListResponse)(nil))
-	peersErr, setPeersErr := m.UseState(c, "")
-	peersLoading, setPeersLoading := m.UseState(c, false)
-	peerBusy, setPeerBusy := m.UseState(c, false)
-	peerAdding, setPeerAdding := m.UseState(c, false)
-	peerEditing, setPeerEditing := m.UseState(c, "")
-	peerNameBuf, setPeerNameBuf := m.UseState(c, "")
-	peerURLBuf, setPeerURLBuf := m.UseState(c, "")
-	peerKeyBuf, setPeerKeyBuf := m.UseState(c, "")
-	peerProfileBuf, setPeerProfileBuf := m.UseState(c, "")
-	peerNoteBuf, setPeerNoteBuf := m.UseState(c, "")
-	confirmPeerDel, setConfirmPeerDel := m.UseState(c, (*peersv1.Peer)(nil))
-	peerCheckName, setPeerCheckName := m.UseState(c, "")
-	peerChecks, setPeerChecks := m.UseState(c, map[string]*peersv1.CheckResponse(nil))
-
-	reloadProfiles := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
+	latestProfNoticeID := m.UseStoreSelect(c, p.app.Notices, func(list []state.Notice) uint64 {
+		for i := len(list) - 1; i >= 0; i-- {
+			if list[i].Title == "Profile" {
+				return list[i].ID
+			}
 		}
-		setLoading(true)
-		setLoadErr("")
-		go func() {
-			defer setLoading(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := profilev1connect.NewProfileServiceClient(cli.Conn()).List(ctx, &profilev1.ListRequest{})
-			if err != nil {
-				setLoadErr(state.ErrorMessage(err))
-				return
-			}
-			if r != nil {
-				setProfiles(r.GetProfiles())
-			}
-		}()
-	}
-
-	reloadRemote := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setRemoteErr("")
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := remotev1connect.NewRemoteServiceClient(cli.Conn()).Get(ctx, &remotev1.GetRequest{})
-			if err != nil {
-				setRemoteErr(state.ErrorMessage(err))
-				return
-			}
-			setRemoteResp(r)
-		}()
-	}
-
-	reloadPeers := func() {
-		cli := p.app.Client()
-		if cli == nil {
-			return
-		}
-		setPeersLoading(true)
-		setPeersErr("")
-		go func() {
-			defer setPeersLoading(false)
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
-			r, err := peersv1connect.NewPeersServiceClient(cli.Conn()).List(ctx, &peersv1.ListRequest{})
-			if err != nil {
-				setPeersErr(state.ErrorMessage(err))
-				return
-			}
-			setPeersResp(r)
-		}()
-	}
-
-	reloadRight := func() {
-		reloadRemote()
-		reloadPeers()
-	}
+		return 0
+	})
 
 	m.UseEffect(c, func() m.Cleanup {
-		setPeerChecks(nil)
-		setPeerCheckName("")
-		setRemoteCheckRes(nil)
-		setRenaming("")
-		setRenameBuf("")
-		setConfirmDel("")
-		setPendingRetry(nil)
-		setRemoteEditing(false)
-		setRemotePassBuf("")
-		setPeerEditing("")
-		setPeerNameBuf("")
-		setPeerURLBuf("")
-		setPeerKeyBuf("")
-		setPeerProfileBuf("")
-		setPeerNoteBuf("")
-		setPeerAdding(false)
-		setConfirmPeerDel(nil)
-		reloadProfiles()
-		reloadRight()
+		return func() {
+			genRef.Current.Add(1)
+			seqRef.Current.Add(1)
+			actSeqRef.Current.Add(1)
+			switchCancelRef.Current.stop()
+		}
+	}, m.OnMount)
+
+	hasProfile := func(name string) bool {
+		if name == "" {
+			return false
+		}
+		for _, pr := range profiles {
+			if pr.GetName() == name {
+				return true
+			}
+		}
+		return false
+	}
+	renamingExists := hasProfile(renaming)
+
+	m.UseEffect(c, func() m.Cleanup {
+		if renaming != "" && !renamingExists {
+			stale := renaming
+			nextFocus := ""
+			if paneFocusedRef.Current.Load() && (pendingFocusID == "" || pendingFocusID == "ren-"+stale) {
+				if offline {
+					nextFocus = "prof-refresh"
+				} else {
+					nextFocus = "prof-create-input"
+				}
+			}
+			updateProfState(func(prev sysProfState) sysProfState {
+				prev.renaming = ""
+				prev.renameBuf = ""
+				if nextFocus != "" {
+					prev.pendingFocusID = nextFocus
+				}
+				return prev
+			})
+		}
 		return nil
-	}, p.linkRev, p.profile)
+	}, renaming, renamingExists, offline, pendingFocusID)
 
 	m.UseEffect(c, func() m.Cleanup {
-		if appHandle.SetFocus != nil {
+		if uiModalOpen || anyUIModalOpen() || localModal || appHandle.SetFocus == nil {
+			return nil
+		}
+		if p.focusSeq == 0 || p.focusSeq == lastFocusSeqRef.Current {
+			return nil
+		}
+		lastFocusSeqRef.Current = p.focusSeq
+		if offline {
+			appHandle.SetFocus("prof-refresh")
+		} else if renaming != "" && renamingExists {
+			appHandle.SetFocus("ren-" + renaming)
+		} else {
 			appHandle.SetFocus("prof-create-input")
 		}
 		return nil
-	}, m.OnMount)
+	}, p.focusSeq, offline, renaming, renamingExists, uiModalOpen, localModal)
 
-	runProf := func(title, okMsg string, fn func(context.Context, profilev1connect.ProfileServiceClient) error) {
+	m.UseEffect(c, func() m.Cleanup {
+		if p.onSubContext != nil {
+			if renaming != "" && renamingExists {
+				p.onSubContext("form")
+			} else {
+				p.onSubContext("")
+			}
+		}
+		return nil
+	}, renaming != "" && renamingExists)
+
+	m.UseEffect(c, func() m.Cleanup {
+		if strings.HasPrefix(profAction, "switch:") && latestProfNoticeID > switchStartNoticeRef.Current {
+			switchCancelRef.Current.stop()
+			updateProfState(func(prev sysProfState) sysProfState {
+				if strings.HasPrefix(prev.action, "switch:") {
+					prev.action = ""
+				}
+				return prev
+			})
+		}
+		return nil
+	}, latestProfNoticeID, profAction)
+
+	reloadProfiles := func(notifyOffline bool) {
+		reqSwitchSeq := profileSwitchSeq
 		cli := p.app.Client()
 		if cli == nil {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				gen := genRef.Current.Load()
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					return prev
+				})
+			}
+			if notifyOffline {
+				p.app.Notify("error", "Profiles", "Not connected to server.")
+			}
 			return
 		}
-		setBusy(true)
+		gen := genRef.Current.Load()
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.loading = false
+					prev.rollbackResync = true
+					return prev
+				})
+			}
+			return
+		}
+		seq := seqRef.Current.Add(1)
+		updateProfState(func(prev sysProfState) sysProfState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.seq = seq
+			prev.loading = true
+			prev.loadErr = ""
+			prev.rollbackResync = false
+			return prev
+		})
 		go func() {
-			defer setBusy(false)
+			committed := false
+			abortedSwitch := false
+			defer func() {
+				if !committed && genRef.Current.Load() == gen && seqRef.Current.Load() == seq {
+					if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							updateProfState(func(prev sysProfState) sysProfState {
+								if prev.gen != gen || prev.seq != seq {
+									return prev
+								}
+								prev.loading = false
+								prev.rollbackResync = true
+								return prev
+							})
+						}
+						return
+					}
+					updateProfState(func(prev sysProfState) sysProfState {
+						if prev.gen != gen || prev.seq != seq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.rollbackResync = true
+							}
+							return prev
+						}
+						prev.loading = false
+						prev.loaded = true
+						return prev
+					})
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			defer cancel()
+			r, err := profilev1connect.NewProfileServiceClient(cli.Conn()).List(ctx, &profilev1.ListRequest{})
+			if genRef.Current.Load() != gen || seqRef.Current.Load() != seq {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			if err != nil {
+				errMsg := rewriteSlashFindingText(state.ErrorMessage(err), nil)
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.seq != seq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.loadErr = errMsg
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					return prev
+				})
+				return
+			}
+			var nextProfs []*profilev1.Profile
+			hasResp := r != nil
+			if hasResp {
+				nextProfs = r.GetProfiles()
+			}
+			committed = true
+			updateProfState(func(prev sysProfState) sysProfState {
+				if prev.gen != gen || prev.seq != seq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.loading = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.rollbackResync = true
+					}
+					return prev
+				}
+				prev.loadErr = ""
+				if hasResp {
+					prev.profiles = nextProfs
+				}
+				prev.loading = false
+				prev.loaded = true
+				prev.rollbackResync = false
+				return prev
+			})
+		}()
+	}
+
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if prevLayoutProfileRef.Current != p.profile || prevLayoutProfileSwitchSeqRef.Current != profileSwitchSeq || prevLayoutLinkRevRef.Current != p.linkRev {
+			prevLayoutProfileRef.Current = p.profile
+			prevLayoutProfileSwitchSeqRef.Current = profileSwitchSeq
+			prevLayoutLinkRevRef.Current = p.linkRev
+			linkWasFocusedRef.Current = linkWasFocusedRef.Current || paneFocusedRef.Current.Load()
+		}
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	resetPendingThisCommit := false
+	m.UseEffect(c, func() m.Cleanup {
+		profileChanged := prevProfileRef.Current != p.profile || prevProfileSwitchSeqRef.Current != profileSwitchSeq
+		linkChanged := !profileChanged && prevLinkRevRef.Current != p.linkRev
+		prevProfileRef.Current = p.profile
+		prevProfileSwitchSeqRef.Current = profileSwitchSeq
+		prevLinkRevRef.Current = p.linkRev
+		wasFocused := paneFocusedRef.Current.Load() || linkWasFocusedRef.Current
+		linkWasFocusedRef.Current = false
+		hadModal := confirmDel != "" || pendingRetry != nil
+		wasRenaming := renaming != ""
+		isOfflineNow := p.app.Client() == nil
+		newGen := genRef.Current.Add(1)
+		newSeq := seqRef.Current.Add(1)
+		newActSeq := actSeqRef.Current.Add(1)
+		switchCancelRef.Current.stop()
+		setConfirmDel("")
+		resetPendingThisCommit = true
+		pendingFocusRef.Current = ""
+		clickGuard.clearOrigin()
+		nextPendingFocus := ""
+		if profileChanged {
+			if wasFocused || hadModal {
+				if isOfflineNow {
+					nextPendingFocus = "prof-refresh"
+				} else {
+					nextPendingFocus = "prof-create-input"
+				}
+			}
+		} else if linkChanged && (hadModal || (isOfflineNow && wasFocused)) {
+			if isOfflineNow {
+				nextPendingFocus = "prof-refresh"
+			} else if wasFocused || hadModal {
+				if renaming != "" && renamingExists {
+					nextPendingFocus = "ren-" + renaming
+				} else {
+					nextPendingFocus = "prof-create-input"
+				}
+			}
+		}
+		clearRename := (isOfflineNow && wasRenaming) || profileChanged
+		updateProfState(func(prev sysProfState) sysProfState {
+			next := prev
+			next.gen = newGen
+			next.seq = newSeq
+			next.actSeq = newActSeq
+			next.action = ""
+			next.pendingRetry = nil
+			next.pendingFocusID = nextPendingFocus
+			next.rollbackResync = false
+			if clearRename {
+				next.renaming = ""
+				next.renameBuf = ""
+			}
+			if profileChanged {
+				next.profiles = nil
+				next.newName = ""
+				next.loadErr = ""
+				next.loading = false
+				next.loaded = false
+			}
+			return next
+		})
+		reloadProfiles(false)
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	lastRollbackSeqRef := m.UseRef(c, rollbackSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset {
+			lastRollbackSeqRef.Current = rollbackSeq
+			return nil
+		}
+		rollbackChanged := rollbackSeq != lastRollbackSeqRef.Current
+		if (!rollbackChanged && !profRollbackResync) || p.app.Client() == nil || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+			return nil
+		}
+		lastRollbackSeqRef.Current = rollbackSeq
+		if !profLoaded || profRollbackResync || (rollbackChanged && loading) {
+			reloadProfiles(false)
+		}
+		return nil
+	}, rollbackSeq, profRollbackResync)
+
+	runProf := func(actionKey, title, okMsg, successFocus, errFocus string, clearNewName bool, fn func(context.Context, profilev1connect.ProfileServiceClient) error) {
+		if scopePendingReset {
+			return
+		}
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", title, "Not connected to server.")
+			return
+		}
+		if busy {
+			return
+		}
+		gen := genRef.Current.Load()
+		actSeq := actSeqRef.Current.Add(1)
+		updateProfState(func(prev sysProfState) sysProfState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.action = actionKey
+			return prev
+		})
+		go func() {
+			committed := false
+			abortedPostMutation := false
+			mutated := false
+			defer func() {
+				if !committed && genRef.Current.Load() == gen {
+					actMatch := actSeqRef.Current.Load() == actSeq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || resync {
+						updateProfState(func(prev sysProfState) sysProfState {
+							if prev.gen != gen {
+								return prev
+							}
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+								if !resync && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) && paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+									prev.pendingFocusID = cmp.Or(errFocus, "prof-create-input")
+								}
+							}
+							if resync {
+								prev.rollbackResync = true
+								if mutated && clearNewName {
+									prev.newName = ""
+								}
+								if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+									if mutated {
+										prev.pendingFocusID = cmp.Or(successFocus, errFocus, "prof-create-input")
+									} else {
+										prev.pendingFocusID = cmp.Or(errFocus, "prof-create-input")
+									}
+								}
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || genRef.Current.Load() != gen || actSeqRef.Current.Load() != actSeq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
-			if err := fn(ctx, profilev1connect.NewProfileServiceClient(cli.Conn())); err != nil {
-				p.app.Notify("error", title, state.ErrorMessage(err))
+			svc := profilev1connect.NewProfileServiceClient(cli.Conn())
+			if err := fn(ctx, svc); err != nil {
+				if genRef.Current.Load() != gen {
+					return
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedPostMutation = true
+					return
+				}
+				if actSeqRef.Current.Load() != actSeq {
+					return
+				}
+				p.app.Notify("error", title, rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				wantFocus := ""
+				if errFocus != "" && paneFocusedRef.Current.Load() {
+					wantFocus = errFocus
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = cmp.Or(errFocus, "prof-create-input")
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				return
+			}
+			mutated = true
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if actSeqRef.Current.Load() != actSeq {
 				return
 			}
 			if okMsg != "" {
 				p.app.Notify("success", title, okMsg)
 			}
-			reloadProfiles()
+			rseq := seqRef.Current.Add(1)
+			lctx, lcancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			listResp, lerr := svc.List(lctx, &profilev1.ListRequest{})
+			lcancel()
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if actSeqRef.Current.Load() != actSeq {
+				return
+			}
+			wantFocus := ""
+			if successFocus != "" && paneFocusedRef.Current.Load() {
+				wantFocus = successFocus
+			}
+			if seqRef.Current.Load() != rseq {
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if clearNewName {
+								prev.newName = ""
+							}
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = cmp.Or(successFocus, errFocus, "prof-create-input")
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if clearNewName {
+						prev.newName = ""
+					}
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				return
+			}
+			if lerr == nil && listResp != nil {
+				nextProfs := listResp.GetProfiles()
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if clearNewName {
+								prev.newName = ""
+							}
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = cmp.Or(successFocus, errFocus, "prof-create-input")
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if clearNewName {
+						prev.newName = ""
+					}
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					if prev.seq <= rseq {
+						prev.seq = rseq
+						prev.loadErr = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						prev.profiles = nextProfs
+					}
+					return prev
+				})
+			} else {
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if clearNewName {
+								prev.newName = ""
+							}
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = cmp.Or(successFocus, errFocus, "prof-create-input")
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if clearNewName {
+						prev.newName = ""
+					}
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reloadProfiles(false)
+				} else if genRef.Current.Load() == gen && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+					updateProfState(func(prev sysProfState) sysProfState {
+						if prev.gen != gen || !sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							return prev
+						}
+						prev.rollbackResync = true
+						return prev
+					})
+				}
+			}
 		}()
 	}
 
 	trimmedNew := strings.TrimSpace(newName)
 	createProfile := func(v string) {
-		n := strings.TrimSpace(v)
-		if n == "" || busy {
+		if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
 			return
 		}
-		runProf("Profile", "Created "+n+".", func(ctx context.Context, svc profilev1connect.ProfileServiceClient) error {
+		n := strings.TrimSpace(v)
+		if n == "" {
+			return
+		}
+		if p.app.Client() == nil {
+			p.app.Notify("error", "Profile", "Not connected to server.")
+			return
+		}
+		if busy {
+			return
+		}
+		paneFocusedRef.Current.Store(true)
+		runProf("create", "Profile", "Created "+n+".", "prof-create-input", "prof-create-input", true, func(ctx context.Context, svc profilev1connect.ProfileServiceClient) error {
 			_, err := svc.Create(ctx, &profilev1.CreateRequest{Name: n})
-			if err == nil {
-				setNewName("")
-			}
 			return err
 		})
 	}
 
 	doRenameProfile := func(oldName, target string, others bool) {
-		cli := p.app.Client()
-		if cli == nil || busy || oldName == "" || target == "" {
+		if scopePendingReset {
 			return
 		}
-		setBusy(true)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Rename", "Not connected to server.")
+			return
+		}
+		if busy || oldName == "" || target == "" {
+			return
+		}
+		paneFocusedRef.Current.Store(true)
+		isDefault := false
+		for _, pr := range profiles {
+			if pr.GetName() == oldName && pr.GetDefault() {
+				isDefault = true
+				break
+			}
+		}
+		gen := genRef.Current.Load()
+		actSeq := actSeqRef.Current.Add(1)
+		updateProfState(func(prev sysProfState) sysProfState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.action = "rename:" + oldName
+			return prev
+		})
 		go func() {
-			defer setBusy(false)
+			committed := false
+			abortedPostMutation := false
+			renamed := false
+			renamedFocus := "prof-create-input"
+			defer func() {
+				if !committed && genRef.Current.Load() == gen {
+					actMatch := actSeqRef.Current.Load() == actSeq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || resync {
+						updateProfState(func(prev sysProfState) sysProfState {
+							if prev.gen != gen {
+								return prev
+							}
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+								if !resync && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) && paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+									prev.pendingFocusID = "ren-" + oldName
+								}
+							}
+							if resync {
+								prev.rollbackResync = true
+								if renamed {
+									prev.renaming = ""
+									prev.renameBuf = ""
+									if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+										prev.pendingFocusID = renamedFocus
+									}
+								} else if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+									prev.pendingFocusID = "ren-" + oldName
+								}
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || genRef.Current.Load() != gen || actSeqRef.Current.Load() != actSeq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
-			resp, err := profilev1connect.NewProfileServiceClient(cli.Conn()).Rename(ctx, &profilev1.RenameRequest{
+			svc := profilev1connect.NewProfileServiceClient(cli.Conn())
+			resp, err := svc.Rename(ctx, &profilev1.RenameRequest{
 				Old:    oldName,
 				New:    target,
 				Others: others,
 			})
+			if err == nil && (resp == nil || resp.GetWindows() == 0 || others) {
+				renamed = true
+				fn := target
+				if resp != nil && resp.GetName() != "" {
+					fn = resp.GetName()
+				}
+				if isDefault {
+					fn = oldName
+				}
+				renamedFocus = "prof-ren-" + fn
+			}
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if actSeqRef.Current.Load() != actSeq {
+				return
+			}
 			if err != nil {
-				p.app.Notify("error", "Rename", state.ErrorMessage(err))
+				p.app.Notify("error", "Rename", rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				wantFocus := ""
+				if paneFocusedRef.Current.Load() && actSeqRef.Current.Load() == actSeq {
+					wantFocus = "ren-" + oldName
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "ren-" + oldName
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
 				return
 			}
 			if resp != nil && resp.GetWindows() > 0 && !others {
-				setPendingRetry(&pendingProfRetry{
+				retry := &pendingProfRetry{
 					kind:    "rename",
 					oldName: oldName,
 					newName: target,
 					windows: resp.GetWindows(),
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "ren-" + oldName
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					prev.pendingRetry = retry
+					return prev
 				})
 				return
 			}
-			setRenaming("")
+			finalName := target
+			if resp != nil && resp.GetName() != "" {
+				finalName = resp.GetName()
+			}
+			focusName := finalName
+			if isDefault {
+				focusName = oldName
+			}
 			if resp != nil && len(resp.GetFailed()) > 0 {
-				p.app.Notify("warning", "Rename", "Renamed to "+cmp.Or(resp.GetName(), target)+", with unfinished cleanup: "+strings.Join(resp.GetFailed(), "; "))
+				p.app.Notify("warning", "Rename", "Renamed to "+finalName+", with unfinished cleanup: "+rewriteSlashFindingText(strings.Join(resp.GetFailed(), "; "), nil))
 			} else {
-				finalName := target
-				if resp != nil && resp.GetName() != "" {
-					finalName = resp.GetName()
-				}
 				p.app.Notify("success", "Rename", "Renamed to "+finalName+".")
 			}
-			reloadProfiles()
+			rseq := seqRef.Current.Add(1)
+			lctx, lcancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			listResp, lerr := svc.List(lctx, &profilev1.ListRequest{})
+			lcancel()
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if actSeqRef.Current.Load() != actSeq {
+				return
+			}
+			if seqRef.Current.Load() != rseq {
+				wantFocus := ""
+				if paneFocusedRef.Current.Load() {
+					wantFocus = "prof-create-input"
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							prev.renaming = ""
+							prev.renameBuf = ""
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = renamedFocus
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					prev.renaming = ""
+					prev.renameBuf = ""
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				return
+			}
+			if lerr == nil && listResp != nil {
+				nextProfs := listResp.GetProfiles()
+				wantFocus := ""
+				if paneFocusedRef.Current.Load() {
+					wantFocus = "prof-ren-" + focusName
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							prev.renaming = ""
+							prev.renameBuf = ""
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = renamedFocus
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					prev.renaming = ""
+					prev.renameBuf = ""
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					if prev.seq <= rseq {
+						prev.seq = rseq
+						prev.loadErr = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						prev.profiles = nextProfs
+					}
+					return prev
+				})
+			} else {
+				wantFocus := ""
+				if paneFocusedRef.Current.Load() {
+					wantFocus = "prof-create-input"
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							prev.renaming = ""
+							prev.renameBuf = ""
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = renamedFocus
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					prev.renaming = ""
+					prev.renameBuf = ""
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reloadProfiles(false)
+				} else if genRef.Current.Load() == gen && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+					updateProfState(func(prev sysProfState) sysProfState {
+						if prev.gen != gen || !sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							return prev
+						}
+						prev.rollbackResync = true
+						return prev
+					})
+				}
+			}
 		}()
 	}
 
 	doDeleteProfile := func(target string, others bool) {
-		cli := p.app.Client()
-		if cli == nil || busy || target == "" {
+		if scopePendingReset {
 			return
 		}
-		setBusy(true)
+		reqSwitchSeq := profileSwitchSeq
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			return
+		}
+		cli := p.app.Client()
+		if cli == nil {
+			p.app.Notify("error", "Delete profile", "Not connected to server.")
+			return
+		}
+		if busy || target == "" {
+			return
+		}
+		gen := genRef.Current.Load()
+		actSeq := actSeqRef.Current.Add(1)
+		updateProfState(func(prev sysProfState) sysProfState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.actSeq = actSeq
+			prev.action = "delete:" + target
+			return prev
+		})
 		go func() {
-			defer setBusy(false)
+			committed := false
+			abortedPostMutation := false
+			deleted := false
+			defer func() {
+				if !committed && genRef.Current.Load() == gen {
+					actMatch := actSeqRef.Current.Load() == actSeq
+					resync := abortedPostMutation && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq)
+					if actMatch || resync {
+						updateProfState(func(prev sysProfState) sysProfState {
+							if prev.gen != gen {
+								return prev
+							}
+							if actMatch && prev.actSeq == actSeq {
+								prev.action = ""
+								if !resync && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) && paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+									prev.pendingFocusID = "prof-create-input"
+								}
+							}
+							if resync {
+								prev.rollbackResync = true
+								if deleted && prev.renaming == target {
+									prev.renaming = ""
+									prev.renameBuf = ""
+								}
+								if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+									prev.pendingFocusID = "prof-create-input"
+								}
+							}
+							return prev
+						})
+					}
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) || genRef.Current.Load() != gen || actSeqRef.Current.Load() != actSeq {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
-			resp, err := profilev1connect.NewProfileServiceClient(cli.Conn()).Delete(ctx, &profilev1.DeleteRequest{
+			svc := profilev1connect.NewProfileServiceClient(cli.Conn())
+			resp, err := svc.Delete(ctx, &profilev1.DeleteRequest{
 				Name:   target,
 				Others: others,
 			})
+			if err == nil && (resp == nil || ((resp.GetWindows() == 0 || others) && state.CleanText(resp.GetFailure()) == "")) {
+				deleted = true
+			}
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if actSeqRef.Current.Load() != actSeq {
+				return
+			}
 			if err != nil {
-				p.app.Notify("error", "Delete profile", state.ErrorMessage(err))
+				p.app.Notify("error", "Delete profile", rewriteSlashFindingText(state.ErrorMessage(err), nil))
+				wantFocus := ""
+				if paneFocusedRef.Current.Load() {
+					wantFocus = "prof-create-input"
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "prof-create-input"
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
 				return
 			}
 			if resp != nil && resp.GetWindows() > 0 && !others {
-				setPendingRetry(&pendingProfRetry{
+				retry := &pendingProfRetry{
 					kind:    "delete",
 					oldName: target,
 					windows: resp.GetWindows(),
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "prof-create-input"
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					prev.pendingRetry = retry
+					return prev
 				})
 				return
 			}
 			if resp != nil && state.CleanText(resp.GetFailure()) != "" {
-				p.app.Notify("error", "Delete profile", state.CleanText(resp.GetFailure()))
-				reloadProfiles()
+				p.app.Notify("error", "Delete profile", rewriteSlashFindingText(resp.GetFailure(), nil))
+				wantFocus := ""
+				if paneFocusedRef.Current.Load() {
+					wantFocus = "prof-create-input"
+				}
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "prof-create-input"
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reloadProfiles(false)
+				} else if genRef.Current.Load() == gen && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+					updateProfState(func(prev sysProfState) sysProfState {
+						if prev.gen != gen || !sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							return prev
+						}
+						prev.rollbackResync = true
+						return prev
+					})
+				}
 				return
 			}
 			if resp != nil && len(resp.GetFailed()) > 0 {
-				p.app.Notify("warning", "Delete profile", "Deleted "+target+", with unfinished cleanup: "+strings.Join(resp.GetFailed(), "; "))
+				p.app.Notify("warning", "Delete profile", "Deleted "+target+", with unfinished cleanup: "+rewriteSlashFindingText(strings.Join(resp.GetFailed(), "; "), nil))
 			} else {
 				p.app.Notify("success", "Delete profile", "Deleted "+target+".")
 			}
-			reloadProfiles()
+			rseq := seqRef.Current.Add(1)
+			lctx, lcancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+			listResp, lerr := svc.List(lctx, &profilev1.ListRequest{})
+			lcancel()
+			if genRef.Current.Load() != gen {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedPostMutation = true
+				return
+			}
+			if actSeqRef.Current.Load() != actSeq {
+				return
+			}
+			wantFocus := ""
+			if paneFocusedRef.Current.Load() {
+				wantFocus = "prof-create-input"
+			}
+			if seqRef.Current.Load() != rseq {
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.renaming == target {
+								prev.renaming = ""
+								prev.renameBuf = ""
+							}
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "prof-create-input"
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if prev.renaming == target {
+						prev.renaming = ""
+						prev.renameBuf = ""
+					}
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				return
+			}
+			if lerr == nil && listResp != nil {
+				nextProfs := listResp.GetProfiles()
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.renaming == target {
+								prev.renaming = ""
+								prev.renameBuf = ""
+							}
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "prof-create-input"
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if prev.renaming == target {
+						prev.renaming = ""
+						prev.renameBuf = ""
+					}
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					if prev.seq <= rseq {
+						prev.seq = rseq
+						prev.loadErr = ""
+						prev.loading = false
+						prev.loaded = true
+						prev.rollbackResync = false
+						prev.profiles = nextProfs
+					}
+					return prev
+				})
+			} else {
+				committed = true
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen || prev.actSeq != actSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.action = ""
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+							if prev.renaming == target {
+								prev.renaming = ""
+								prev.renameBuf = ""
+							}
+							if paneFocusedRef.Current.Load() && prev.pendingFocusID == "" {
+								prev.pendingFocusID = "prof-create-input"
+							}
+						}
+						return prev
+					}
+					prev.action = ""
+					if prev.renaming == target {
+						prev.renaming = ""
+						prev.renameBuf = ""
+					}
+					if wantFocus != "" {
+						prev.pendingFocusID = wantFocus
+					}
+					return prev
+				})
+				if sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					reloadProfiles(false)
+				} else if genRef.Current.Load() == gen && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+					updateProfState(func(prev sysProfState) sysProfState {
+						if prev.gen != gen || !sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							return prev
+						}
+						prev.rollbackResync = true
+						return prev
+					})
+				}
+			}
 		}()
 	}
 
-	resetPeerForm := func(open bool) {
-		setPeerEditing("")
-		setPeerNameBuf("")
-		setPeerURLBuf("")
-		setPeerKeyBuf("")
-		setPeerProfileBuf("")
-		setPeerNoteBuf("")
-		setPeerAdding(open)
-	}
-
-	openPeerEdit := func(pr *peersv1.Peer) {
-		if pr == nil {
+	m.UseKey(c, func(ev *m.KeyEvent) {
+		if ev.PropagationStopped() || ev.DefaultPrevented() || anyUIModalOpen() || confirmDel != "" || pendingRetry != nil {
 			return
 		}
-		setPeerEditing(pr.GetName())
-		setPeerNameBuf(pr.GetName())
-		setPeerURLBuf(pr.GetUrl())
-		setPeerKeyBuf("")
-		setPeerProfileBuf(pr.GetProfile())
-		setPeerNoteBuf(pr.GetNote())
-		setPeerAdding(true)
+		if ev.Key == m.KeyEscape && ev.Mod == m.ModNone && renaming != "" {
+			ev.StopPropagation()
+			ev.PreventDefault()
+			if busy {
+				return
+			}
+			renTarget := renaming
+			wantFocus := ""
+			if paneFocusedRef.Current.Load() {
+				wantFocus = "prof-ren-" + renTarget
+			}
+			updateProfState(func(prev sysProfState) sysProfState {
+				prev.renaming = ""
+				prev.renameBuf = ""
+				if wantFocus != "" {
+					prev.pendingFocusID = wantFocus
+				}
+				return prev
+			})
+		}
+	})
+
+	pendingRenameFound := false
+	pendingDeleteFound := false
+	pendingOpenFound := false
+	pendingOpenProfileFound := false
+	pendingRenInputFound := false
+	if strings.HasPrefix(pendingFocusID, "prof-ren-") {
+		wantName := strings.TrimPrefix(pendingFocusID, "prof-ren-")
+		pendingRenameFound = hasProfile(wantName)
+	} else if strings.HasPrefix(pendingFocusID, "prof-del-") {
+		wantName := strings.TrimPrefix(pendingFocusID, "prof-del-")
+		for _, pr := range profiles {
+			if pr.GetName() == wantName && !pr.GetDefault() && !pr.GetActive() {
+				pendingDeleteFound = true
+				break
+			}
+		}
+	} else if strings.HasPrefix(pendingFocusID, "prof-open-") {
+		wantName := strings.TrimPrefix(pendingFocusID, "prof-open-")
+		for _, pr := range profiles {
+			if pr.GetName() == wantName {
+				pendingOpenProfileFound = true
+				if !pr.GetSticky() && rewriteSlashFindingText(pr.GetUnusable(), nil) == "" {
+					pendingOpenFound = true
+				}
+				break
+			}
+		}
+	} else if strings.HasPrefix(pendingFocusID, "ren-") {
+		wantName := strings.TrimPrefix(pendingFocusID, "ren-")
+		pendingRenInputFound = hasProfile(wantName)
 	}
 
-	profWinH := win.H
-	if profWinH <= 0 {
-		profWinH = 28
-	}
-	profWinW := win.W
-	if profWinW <= 0 {
-		profWinW = 180
-	}
-	narrowSplit := win.W > 0 && win.W < profSplitBreakpoint
-	narrowSingle := narrowSplit && profWinH <= 34
-	profPaneW := profWinW
-	if !narrowSplit {
-		profPaneW = profWinW/2 - 1
-	}
-	profContentW := max(16, profPaneW-2*L.PaneX)
-	narrowCard := win.W > 0 && profContentW < profCardInnerBreak
-	narrowCreate := win.W > 0 && profContentW < 42
-	rightPaneW := profWinW
-	if !narrowSplit {
-		rightPaneW = profWinW - profWinW/2
-	}
-	rightContentW := max(16, rightPaneW-2*L.PaneX)
-	remStackActs := win.W > 0 && rightContentW < remCardInnerBreak
-	peerFormTwoRows := narrowSplit || (win.W > 0 && rightContentW < 76)
+	profModalOpen := uiModalOpen || anyUIModalOpen() || localModal
+	profModalClosing, profPostModalTick := useSysModalCloseDelay(c, profModalOpen)
+	useSysOfflineRefreshFocus(c, offline, profModalOpen || profModalClosing, paneFocusedRef, clickGuard, func() { setPendingFocusID("") }, "prof-refresh")
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset || profModalOpen || profModalClosing || pendingFocusID == "" || appHandle.SetFocus == nil {
+			return nil
+		}
+		target := pendingFocusID
+		if offline {
+			clickGuard.clearOrigin()
+			setPendingFocusID("")
+			if target == "prof-refresh" || paneFocusedRef.Current.Load() {
+				appHandle.SetFocus("prof-refresh")
+			}
+			return nil
+		}
+		if profRollbackResync || loading {
+			return nil
+		}
+		if strings.HasPrefix(target, "prof-ren-") {
+			if busy {
+				return nil
+			}
+			if !pendingRenameFound {
+				target = "prof-create-input"
+			}
+		} else if strings.HasPrefix(target, "prof-del-") {
+			if busy {
+				return nil
+			}
+			if !pendingDeleteFound {
+				target = "prof-create-input"
+			}
+		} else if strings.HasPrefix(target, "prof-open-") {
+			if busy {
+				return nil
+			}
+			if !pendingOpenFound {
+				if pendingOpenProfileFound {
+					target = "prof-ren-" + strings.TrimPrefix(target, "prof-open-")
+				} else {
+					target = "prof-create-input"
+				}
+			}
+		} else if strings.HasPrefix(target, "ren-") {
+			wantName := strings.TrimPrefix(target, "ren-")
+			if renaming != wantName || !pendingRenInputFound {
+				target = "prof-create-input"
+			}
+		}
+		clickGuard.clearOrigin()
+		setPendingFocusID("")
+		appHandle.SetFocus(target)
+		return nil
+	}, pendingFocusID, offline, renaming, pendingRenameFound, pendingDeleteFound, pendingOpenFound, pendingOpenProfileFound, pendingRenInputFound, loading, profRollbackResync, busy, uiModalOpen, localModal, scopePendingReset, profModalClosing, profPostModalTick)
 
-	createDisabled := busy || trimmedNew == ""
+	effW := sysEffectiveW(p.paneW, win.W)
+	profContentW := sysEditorialContentW(L, effW)
+	winH := win.H
+	if winH <= 0 {
+		winH = 28
+	}
+	availH := max(1, winH-6)
+	padY := max(1, L.PaneY)
+	narrowCard := profContentW < profCardInnerBreak
+	narrowCreate := profContentW < 42
+
+	createDisabled := profControlsDisabled || trimmedNew == ""
 	createVariant, createRole := m.ButtonSolid, m.RolePrimary
 	if createDisabled {
 		createVariant, createRole = m.ButtonFlat, m.RoleDefault
@@ -7146,48 +12420,64 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	createInput := m.Input(m.InputProps{
 		ID:          "prof-create-input",
 		Value:       &newName,
+		ReadOnly:    profControlsDisabled,
 		Placeholder: "New profile name…",
 		Rounded:     m.RadiusNone,
-		OnChange:    setNewName,
-		OnSubmit:    createProfile,
-		Style:       createInputStyle,
+		OnChange: func(v string) {
+			if profControlsDisabled {
+				return
+			}
+			setNewName(v)
+		},
+		OnSubmit: createProfile,
+		Style:    createInputStyle,
 	})
-	createBtn := uiBtn("prof-create-btn", "Create Profile", createVariant, createRole, createDisabled, func() {
+	createBtn := uiBtnLoading("prof-create-btn", "Create Profile", createVariant, createRole, createDisabled, profAction == "create", func() {
+		if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+			return
+		}
+		clickGuard.markClickOrigin("prof-create-btn")
 		createProfile(newName)
 	})
 	var createRow m.Node
 	if narrowCreate {
-		createRow = m.VStack(microLabel(th, "New Profile"), createInput, createBtn).Gap(0).Style(m.NewStyle().WPct(100))
+		createRow = editorialSection(L, microLabel(th, "New Profile"),
+			m.VStack(createInput, createBtn).Gap(1).Style(m.NewStyle().WPct(100)),
+		)
 	} else {
-		createRow = m.VStack(
-			microLabel(th, "New Profile"),
+		createRow = editorialSection(L, microLabel(th, "New Profile"),
 			m.HStack(createInput, createBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-		).Gap(0).Style(m.NewStyle().WPct(100))
+		)
 	}
 
-	profAvailH := max(1, profWinH-8)
-	if narrowSplit && !narrowSingle {
-		profAvailH = max(1, (profWinH-11)/2)
-	}
-	profPadY := max(1, L.PaneY)
-	estProfH := 2*profPadY + 3
+	estProfH := 2*padY + 6
 	if narrowCreate {
-		estProfH++
+		estProfH += 2
 	}
+
+	profInitialPending := !offline && !profLoaded && len(profiles) == 0 && loadErr == ""
+	profPending := loading || profInitialPending
 
 	var profSectionRows []m.Node
-	profSectionRows = append(profSectionRows, microLabel(th, "Profiles"))
-	estProfH++
-	if loadErr != "" {
+	if offline && len(profiles) > 0 {
+		offMsg := "Not connected to server."
+		profSectionRows = append(profSectionRows, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("prof-offline"))
+		estProfH += settingsWrappedLines(offMsg, profContentW)
+	}
+	if !offline && loadErr != "" {
 		msg := "Failed to load profiles: " + loadErr
-		profSectionRows = append(profSectionRows, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+		profSectionRows = append(profSectionRows, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("prof-err"))
 		estProfH += settingsWrappedLines(msg, profContentW)
 	}
-	if loading && len(profiles) == 0 {
-		profSectionRows = append(profSectionRows, m.Spinner(m.SpinnerProps{Label: "Loading profiles…"}))
+	if profPending && len(profiles) == 0 {
+		profSectionRows = append(profSectionRows, m.Spinner(m.SpinnerProps{Label: "Loading profiles…"}).Key("prof-loading"))
 		estProfH++
-	} else if !loading && loadErr == "" && len(profiles) == 0 {
-		profSectionRows = append(profSectionRows, m.Text("No profiles", m.NewStyle().FGColor(th.FGSecondary)))
+	} else if offline && len(profiles) == 0 {
+		offMsg := "Not connected to server."
+		profSectionRows = append(profSectionRows, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("prof-offline-empty"))
+		estProfH += settingsWrappedLines(offMsg, profContentW)
+	} else if !profPending && loadErr == "" && len(profiles) == 0 {
+		profSectionRows = append(profSectionRows, m.Text("No profiles", m.NewStyle().FGColor(th.FGSecondary)).Key("prof-empty"))
 		estProfH++
 	}
 
@@ -7195,7 +12485,7 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		prof := pr
 		name := prof.GetName()
 		dispName := cmp.Or(prof.GetDisplayName(), name)
-		unusable := state.CleanText(prof.GetUnusable())
+		unusable := rewriteSlashFindingText(prof.GetUnusable(), nil)
 		badges := []m.Node{
 			m.Text(dispName, m.NewStyle().FGColor(th.FGHighlight).Bold().NoWrapText()),
 		}
@@ -7236,27 +12526,113 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 
 		var acts []m.Node
+		var actWidths []int
 		if !prof.GetActive() {
-			acts = append(acts, uiBtn("prof-sw-"+name, "Switch", m.ButtonFlat, m.RolePrimary, busy || unusable != "", func() {
+			swKey := "switch:" + name
+			swLoading := profAction == swKey && unusable == ""
+			swW := m.StringWidth("Switch") + 4
+			if swLoading {
+				swW += 2
+			}
+			actWidths = append(actWidths, swW)
+			acts = append(acts, keyedNode("sw", uiBtnLoading("prof-sw-"+name, "Switch", m.ButtonFlat, m.RolePrimary, profControlsDisabled || unusable != "", swLoading, func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				if p.app.Client() == nil {
+					p.app.Notify("error", "Profile", "Not connected to server.")
+					return
+				}
+				if busy || unusable != "" {
+					return
+				}
+				gen := genRef.Current.Load()
+				actSeq := actSeqRef.Current.Add(1)
+				switchStartNoticeRef.Current = latestProfNoticeID
+				updateProfState(func(prev sysProfState) sysProfState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.actSeq = actSeq
+					prev.action = swKey
+					return prev
+				})
+				swCtx, swCancel := context.WithCancel(p.app.Context())
+				switchCancelRef.Current.replace(swCancel)
+				go func() {
+					t := time.NewTimer(16 * time.Second)
+					defer t.Stop()
+					select {
+					case <-swCtx.Done():
+					case <-t.C:
+						if actSeqRef.Current.Load() == actSeq {
+							updateProfState(func(prev sysProfState) sysProfState {
+								if prev.gen != gen || prev.actSeq != actSeq {
+									return prev
+								}
+								prev.action = ""
+								return prev
+							})
+						}
+					}
+				}()
 				p.app.SwitchProfile(name)
-			}))
+			})))
 		}
 		if !prof.GetSticky() {
-			acts = append(acts, uiBtn("prof-open-"+name, "Startup", m.ButtonText, m.RoleDefault, busy || unusable != "", func() {
-				runProf("Profile", "Startup profile set to "+name+".", func(ctx context.Context, svc profilev1connect.ProfileServiceClient) error {
+			openKey := "open:" + name
+			openLoading := profAction == openKey && unusable == ""
+			openW := m.StringWidth("Startup")
+			if openLoading {
+				openW += 2
+			}
+			actWidths = append(actWidths, openW)
+			acts = append(acts, keyedNode("open", uiBtnLoading("prof-open-"+name, "Startup", m.ButtonText, m.RoleDefault, profControlsDisabled || unusable != "", openLoading, func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				clickGuard.markClickOrigin("prof-open-" + name)
+				paneFocusedRef.Current.Store(true)
+				runProf(openKey, "Profile", "Startup profile set to "+name+".", "prof-ren-"+name, "prof-open-"+name, false, func(ctx context.Context, svc profilev1connect.ProfileServiceClient) error {
 					_, err := svc.SetOpening(ctx, &profilev1.SetOpeningRequest{Name: name})
 					return err
 				})
-			}))
+			})))
 		}
-		acts = append(acts, uiBtn("prof-ren-"+name, "Rename", m.ButtonFlat, m.RoleDefault, busy, func() {
-			setRenaming(name)
-			setRenameBuf(dispName)
-		}))
+		actWidths = append(actWidths, m.StringWidth("Rename")+4)
+		acts = append(acts, keyedNode("ren", uiBtn("prof-ren-"+name, "Rename", m.ButtonFlat, m.RoleDefault, profControlsDisabled, func() {
+			if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+				return
+			}
+			if p.app.Client() == nil {
+				p.app.Notify("error", "Rename", "Not connected to server.")
+				return
+			}
+			clickGuard.markClickOrigin("prof-ren-" + name)
+			updateProfState(func(prev sysProfState) sysProfState {
+				prev.renaming = name
+				prev.renameBuf = dispName
+				prev.pendingFocusID = "ren-" + name
+				return prev
+			})
+		})))
 		if !prof.GetDefault() && !prof.GetActive() {
-			acts = append(acts, uiBtn("prof-del-"+name, "Delete", m.ButtonText, m.RoleDanger, busy, func() {
+			delLoading := profAction == "delete:"+name
+			delW := m.StringWidth("Delete")
+			if delLoading {
+				delW += 2
+			}
+			actWidths = append(actWidths, delW)
+			acts = append(acts, keyedNode("del", uiBtnLoading("prof-del-"+name, "Delete", m.ButtonText, m.RoleDanger, profControlsDisabled, delLoading, func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				if p.app.Client() == nil {
+					p.app.Notify("error", "Delete profile", "Not connected to server.")
+					return
+				}
 				setConfirmDel(name)
-			}))
+			})))
 		}
 
 		summaryStack := m.VStack(
@@ -7266,10 +12642,11 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		var headerRow m.Node
 		rowH := 2
 		if narrowCard {
-			rowH = 3 + L.GapBlock
+			actLines := settingsWrapRowLines(actWidths, L.GapInline, profContentW)
+			rowH = 2 + L.GapBlock + actLines + max(0, actLines-1)*L.GapWrapY
 			headerRow = m.VStack(
 				summaryStack.Style(m.NewStyle().WPct(100)),
-				m.HStack(acts...).Gap(0).Style(m.NewStyle().Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
+				wrapActionRow(L, acts...),
 			).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))
 		} else {
 			headerRow = m.HStack(
@@ -7277,13 +12654,13 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				m.HStack(acts...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 			).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
 		}
-		itemRows := []m.Node{headerRow}
+		itemRows := []m.Node{keyedNode("hdr", headerRow)}
 		if unusable != "" {
-			itemRows = append(itemRows, m.Text(unusable, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			itemRows = append(itemRows, m.Text(unusable, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("unusable"))
 			rowH += settingsWrappedLines(unusable, profContentW)
 		}
 		if desc := state.CleanText(prof.GetDescription()); desc != "" {
-			itemRows = append(itemRows, m.Text(desc, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+			itemRows = append(itemRows, m.Text(desc, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("desc"))
 			rowH += settingsWrappedLines(desc, profContentW)
 		}
 		if renaming == name {
@@ -7294,7 +12671,25 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				}
 				doRenameProfile(name, target, false)
 			}
-			saveDisabled := busy || strings.TrimSpace(renameBuf) == ""
+			cancelRename := func() {
+				updateProfState(func(prev sysProfState) sysProfState {
+					prev.renaming = ""
+					prev.renameBuf = ""
+					prev.pendingFocusID = "prof-ren-" + name
+					return prev
+				})
+			}
+			renCancelOnEsc := func(ev *m.KeyEvent) {
+				if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+					ev.StopPropagation()
+					ev.PreventDefault()
+					if busy {
+						return
+					}
+					cancelRename()
+				}
+			}
+			saveDisabled := profControlsDisabled || strings.TrimSpace(renameBuf) == ""
 			saveVariant, saveRole := m.ButtonSolid, m.RolePrimary
 			if saveDisabled {
 				saveVariant, saveRole = m.ButtonFlat, m.RoleDefault
@@ -7304,29 +12699,44 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				renInputStyle = formInputStyle(th).WPct(100)
 			}
 			renInput := m.Input(m.InputProps{
-				ID: "ren-" + name, Value: &renameBuf, AutoFocus: true, Rounded: m.RadiusNone,
-				OnChange: setRenameBuf, OnSubmit: saveRename,
-				OnKeyDown: func(ev *m.KeyEvent) {
-					if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
-						ev.StopPropagation()
-						ev.PreventDefault()
-						setRenaming("")
+				ID: "ren-" + name, Value: &renameBuf, ReadOnly: profControlsDisabled, Rounded: m.RadiusNone,
+				OnChange: func(v string) {
+					if profControlsDisabled {
+						return
 					}
-				},
-				Style: renInputStyle,
+					setRenameBuf(v)
+				}, OnSubmit: saveRename,
+				OnKeyDown: renCancelOnEsc,
+				Style:     renInputStyle,
 			})
-			renSaveBtn := uiBtn("ren-save-"+name, "Save", saveVariant, saveRole, saveDisabled, func() { saveRename(renameBuf) })
-			renCancelBtn := uiBtn("ren-cancel-"+name, "Cancel", m.ButtonText, m.RoleDefault, false, func() { setRenaming("") })
+			renSaveBtn := uiBtnLoading("ren-save-"+name, "Save", saveVariant, saveRole, saveDisabled, profAction == "rename:"+name && strings.TrimSpace(renameBuf) != "", func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					return
+				}
+				clickGuard.markClickOrigin("ren-save-" + name)
+				saveRename(renameBuf)
+			})
+			renCancelBtn := uiBtn("ren-cancel-"+name, "Cancel", m.ButtonText, m.RoleDefault, busy, func() {
+				clickGuard.markClickOrigin("ren-cancel-" + name)
+				cancelRename()
+			})
+			var renRow m.Node
 			if narrowCard {
-				itemRows = append(itemRows, m.VStack(
+				renRow = m.VStack(
 					renInput,
 					m.HStack(renSaveBtn, renCancelBtn).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter)),
-				).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)))
+				).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))
 				rowH += 2 + L.GapBlock
 			} else {
-				itemRows = append(itemRows, m.HStack(renInput, renSaveBtn, renCancelBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+				renRow = m.HStack(renInput, renSaveBtn, renCancelBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
 				rowH++
 			}
+			itemRows = append(itemRows, m.Box(m.Props{
+				Key:       "ren",
+				Style:     m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0),
+				OnKeyDown: renCancelOnEsc,
+			}, renRow))
+			rowH++
 		}
 
 		if idx > 0 {
@@ -7336,545 +12746,47 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		estProfH += rowH
 		profSectionRows = append(profSectionRows, keyedNode("prof-card-"+name, m.VStack(itemRows...).Gap(0).Style(m.NewStyle().WPct(100))))
 	}
+
 	profNodes := []m.Node{
 		createRow,
 		m.Divider(),
-		m.VStack(profSectionRows...).Gap(0).Style(m.NewStyle().WPct(100)),
+		editorialSection(L, microLabel(th, "Profiles"), profSectionRows...),
 	}
 	estProfH += max(0, len(profNodes)-1) * L.GapBlock
-	profScrolls := estProfH > profAvailH
-
-	// Build Right Column: hairline-separated Server and Peers sections.
-	hasRemote := remoteResp != nil && strings.TrimSpace(cmp.Or(remoteResp.GetShown(), remoteResp.GetAddress())) != ""
-	trimmedRemAddr := strings.TrimSpace(remoteAddrBuf)
-	canCheckRemote := hasRemote || (remoteEditing && trimmedRemAddr != "")
-	var remActs []m.Node
-	if canCheckRemote {
-		remActs = append(remActs, uiBtnLoading("rem-check", "Check", m.ButtonText, m.RoleDefault, remoteChecking, remoteChecking, func() {
-			cli := p.app.Client()
-			if cli == nil || remoteChecking {
-				return
-			}
-			req := &remotev1.CheckRequest{}
-			if remoteEditing && trimmedRemAddr != "" {
-				req.Address = trimmedRemAddr
-				req.Password = remotePassBuf
-			}
-			setRemoteChecking(true)
-			setRemoteCheckRes(nil)
-			go func() {
-				defer setRemoteChecking(false)
-				ctx, cancel := context.WithTimeout(p.app.Context(), 18*time.Second)
-				defer cancel()
-				r, err := remotev1connect.NewRemoteServiceClient(cli.Conn()).Check(ctx, req)
-				if err != nil {
-					p.app.Notify("error", "Remote Server", state.ErrorMessage(err))
-					return
-				}
-				setRemoteCheckRes(r)
-			}()
-		}))
-	}
-	remEditLabel := "Configure"
-	remEditVariant := m.ButtonFlat
-	if remoteEditing {
-		remEditLabel = "Cancel"
-		remEditVariant = m.ButtonText
-	}
-	remActs = append(remActs, uiBtn("rem-edit", remEditLabel, remEditVariant, m.RoleDefault, remoteBusy, func() {
-		if remoteEditing {
-			setRemoteEditing(false)
-			setRemoteCheckRes(nil)
-		} else {
-			if remoteResp != nil {
-				setRemoteAddrBuf(cmp.Or(remoteResp.GetShown(), stripURLPassword(remoteResp.GetAddress())))
-			}
-			setRemotePassBuf("")
-			setRemoteEditing(true)
-		}
-	}))
-	if hasRemote {
-		remActs = append(remActs, uiBtn("rem-clear", "Use Local", m.ButtonText, m.RoleWarning, remoteBusy, func() {
-			cli := p.app.Client()
-			if cli == nil || remoteBusy {
-				return
-			}
-			setRemoteBusy(true)
-			go func() {
-				defer setRemoteBusy(false)
-				ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-				defer cancel()
-				if _, err := remotev1connect.NewRemoteServiceClient(cli.Conn()).Set(ctx, &remotev1.SetRequest{Clear: true}); err != nil {
-					p.app.Notify("error", "Remote Server", state.ErrorMessage(err))
-					return
-				}
-				setRemoteEditing(false)
-				setRemoteCheckRes(nil)
-				p.app.Notify("success", "Remote Server", "Switched back to local server.")
-				reloadRemote()
-			}()
-		}))
-	}
-
-	var remRows []m.Node
-	estRemH := 0
-	if remStackActs {
-		remRows = append(remRows,
-			microLabel(th, "Server"),
-			m.HStack(remActs...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
-		)
-		estRemH += 2
-	} else {
-		remRows = append(remRows, m.HStack(
-			m.Box(m.Props{Style: m.NewStyle().Grow(1).MinW(0).Clip()}, microLabel(th, "Server")),
-			m.HStack(remActs...).Gap(L.GapInline).Style(m.NewStyle().Fixed().Align(m.AlignCenter)),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-		estRemH++
-	}
-	if remoteErr != "" {
-		msg := "Failed to load remote config: " + remoteErr
-		remRows = append(remRows, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-		estRemH += settingsWrappedLines(msg, rightContentW)
-	} else if hasRemote {
-		addrText := cmp.Or(state.CleanText(remoteResp.GetShown()), state.CleanText(stripURLPassword(remoteResp.GetAddress())))
-		if remoteResp.GetHasPassword() {
-			addrText += " · password saved"
-		}
-		remRows = append(remRows, m.HStack(
-			statusDot(th, "●", "Remote", th.Primary, th.FGHighlight, m.Color{}),
-			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			m.Text(addrText, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-		).Gap(1).Style(m.NewStyle().WPct(100).Align(m.AlignStart)))
-		estRemH += settingsWrappedLines(addrText, max(12, rightContentW-12))
-		if remoteResp.GetCleartext() {
-			msg := "Warning: connection is unencrypted HTTP."
-			remRows = append(remRows, m.Text(msg, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-			estRemH += settingsWrappedLines(msg, rightContentW)
-		}
-		if prob := state.CleanText(remoteResp.GetProblem()); prob != "" {
-			remRows = append(remRows, m.Text(prob, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-			estRemH += settingsWrappedLines(prob, rightContentW)
-		}
-	} else if remoteResp != nil && state.CleanText(remoteResp.GetProblem()) != "" {
-		prob := state.CleanText(remoteResp.GetProblem())
-		remRows = append(remRows, m.HStack(
-			statusDot(th, "●", "Error", th.Error, th.Error, m.Color{}),
-			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			m.Text(prob, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-		).Gap(1).Style(m.NewStyle().WPct(100).Align(m.AlignStart)))
-		estRemH += settingsWrappedLines(prob, max(12, rightContentW-10))
-	} else {
-		remRows = append(remRows, statusDot(th, "●", "Local", th.Success, th.FG, m.Color{}))
-		estRemH++
-	}
-	if remoteCheckRes != nil {
-		col := th.Success
-		msg := "Remote server responded cleanly."
-		if remoteCheckRes.GetRejected() {
-			col = th.Error
-			msg = cmp.Or(state.CleanText(remoteCheckRes.GetProblem()), "Authentication rejected.")
-		} else if !remoteCheckRes.GetAnswers() {
-			col = th.Error
-			msg = cmp.Or(state.CleanText(remoteCheckRes.GetProblem()), "Server did not answer.")
-		}
-		remRows = append(remRows, m.Text(msg, m.NewStyle().FGColor(col).WrapMode(m.WrapWord)))
-		estRemH += settingsWrappedLines(msg, rightContentW)
-	}
-	if remoteEditing {
-		saveRemote := func() {
-			addr := strings.TrimSpace(remoteAddrBuf)
-			cli := p.app.Client()
-			if cli == nil || remoteBusy || addr == "" {
-				return
-			}
-			pass := remotePassBuf
-			setRemoteBusy(true)
-			go func() {
-				defer setRemoteBusy(false)
-				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-				defer cancel()
-				r, err := remotev1connect.NewRemoteServiceClient(cli.Conn()).Set(ctx, &remotev1.SetRequest{
-					Address:  addr,
-					Password: pass,
-				})
-				if err != nil {
-					p.app.Notify("error", "Remote Server", state.ErrorMessage(err))
-					return
-				}
-				setRemoteEditing(false)
-				setRemotePassBuf("")
-				note := "Saved remote server."
-				if r != nil && r.GetNote() != "" {
-					note = state.CleanText(r.GetNote())
-				}
-				p.app.Notify("success", "Remote Server", note)
-				reloadRemote()
-			}()
-		}
-		remCancelOnEsc := func(ev *m.KeyEvent) {
-			if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
-				ev.StopPropagation()
-				ev.PreventDefault()
-				setRemoteEditing(false)
-				setRemoteCheckRes(nil)
-			}
-		}
-		remAddrStyle := formInputStyle(th).Grow(1).MinW(12)
-		remPassStyle := formInputStyle(th).W(20).Fixed()
-		if peerFormTwoRows {
-			remAddrStyle = formInputStyle(th).WPct(100)
-			remPassStyle = formInputStyle(th).Grow(1).MinW(12)
-		}
-		remAddrIn := m.Input(m.InputProps{
-			ID:          "rem-addr-in",
-			Value:       &remoteAddrBuf,
-			AutoFocus:   true,
-			Placeholder: "https://host:port",
-			Rounded:     m.RadiusNone,
-			OnChange:    setRemoteAddrBuf,
-			OnSubmit:    func(string) { saveRemote() },
-			OnKeyDown:   remCancelOnEsc,
-			Style:       remAddrStyle,
-		})
-		remPassIn := m.Input(m.InputProps{
-			ID:          "rem-pass-in",
-			Value:       &remotePassBuf,
-			Password:    true,
-			Placeholder: "Password (optional)",
-			Rounded:     m.RadiusNone,
-			OnChange:    setRemotePassBuf,
-			OnSubmit:    func(string) { saveRemote() },
-			OnKeyDown:   remCancelOnEsc,
-			Style:       remPassStyle,
-		})
-		remSaveBtn := uiBtn("rem-save", "Save", m.ButtonSolid, m.RolePrimary, remoteBusy || strings.TrimSpace(remoteAddrBuf) == "", saveRemote)
-		if peerFormTwoRows {
-			remRows = append(remRows,
-				m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)}, remAddrIn),
-				m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
-					m.HStack(remPassIn, remSaveBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				),
-			)
-			estRemH += 4
-		} else {
-			remRows = append(remRows,
-				m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
-					m.HStack(remAddrIn, remPassIn, remSaveBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				),
-			)
-			estRemH += 2
-		}
-	}
-
-	peersList := []*peersv1.Peer(nil)
-	reachedAt := ""
-	if peersResp != nil {
-		peersList = peersResp.GetPeers()
-		reachedAt = state.CleanText(peersResp.GetReachedAt())
-	}
-
-	peersHdrTitle := "Peers"
-	if len(peersList) > 0 {
-		peersHdrTitle = fmt.Sprintf("Peers (%d)", len(peersList))
-	}
-	peersHdrLeft := []m.Node{
-		m.Box(m.Props{Style: m.NewStyle().Fixed()}, microLabel(th, peersHdrTitle)),
-	}
-	if reachedAt != "" {
-		peersHdrLeft = append(peersHdrLeft,
-			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			m.Text(reachedAt, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).Truncate()),
-		)
-	}
-	peersHdrRowItems := []m.Node{
-		m.HStack(peersHdrLeft...).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-	}
-	if !peerAdding {
-		peersHdrRowItems = append(peersHdrRowItems, uiBtn("peers-add-toggle", "Add Peer", m.ButtonFlat, m.RolePrimary, peerBusy, func() {
-			resetPeerForm(true)
-		}))
-	}
-	peersSectionRows := []m.Node{
-		m.HStack(peersHdrRowItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-	}
-	estRightH := 2*profPadY + estRemH + 1 + 1
-
-	if peerAdding {
-		savePeer := func() {
-			pname := strings.TrimSpace(peerNameBuf)
-			purl := strings.TrimSpace(peerURLBuf)
-			cli := p.app.Client()
-			if cli == nil || peerBusy || pname == "" || purl == "" {
-				return
-			}
-			pkey := peerKeyBuf
-			pprof := strings.TrimSpace(peerProfileBuf)
-			pnote := strings.TrimSpace(peerNoteBuf)
-			wasEditing := peerEditing != ""
-			setPeerBusy(true)
-			go func() {
-				defer setPeerBusy(false)
-				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-				defer cancel()
-				if _, err := peersv1connect.NewPeersServiceClient(cli.Conn()).Save(ctx, &peersv1.SaveRequest{
-					Peer: &peersv1.Peer{
-						Name:    pname,
-						Url:     purl,
-						Profile: pprof,
-						Note:    pnote,
-					},
-					Key: pkey,
-				}); err != nil {
-					p.app.Notify("error", "Peers", state.ErrorMessage(err))
-					return
-				}
-				resetPeerForm(false)
-				if wasEditing {
-					p.app.Notify("success", "Peers", "Updated peer "+pname+".")
-				} else {
-					p.app.Notify("success", "Peers", "Saved peer "+pname+".")
-				}
-				reloadPeers()
-			}()
-		}
-		peerCancelOnEsc := func(ev *m.KeyEvent) {
-			if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
-				ev.StopPropagation()
-				ev.PreventDefault()
-				resetPeerForm(false)
-			}
-		}
-		editingPeer := peerEditing != ""
-		peerNameIn := m.Input(m.InputProps{
-			ID:          "peer-name-in",
-			Value:       &peerNameBuf,
-			AutoFocus:   !editingPeer,
-			ReadOnly:    editingPeer,
-			Placeholder: "Name",
-			Rounded:     m.RadiusNone,
-			OnChange:    setPeerNameBuf,
-			OnSubmit: func(string) {
-				if strings.TrimSpace(peerURLBuf) == "" && appHandle.SetFocus != nil {
-					appHandle.SetFocus("peer-url-in")
-					return
-				}
-				savePeer()
-			},
-			OnKeyDown: peerCancelOnEsc,
-			Style:     formInputStyle(th).W(14).Fixed(),
-		})
-		peerURLIn := m.Input(m.InputProps{
-			ID:          "peer-url-in",
-			Value:       &peerURLBuf,
-			AutoFocus:   editingPeer,
-			Placeholder: "https://peer-host:port",
-			Rounded:     m.RadiusNone,
-			OnChange:    setPeerURLBuf,
-			OnSubmit:    func(string) { savePeer() },
-			OnKeyDown:   peerCancelOnEsc,
-			Style:       formInputStyle(th).Grow(1).MinW(14),
-		})
-		keyPlaceholder := "API key"
-		if editingPeer {
-			keyPlaceholder = "API key (keep current)"
-		}
-		peerKeyIn := m.Input(m.InputProps{
-			ID:          "peer-key-in",
-			Value:       &peerKeyBuf,
-			Password:    true,
-			Placeholder: keyPlaceholder,
-			Rounded:     m.RadiusNone,
-			OnChange:    setPeerKeyBuf,
-			OnSubmit:    func(string) { savePeer() },
-			OnKeyDown:   peerCancelOnEsc,
-			Style:       formInputStyle(th).Grow(1).MinW(12),
-		})
-		peerProfileIn := m.Input(m.InputProps{
-			ID:          "peer-profile-in",
-			Value:       &peerProfileBuf,
-			Placeholder: "Remote profile (optional)",
-			Rounded:     m.RadiusNone,
-			OnChange:    setPeerProfileBuf,
-			OnSubmit:    func(string) { savePeer() },
-			OnKeyDown:   peerCancelOnEsc,
-			Style:       formInputStyle(th).Grow(1).MinW(12),
-		})
-		peerNoteIn := m.Input(m.InputProps{
-			ID:          "peer-note-in",
-			Value:       &peerNoteBuf,
-			Placeholder: "Note (optional)",
-			Rounded:     m.RadiusNone,
-			OnChange:    setPeerNoteBuf,
-			OnSubmit:    func(string) { savePeer() },
-			OnKeyDown:   peerCancelOnEsc,
-			Style:       formInputStyle(th).Grow(1).MinW(12),
-		})
-		peerSaveBtn := uiBtn("peer-save-btn", "Save", m.ButtonSolid, m.RolePrimary, peerBusy || strings.TrimSpace(peerNameBuf) == "" || strings.TrimSpace(peerURLBuf) == "", savePeer)
-		peerCancelBtn := uiBtn("peer-cancel-btn", "Cancel", m.ButtonText, m.RoleDefault, peerBusy, func() { resetPeerForm(false) })
-		var formRows []m.Node
-		if editingPeer {
-			formRows = append(formRows, m.Text("Edit peer "+peerEditing, m.NewStyle().FGColor(th.FGHighlight).Bold().Truncate()))
-		}
-		if peerFormTwoRows {
-			formRows = append(formRows,
-				m.HStack(peerNameIn, peerURLIn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.HStack(peerKeyIn, peerProfileIn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.HStack(peerNoteIn, peerSaveBtn, peerCancelBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-			)
-		} else {
-			formRows = append(formRows,
-				m.HStack(peerNameIn, peerURLIn, peerKeyIn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-				m.HStack(peerProfileIn, peerNoteIn, peerSaveBtn, peerCancelBtn).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-			)
-		}
-		peerFormH := 3 + len(formRows) + max(0, len(formRows)-1)*L.GapBlock
-		estRightH += peerFormH
-		peersSectionRows = append(peersSectionRows, m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
-			cardBox(L, th, true, m.VStack(formRows...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))),
-		))
-	}
-
-	if peersErr != "" {
-		msg := "Failed to load peers: " + peersErr
-		peersSectionRows = append(peersSectionRows, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-		estRightH += settingsWrappedLines(msg, rightContentW)
-	} else if peersLoading && len(peersList) == 0 {
-		peersSectionRows = append(peersSectionRows, m.Spinner(m.SpinnerProps{Label: "Loading peers…"}))
-		estRightH++
-	} else if len(peersList) == 0 {
-		peersSectionRows = append(peersSectionRows, m.Text("No peers", m.NewStyle().FGColor(th.FGSecondary)))
-		estRightH++
-	} else {
-		peerStackHdr := win.W > 0 && rightContentW < 64
-		for idx, peer := range peersList {
-			pr := peer
-			pname := pr.GetName()
-			keyLbl, keyCol := "No key", th.Warning
-			if pr.GetKeyed() {
-				keyLbl, keyCol = "Keyed", th.Success
-			}
-			checkingThis := peerCheckName == pname
-			pActs := []m.Node{
-				uiBtnLoading("peer-chk-"+pname, "Check", m.ButtonText, m.RoleDefault, peerCheckName != "", checkingThis, func() {
-					cli := p.app.Client()
-					if cli == nil {
-						return
-					}
-					setPeerCheckName(pname)
-					go func() {
-						defer setPeerCheckName("")
-						ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-						defer cancel()
-						r, err := peersv1connect.NewPeersServiceClient(cli.Conn()).Check(ctx, &peersv1.CheckRequest{Target: pname})
-						if err != nil {
-							p.app.Notify("error", pname, state.ErrorMessage(err))
-							return
-						}
-						next := make(map[string]*peersv1.CheckResponse, len(peerChecks)+1)
-						for k, v := range peerChecks {
-							next[k] = v
-						}
-						next[pname] = r
-						setPeerChecks(next)
-					}()
-				}),
-				uiBtn("peer-edit-"+pname, "Edit", m.ButtonText, m.RoleDefault, peerBusy, func() {
-					openPeerEdit(pr)
-				}),
-				uiBtn("peer-rm-"+pname, "Remove", m.ButtonText, m.RoleDanger, peerBusy, func() {
-					setConfirmPeerDel(pr)
-				}),
-			}
-			var pRows []m.Node
-			peerRowH := 0
-			if peerStackHdr {
-				pRows = append(pRows,
-					m.HStack(
-						m.Text(pname, m.NewStyle().FGColor(th.FGHighlight).Bold().MinW(0).Truncate()),
-						m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-						statusTag(th, keyLbl, keyCol),
-					).Gap(1).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-					m.HStack(pActs...).Gap(0).Style(m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(L.GapInline, 0).WrapItems()),
-				)
-				peerRowH += 2
-			} else {
-				pRows = append(pRows, m.HStack(
-					m.HStack(
-						m.Text(pname, m.NewStyle().FGColor(th.FGHighlight).Bold().MinW(0).Truncate()),
-						m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-						statusTag(th, keyLbl, keyCol),
-					).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-					m.HStack(pActs...).Gap(L.GapInline).Style(m.NewStyle().Fixed().Align(m.AlignCenter)),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-				peerRowH++
-			}
-			var meta []string
-			if u := state.CleanText(pr.GetUrl()); u != "" {
-				meta = append(meta, u)
-			}
-			if pr.GetProfile() != "" {
-				meta = append(meta, "profile: "+pr.GetProfile())
-			}
-			if note := state.CleanText(pr.GetNote()); note != "" {
-				meta = append(meta, note)
-			}
-			if len(meta) > 0 {
-				pRows = append(pRows, m.Text(strings.Join(meta, " · "), m.NewStyle().FGColor(th.FGSecondary).Truncate()))
-				peerRowH++
-			}
-			if needs := pr.GetNeeds(); len(needs) > 0 {
-				needMsg := "Used by: " + strings.Join(needs, ", ")
-				pRows = append(pRows, m.Text(needMsg, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
-				peerRowH += settingsWrappedLines(needMsg, rightContentW)
-			}
-			if cr, ok := peerChecks[pname]; ok && cr != nil {
-				if cr.GetReached() {
-					info := fmt.Sprintf("Reachable · %s · %dms", cmp.Or(cr.GetVersion(), "ok"), cr.GetTook())
-					pRows = append(pRows, m.Text(info, m.NewStyle().FGColor(th.Success).Truncate()))
-					peerRowH++
-				} else {
-					prob := cmp.Or(state.CleanText(cr.GetProblem()), "Unreachable")
-					pRows = append(pRows, m.Text(prob, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-					peerRowH += settingsWrappedLines(prob, rightContentW)
-				}
-			}
-			if idx > 0 {
-				peersSectionRows = append(peersSectionRows, m.Box(m.Props{Style: m.NewStyle().WPct(100).PadXY(0, 1)}, m.Divider()).Key("peer-div-"+pname))
-				estRightH += 3
-			}
-			estRightH += peerRowH
-			peersSectionRows = append(peersSectionRows, keyedNode("peer-"+pname, m.VStack(pRows...).Gap(0).Style(m.NewStyle().WPct(100))))
-		}
-	}
-	rightNodes := []m.Node{
-		m.VStack(remRows...).Gap(0).Style(m.NewStyle().WPct(100)),
-		m.Divider(),
-		m.VStack(peersSectionRows...).Gap(0).Style(m.NewStyle().WPct(100)),
-	}
-	estRightH += max(0, len(rightNodes)-1) * L.GapBlock
-	peersScrolls := estRightH > profAvailH
+	profScrolls := estProfH > availH
 
 	var delModal m.Node
 	if confirmDel != "" {
 		target := confirmDel
-		delFooter := m.HStack(
-			uiBtn("prof-del-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setConfirmDel("") }),
+		closeDel := func() {
+			paneFocusedRef.Current.Store(true)
+			setPendingFocusID("prof-del-" + target)
+			setConfirmDel("")
+		}
+		delModalW, delHint := confirmModalMetrics(L, win.W, "Cancel", "Delete")
+		delFooter := modalFooter(L, th, delHint,
+			uiBtnAutoFocus("prof-del-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, closeDel),
 			uiBtn("prof-del-confirm", "Delete", m.ButtonSolid, m.RoleDanger, false, func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					setConfirmDel("")
+					return
+				}
+				paneFocusedRef.Current.Store(true)
 				setConfirmDel("")
 				doDeleteProfile(target, false)
 			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		delModal = uiModal(
+		)
+		delModal = keyedNode("prof-del-modal", uiModal(
 			true,
 			"Delete profile "+target+"?",
 			"",
-			L.DialogFormW,
+			delModalW,
 			win.W,
 			win.H,
 			delFooter,
-			func() { setConfirmDel("") },
+			closeDel,
 			m.Text("This deletes the profile folder and its settings permanently.", m.NewStyle().FGColor(th.FG).BGColor(th.BG).WrapMode(m.WrapWord)),
-		)
+		))
 	}
 
 	var retryModal m.Node
@@ -7887,16 +12799,40 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		if pr.kind == "rename" {
 			title = "Rename " + pr.oldName + " while open?"
 			bodyMsg += " Confirm to move those windows to " + pr.newName + " and rename the profile."
-			actionLbl = "Move Windows & Rename"
+			actionLbl = "Move Windows and Rename"
 		} else {
 			title = "Delete " + pr.oldName + " while open?"
 			bodyMsg += " Confirm to move those windows to the default profile and delete " + pr.oldName + "."
-			actionLbl = "Move Windows & Delete"
+			actionLbl = "Move Windows and Delete"
 			actionRole = m.RoleDanger
 		}
-		retryFooter := m.HStack(
-			uiBtn("prof-retry-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setPendingRetry(nil) }),
+		closeRetry := func() {
+			opener := "prof-create-input"
+			if pr.kind == "rename" {
+				if renaming == pr.oldName {
+					opener = "ren-" + pr.oldName
+				} else {
+					opener = "prof-ren-" + pr.oldName
+				}
+			} else if pr.kind == "delete" {
+				opener = "prof-del-" + pr.oldName
+			}
+			paneFocusedRef.Current.Store(true)
+			updateProfState(func(prev sysProfState) sysProfState {
+				prev.pendingFocusID = opener
+				prev.pendingRetry = nil
+				return prev
+			})
+		}
+		retryModalW, retryHint := confirmModalMetrics(L, win.W, "Cancel", actionLbl)
+		retryFooter := modalFooter(L, th, retryHint,
+			uiBtnAutoFocus("prof-retry-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, closeRetry),
 			uiBtn("prof-retry-confirm", actionLbl, m.ButtonSolid, actionRole, false, func() {
+				if scopePendingReset || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+					setPendingRetry(nil)
+					return
+				}
+				paneFocusedRef.Current.Store(true)
 				setPendingRetry(nil)
 				if pr.kind == "rename" {
 					doRenameProfile(pr.oldName, pr.newName, true)
@@ -7904,170 +12840,229 @@ var sysProfilesComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 					doDeleteProfile(pr.oldName, true)
 				}
 			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		retryModal = uiModal(
+		)
+		retryModal = keyedNode("prof-retry-modal", uiModal(
 			true,
 			title,
 			"",
-			L.DialogFormW,
+			retryModalW,
 			win.W,
 			win.H,
 			retryFooter,
-			func() { setPendingRetry(nil) },
+			closeRetry,
 			m.Text(bodyMsg, m.NewStyle().FGColor(th.FG).BGColor(th.BG).WrapMode(m.WrapWord)),
-		)
+		))
 	}
 
-	var peerDelModal m.Node
-	if confirmPeerDel != nil {
-		pr := confirmPeerDel
-		pname := pr.GetName()
-		bodyNodes := []m.Node{
-			m.Text("This removes peer "+pname+" and its stored API key from this profile.", m.NewStyle().FGColor(th.FG).BGColor(th.BG).WrapMode(m.WrapWord)),
+	profHdrRight := refreshBtn("prof-refresh", "Refresh", func() { reloadProfiles(true) })
+	if offline {
+		profHdrRight = m.HStack(
+			statusTag(th, "Disconnected", th.FGSecondary),
+			m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()),
+			profHdrRight,
+		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+	}
+
+	profScrollRef := m.UseRef[*m.ScrollHandle](c, nil)
+	useSysScrollReset(c, profScrollRef, p.profile, profileSwitchSeq)
+	profScrollRescue := useSysScrollFocusRescue(c, "profiles-scroll", profScrolls, func() string {
+		if offline {
+			return "prof-refresh"
 		}
-		if needs := pr.GetNeeds(); len(needs) > 0 {
-			bodyNodes = append(bodyNodes, m.Text("Warning: still referenced by "+strings.Join(needs, ", ")+".", m.NewStyle().FGColor(th.Warning).BGColor(th.BG).WrapMode(m.WrapWord)))
-		}
-		peerDelFooter := m.HStack(
-			uiBtn("peer-del-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setConfirmPeerDel(nil) }),
-			uiBtn("peer-del-confirm", "Remove", m.ButtonSolid, m.RoleDanger, false, func() {
-				setConfirmPeerDel(nil)
-				cli := p.app.Client()
-				if cli == nil || peerBusy {
-					return
+		return "prof-create-input"
+	})
+
+	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100)},
+		m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).HPct(100).Col().Clip(),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				profScrollRescue.onFocusCapture(ev)
+				paneFocusedRef.Current.Store(true)
+				if clickGuard.shouldCancelPending(ev, pendingFocusRef.Current != "") {
+					setPendingFocusID("")
 				}
-				setPeerBusy(true)
-				go func() {
-					defer setPeerBusy(false)
-					ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-					defer cancel()
-					if _, err := peersv1connect.NewPeersServiceClient(cli.Conn()).Remove(ctx, &peersv1.RemoveRequest{Name: pname}); err != nil {
-						p.app.Notify("error", pname, state.ErrorMessage(err))
-						return
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				profScrollRescue.onBlurCapture(ev)
+				clickGuard.onBlurOutside(ev)
+				if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					paneFocusedRef.Current.Store(false)
+					if ev != nil && ev.RelatedTarget != nil && pendingFocusRef.Current != "" {
+						clickGuard.clearOrigin()
+						setPendingFocusID("")
 					}
-					if peerEditing == pname {
-						resetPeerForm(false)
-					}
-					p.app.Notify("info", "Peers", "Removed peer "+pname+".")
-					reloadPeers()
-				}()
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).BGColor(th.BG))
-		peerDelModal = uiModal(
-			true,
-			"Remove peer "+pname+"?",
-			"",
-			L.DialogFormW,
-			win.W,
-			win.H,
-			peerDelFooter,
-			func() { setConfirmPeerDel(nil) },
-			bodyNodes...,
-		)
-	}
-
-	profScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "profiles-scroll",
-		Focusable: profScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-	}, m.VStack(profNodes...).Gap(L.GapBlock).Style(cardScrollPad(L, profScrolls)))
-
-	peersScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "peers-scroll",
-		Focusable: peersScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
-	}, m.VStack(rightNodes...).Gap(L.GapBlock).Style(cardScrollPad(L, peersScrolls)))
-
-	buildLeft := func(st m.Style) m.Node {
-		return m.Box(m.Props{Style: st},
-			paneHeader(L, th, paneTitleText(th, "Profiles"), refreshBtn("prof-refresh", "Refresh", reloadProfiles)),
-			profScroll,
-		)
-	}
-	buildRight := func(st m.Style) m.Node {
-		return m.Box(m.Props{Style: st},
-			paneHeader(L, th, paneTitleText(th, "Server & Peers"), refreshBtn("peers-refresh", "Refresh", reloadRight)),
-			peersScroll,
-		)
-	}
-
-	var content m.Node
-	if narrowSingle {
-		switcher := m.HStack(
-			segmentedChip("prof-pane-profiles", "Profiles", m.Color{}, narrowPane != "peers", func() {
-				setNarrowPane("profiles")
-			}),
-			segmentedChip("prof-pane-peers", "Server & Peers", m.Color{}, narrowPane == "peers", func() {
-				setNarrowPane("peers")
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).MinW(0).Clip())
-		activeRefresh := refreshBtn("prof-refresh", "Refresh", reloadProfiles)
-		activeScroll := profScroll
-		if narrowPane == "peers" {
-			activeRefresh = refreshBtn("peers-refresh", "Refresh", reloadRight)
-			activeScroll = peersScroll
-		}
-		content = m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col().Clip()},
-			paneHeader(L, th, switcher, activeRefresh),
-			activeScroll,
-		)
-	} else if narrowSplit {
-		content = m.VStack(
-			buildLeft(m.NewStyle().WPct(100).Flex(1).MinH(0).Col()),
-			m.Divider(),
-			buildRight(m.NewStyle().WPct(100).Flex(1).MinH(0).Col()),
-		).Gap(0).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	} else {
-		content = m.HStack(
-			buildLeft(m.NewStyle().Flex(1).MinW(0).HPct(100).Col().WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border)),
-			buildRight(m.NewStyle().Flex(1).MinW(0).HPct(100).Col()),
-		).Style(m.NewStyle().WPct(100).HPct(100).Clip())
-	}
-
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100)}, content, delModal, retryModal, peerDelModal)
+				}
+			},
+		},
+			paneHeader(L, th, paneTitleText(th, "Profiles"), profHdrRight),
+			m.ScrollView(m.ScrollViewProps{
+				ID:        focusableID("profiles-scroll", profScrolls),
+				Focusable: profScrolls,
+				HandleRef: profScrollRef,
+				Style:     m.NewStyle().WPct(100).MaxW(L.MaxFormW).Grow(1).MinH(0).Basis(m.Cells(0)),
+			}, m.VStack(profNodes...).Gap(L.GapBlock).Style(sysEditorialPad(L, profScrolls))),
+		),
+		delModal,
+		retryModal,
+	)
 })
 
-// 6. Full-Width Live Tail-Scrolled Logs Viewer (LogsService: Files, Read, Follow)
+// 5. Logs (LogsService: Files, Read, Follow)
 var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
 	appHandle := m.UseApp(c)
+	clip := m.UseClipboard(c)
+	uiModalOpen := useAnyUIModalOpen(c)
+	profileSwitchSeq := useSysProfileSwitchSeq(c, p.app)
+	rollbackSeq := useSysSwitchRollbackSeq(c, p.app)
 	L := p.layout
 
-	logFiles, setLogFiles := m.UseState(c, []*logsv1.File(nil))
-	selectedLog, setSelectedLog := m.UseState(c, "")
-	levelFilter, setLevelFilter := m.UseState(c, "")
-	logLines, setLogLines := m.UseState(c, []string(nil))
+	type sysLogsState struct {
+		gen                  uint64
+		seq                  uint64
+		streamSeq            uint64
+		profileGen           uint64
+		searchSeq            uint64
+		tailJumpSeq          uint64
+		files                []*logsv1.File
+		selectedLog          string
+		levelFilter          string
+		lines                []string
+		searchQuery          string
+		sel                  int
+		follow               bool
+		liveStream           bool
+		streamActive         bool
+		streamStatus         string
+		streamErr            string
+		loading              bool
+		loaded               bool
+		rollbackResync       bool
+		streamRollbackResync bool
+		err                  string
+		pendingFocus         string
+	}
+
+	logsState, updateLogsState := m.UseUpdater(c, sysLogsState{follow: true})
+	logFiles := logsState.files
+	selectedLog := logsState.selectedLog
+	levelFilter := logsState.levelFilter
+	logLines := logsState.lines
 	logFilter, setLogFilter := m.UseState(c, "")
-	searchQuery, setSearchQuery := m.UseState(c, "")
-	logSel, setLogSel := m.UseState(c, 0)
-	logFollow, setLogFollow := m.UseState(c, true)
-	liveStream, setLiveStream := m.UseState(c, false)
-	streamStatus, setStreamStatus := m.UseState(c, "")
-	streamErr, setStreamErr := m.UseState(c, "")
-	logsLoading, setLogsLoading := m.UseState(c, false)
-	logsErr, setLogsErr := m.UseState(c, "")
+	searchQuery := logsState.searchQuery
+	logSel := logsState.sel
+	logFollow := logsState.follow
+	tailJumpSeq := logsState.tailJumpSeq
+	liveStream := logsState.liveStream
+	streamActive := logsState.streamActive
+	streamStatus := logsState.streamStatus
+	streamErr := logsState.streamErr
+	logsLoading := logsState.loading
+	logsLoaded := logsState.loaded
+	logsRollbackResync := logsState.rollbackResync
+	streamRollbackResync := logsState.streamRollbackResync
+	logsErr := logsState.err
+	pendingLogsFocus := logsState.pendingFocus
+	pendingLogsFocusRef := m.UseRef(c, "")
+	pendingLogsFocusRef.Current = pendingLogsFocus
+	setPendingLogsFocus := func(id string) {
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			prev.pendingFocus = id
+			return prev
+		})
+	}
+	logsFilterFocused, setLogsFilterFocused := m.UseState(c, false)
+	offline := p.app.Client() == nil
 
 	selectedLogRef := m.UseRef(c, &atomic.Value{})
+	selectedLogRef.Current.Store(selectedLog)
 	levelRef := m.UseRef(c, &atomic.Value{})
+	levelRef.Current.Store(levelFilter)
 	searchRef := m.UseRef(c, &atomic.Value{})
+	searchRef.Current.Store(searchQuery)
+	logGenRef := m.UseRef(c, &atomic.Uint64{})
 	logSeqRef := m.UseRef(c, &atomic.Uint64{})
+	streamSeqRef := m.UseRef(c, &atomic.Uint64{})
+	logProfileGenRef := m.UseRef(c, &atomic.Uint64{})
+	searchSeqRef := m.UseRef(c, &atomic.Uint64{})
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	focusPromRef := m.UseRef(c, &sysFocusPromoter{})
+	clickGuard := useSysClickFocusGuard(c)
 	logsFilterFocusedRef := m.UseRef(c, false)
+	logsListFocusedRef := m.UseRef(c, &atomic.Bool{})
+	focusedTopIDRef := m.UseRef(c, "")
+	hasFilteredLogsRef := m.UseRef(c, false)
+	prevLogsProfileRef := m.UseRef(c, p.profile)
+	prevLogsProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLogsLinkRevRef := m.UseRef(c, p.linkRev)
+	scopePendingReset := prevLogsProfileRef.Current != p.profile || prevLogsProfileSwitchSeqRef.Current != profileSwitchSeq || prevLogsLinkRevRef.Current != p.linkRev
+	prevLayoutLogsProfileRef := m.UseRef(c, p.profile)
+	prevLayoutLogsProfileSwitchSeqRef := m.UseRef(c, profileSwitchSeq)
+	prevLayoutLogsLinkRevRef := m.UseRef(c, p.linkRev)
+	type logsLinkFocusSnap struct {
+		wasFocused bool
+		wasTopID   string
+	}
+	logsLinkFocusSnapRef := m.UseRef(c, logsLinkFocusSnap{})
+	skipSearchReloadRef := m.UseRef(c, false)
 	followCancelRef := m.UseRef(c, &streamCancelBox{})
+	searchDebounceCancelRef := m.UseRef(c, &streamCancelBox{})
+	scrollbarDragRef := m.UseRef(c, false)
+	scrollbarGrabRef := m.UseRef(c, 0)
+	renderedTopRef := m.UseRef(c, -1)
+	renderedLastIdxRef := m.UseRef(c, -2)
+	renderedPassCountRef := m.UseRef(c, 0)
 	logBodyRef, logBodyRect := m.UseMeasure(c)
 
+	setLogSelFollow := func(sel int, follow bool) {
+		wantListFocus := logsListFocusedRef.Current.Load() || focusedTopIDRef.Current == "logs-tail-btn"
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			prev.sel = sel
+			if !prev.follow && follow {
+				prev.tailJumpSeq++
+				if wantListFocus {
+					prev.pendingFocus = "logs-list"
+				}
+			}
+			prev.follow = follow
+			return prev
+		})
+	}
+
 	enableFollow := func(focusList bool) {
+		scrollbarDragRef.Current = false
+		renderedTopRef.Current = -1
+		wantListFocus := focusList || logsListFocusedRef.Current.Load() || focusedTopIDRef.Current == "logs-tail-btn"
 		if !logFollow {
-			setLogFollow(true)
+			updateLogsState(func(prev sysLogsState) sysLogsState {
+				prev.follow = true
+				prev.tailJumpSeq++
+				if wantListFocus {
+					prev.pendingFocus = "logs-list"
+				}
+				return prev
+			})
+			return
 		}
 		if focusList && appHandle.SetFocus != nil {
-			appHandle.SetFocus("logs-list")
+			if hasFilteredLogsRef.Current {
+				appHandle.SetFocus("logs-list")
+			} else {
+				appHandle.SetFocus("logs-filter")
+			}
 		}
 	}
 
 	m.UseEffect(c, func() m.Cleanup {
 		return func() {
+			logGenRef.Current.Add(1)
+			logSeqRef.Current.Add(1)
+			streamSeqRef.Current.Add(1)
+			logProfileGenRef.Current.Add(1)
+			searchSeqRef.Current.Add(1)
 			followCancelRef.Current.stop()
+			searchDebounceCancelRef.Current.stop()
 		}
 	}, m.OnMount)
 
@@ -8075,6 +13070,9 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		if !logsFilterFocusedRef.Current && !anyUIModalOpen() && !ev.PropagationStopped() && !ev.DefaultPrevented() && ev.Key == m.KeyRune && ev.Rune == '/' && ev.Mod == m.ModNone {
 			ev.StopPropagation()
 			ev.PreventDefault()
+			focusPromRef.Current.cancel()
+			clickGuard.clearOrigin()
+			setPendingLogsFocus("")
 			if appHandle.SetFocus != nil {
 				appHandle.SetFocus("logs-filter")
 			}
@@ -8100,14 +13098,84 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		return ""
 	}
 
-	readAndFollow := func(svc logsv1connect.LogsServiceClient, name, lv, search string, seq uint64) {
-		streamCtx, cancel := context.WithCancel(p.app.Context())
-		followCancelRef.Current.replace(cancel)
-		defer func() {
-			cancel()
-			if logSeqRef.Current.Load() == seq {
-				setLiveStream(false)
+	readAndFollow := func(streamCtx context.Context, svc logsv1connect.LogsServiceClient, name, lv, search string, gen, seq, streamSeq, reqSwitchSeq, startRollbackSeq uint64) {
+		isSeqCurrent := func() bool {
+			return logGenRef.Current.Load() == gen && logSeqRef.Current.Load() == seq && streamSeqRef.Current.Load() == streamSeq
+		}
+		if !isSeqCurrent() {
+			return
+		}
+		if streamCtx.Err() != nil {
+			updateLogsState(func(prev sysLogsState) sysLogsState {
+				if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq || (!prev.streamActive && !prev.liveStream) {
+					return prev
+				}
+				prev.liveStream = false
+				prev.streamActive = false
+				return prev
+			})
+			return
+		}
+		markStreamSwitchAbort := func() {
+			if isSeqCurrent() && sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+						return prev
+					}
+					prev.liveStream = false
+					prev.streamActive = false
+					prev.loading = false
+					prev.streamRollbackResync = true
+					return prev
+				})
 			}
+		}
+		if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+			markStreamSwitchAbort()
+			return
+		}
+		snapshotCommitted := false
+		abortedSwitch := false
+		defer func() {
+			if !isSeqCurrent() {
+				return
+			}
+			if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				markStreamSwitchAbort()
+				return
+			}
+			updateLogsState(func(prev sysLogsState) sysLogsState {
+				if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.liveStream = false
+					prev.streamActive = false
+					prev.loading = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.streamRollbackResync = true
+					}
+					return prev
+				}
+				changed := false
+				if prev.liveStream {
+					prev.liveStream = false
+					changed = true
+				}
+				if prev.streamActive {
+					prev.streamActive = false
+					changed = true
+				}
+				if !snapshotCommitted && (prev.loading || !prev.loaded) {
+					prev.loading = false
+					prev.loaded = true
+					changed = true
+				}
+				if !changed {
+					return prev
+				}
+				return prev
+			})
 		}()
 
 		var filt *logsv1.Filter
@@ -8119,6 +13187,10 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 
 		readSnapshot := func() (acc []string, offsets []int64, marks []string, err error) {
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return nil, nil, nil, context.Canceled
+			}
 			readCtx, readCancel := context.WithTimeout(streamCtx, 12*time.Second)
 			r, rerr := svc.Read(readCtx, &logsv1.ReadRequest{
 				File:   name,
@@ -8143,50 +13215,125 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 
 		acc, offsets, marks, err := readSnapshot()
-		if logSeqRef.Current.Load() != seq {
+		if streamCtx.Err() != nil || !isSeqCurrent() {
+			return
+		}
+		if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+			abortedSwitch = true
 			return
 		}
 		if err != nil {
-			setLogsErr(state.ErrorMessage(err))
-			setLogsLoading(false)
-			setLiveStream(false)
-			setStreamStatus("")
-			setStreamErr("")
+			errMsg := rewriteSlashFindingText(state.ErrorMessage(err), nil)
+			snapshotCommitted = true
+			updateLogsState(func(prev sysLogsState) sysLogsState {
+				if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.loading = false
+					prev.liveStream = false
+					prev.streamActive = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.streamRollbackResync = true
+					}
+					return prev
+				}
+				prev.err = errMsg
+				prev.loading = false
+				prev.loaded = true
+				prev.liveStream = false
+				prev.streamActive = false
+				prev.streamStatus = ""
+				prev.streamErr = ""
+				prev.rollbackResync = false
+				prev.streamRollbackResync = false
+				if prev.pendingFocus == "" && logsListFocusedRef.Current.Load() {
+					prev.pendingFocus = "logs-list"
+				}
+				return prev
+			})
 			return
 		}
-		setLogLines(append([]string(nil), acc...))
-		setLogsLoading(false)
-		setStreamErr("")
+		initialLines := append([]string(nil), acc...)
+		snapshotCommitted = true
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+				return prev
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				prev.loading = false
+				prev.liveStream = false
+				prev.streamActive = false
+				if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+					prev.streamRollbackResync = true
+				}
+				return prev
+			}
+			prev.lines = initialLines
+			prev.loading = false
+			prev.loaded = true
+			prev.err = ""
+			prev.streamErr = ""
+			prev.rollbackResync = false
+			prev.streamRollbackResync = false
+			if prev.follow {
+				prev.tailJumpSeq++
+				if prev.pendingFocus == "" && logsListFocusedRef.Current.Load() {
+					prev.pendingFocus = "logs-list"
+				}
+			}
+			return prev
+		})
 
-		// Stream live appended records and resume from the latest server offsets/marks with bounded backoff.
 		backoff := time.Second
 		const maxBackoff = 15 * time.Second
-		for streamCtx.Err() == nil && logSeqRef.Current.Load() == seq {
+		for streamCtx.Err() == nil && isSeqCurrent() {
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
 			stream, ferr := svc.Follow(streamCtx, &logsv1.FollowRequest{
 				File:    name,
 				Filter:  filt,
 				Offsets: offsets,
 				Marks:   marks,
 			})
+			if streamCtx.Err() != nil || !isSeqCurrent() {
+				if ferr == nil {
+					_ = stream.Close()
+				}
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				if ferr == nil {
+					_ = stream.Close()
+				}
+				abortedSwitch = true
+				return
+			}
 			if ferr == nil {
 				for {
 					resp, rerr := stream.Receive()
+					if streamCtx.Err() != nil || !isSeqCurrent() {
+						_ = stream.Close()
+						return
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						_ = stream.Close()
+						abortedSwitch = true
+						return
+					}
 					if rerr != nil {
 						ferr = rerr
 						break
 					}
-					if logSeqRef.Current.Load() != seq {
-						_ = stream.Close()
-						return
-					}
 					backoff = time.Second
-					setLiveStream(true)
-					setStreamStatus("live")
-					setStreamErr("")
 					if len(resp.GetOffsets()) > 0 {
 						offsets = resp.GetOffsets()
 						marks = resp.GetMarks()
 					}
+					var nextLines []string
+					hasNewLines := false
 					if recs := resp.GetRecords(); len(recs) > 0 {
 						for _, rec := range recs {
 							if line := formatLogRecord(rec); line != "" {
@@ -8196,48 +13343,158 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 						if len(acc) > logsMaxLines {
 							acc = acc[len(acc)-logsMaxLines:]
 						}
-						setLogLines(append([]string(nil), acc...))
+						nextLines = append([]string(nil), acc...)
+						hasNewLines = true
 					}
+					updateLogsState(func(prev sysLogsState) sysLogsState {
+						if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.liveStream = false
+							prev.streamActive = false
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.streamRollbackResync = true
+							}
+							return prev
+						}
+						prev.liveStream = true
+						prev.streamActive = true
+						prev.streamStatus = "live"
+						prev.streamErr = ""
+						prev.streamRollbackResync = false
+						if hasNewLines {
+							prev.lines = nextLines
+						}
+						return prev
+					})
 				}
 				_ = stream.Close()
 			}
-			if streamCtx.Err() != nil || logSeqRef.Current.Load() != seq {
+			if streamCtx.Err() != nil || !isSeqCurrent() {
 				return
 			}
-			setLiveStream(false)
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
 			code := connect.CodeOf(ferr)
 			if code == connect.CodeNotFound || code == connect.CodeUnimplemented {
-				setStreamStatus("disconnected")
-				setStreamErr(state.ErrorMessage(ferr))
+				errMsg := rewriteSlashFindingText(state.ErrorMessage(ferr), nil)
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.liveStream = false
+						prev.streamActive = false
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.streamRollbackResync = true
+						}
+						return prev
+					}
+					prev.liveStream = false
+					prev.streamActive = false
+					prev.streamStatus = "disconnected"
+					prev.streamErr = errMsg
+					return prev
+				})
 				return
 			}
 			if code == connect.CodeInvalidArgument {
-				// Offsets or marks no longer match the rotated log; re-read once and resume from fresh offsets.
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedSwitch = true
+					return
+				}
 				nextAcc, nextOffsets, nextMarks, rerr := readSnapshot()
-				if streamCtx.Err() != nil || logSeqRef.Current.Load() != seq {
+				if streamCtx.Err() != nil || !isSeqCurrent() {
+					return
+				}
+				if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedSwitch = true
 					return
 				}
 				if rerr == nil {
 					acc = nextAcc
 					offsets = nextOffsets
 					marks = nextMarks
-					setLogLines(append([]string(nil), acc...))
+					snapLines := append([]string(nil), acc...)
+					updateLogsState(func(prev sysLogsState) sysLogsState {
+						if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.liveStream = false
+							prev.streamActive = false
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.streamRollbackResync = true
+							}
+							return prev
+						}
+						prev.liveStream = false
+						prev.lines = snapLines
+						prev.streamRollbackResync = false
+						if prev.follow {
+							prev.tailJumpSeq++
+							if prev.pendingFocus == "" && logsListFocusedRef.Current.Load() {
+								prev.pendingFocus = "logs-list"
+							}
+						}
+						return prev
+					})
 					backoff = time.Second
 					continue
 				}
 				if connect.CodeOf(rerr) == connect.CodeInvalidArgument || connect.CodeOf(rerr) == connect.CodeNotFound {
-					setStreamStatus("disconnected")
-					setStreamErr(state.ErrorMessage(rerr))
+					errMsg := rewriteSlashFindingText(state.ErrorMessage(rerr), nil)
+					updateLogsState(func(prev sysLogsState) sysLogsState {
+						if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.liveStream = false
+							prev.streamActive = false
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.streamRollbackResync = true
+							}
+							return prev
+						}
+						prev.liveStream = false
+						prev.streamActive = false
+						prev.streamStatus = "disconnected"
+						prev.streamErr = errMsg
+						return prev
+					})
 					return
 				}
 				ferr = rerr
 			}
-			setStreamStatus("reconnecting")
+			reconnMsg := "Log stream closed, reconnecting…"
 			if ferr != nil && !errors.Is(ferr, io.EOF) {
-				setStreamErr("Log stream interrupted (" + state.ErrorMessage(ferr) + "), reconnecting…")
-			} else {
-				setStreamErr("Log stream closed, reconnecting…")
+				reconnMsg = "Log stream interrupted (" + rewriteSlashFindingText(state.ErrorMessage(ferr), nil) + "), reconnecting…"
 			}
+			updateLogsState(func(prev sysLogsState) sysLogsState {
+				if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+					return prev
+				}
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					prev.liveStream = false
+					prev.streamActive = false
+					prev.loading = false
+					if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+						prev.streamRollbackResync = true
+					}
+					return prev
+				}
+				prev.liveStream = false
+				prev.streamStatus = "reconnecting"
+				prev.streamErr = reconnMsg
+				return prev
+			})
 			waitTimer := time.NewTimer(backoff)
 			select {
 			case <-streamCtx.Done():
@@ -8249,62 +13506,290 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 	}
 
-	loadLog := func(name, lv, search string) {
+	loadLog := func(name, lv, search string, notifyOffline bool) {
+		reqSwitchSeq := profileSwitchSeq
 		cli := p.app.Client()
-		if cli == nil || name == "" {
+		if cli == nil {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				gen := logGenRef.Current.Load()
+				newSeq := logSeqRef.Current.Add(1)
+				newStreamSeq := streamSeqRef.Current.Add(1)
+				followCancelRef.Current.stop()
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.seq = newSeq
+					prev.streamSeq = newStreamSeq
+					prev.liveStream = false
+					prev.streamActive = false
+					prev.loading = false
+					prev.loaded = true
+					prev.err = ""
+					prev.streamStatus = ""
+					prev.streamErr = ""
+					prev.rollbackResync = false
+					prev.streamRollbackResync = false
+					return prev
+				})
+			}
+			if notifyOffline {
+				p.app.Notify("error", "Logs", "Not connected to server.")
+			}
 			return
 		}
-		if name != getSelectedLog() || lv != getLevel() {
-			setLogLines(nil)
+		if name == "" {
+			return
 		}
-		setLogFollow(true)
-		setLogSel(0)
-		setStreamStatus("")
-		setStreamErr("")
+		gen := logGenRef.Current.Load()
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.loading = false
+					prev.streamRollbackResync = true
+					return prev
+				})
+			}
+			return
+		}
+		scrollbarDragRef.Current = false
+		renderedTopRef.Current = -1
+		wantFocus := ""
+		if logsListFocusedRef.Current.Load() || focusedTopIDRef.Current == "logs-tail-btn" {
+			wantFocus = "logs-list"
+		}
+		clearLines := name != getSelectedLog() || lv != getLevel()
 		selectedLogRef.Current.Store(name)
 		levelRef.Current.Store(lv)
 		searchRef.Current.Store(search)
-		setSelectedLog(name)
-		setLevelFilter(lv)
 		seq := logSeqRef.Current.Add(1)
-		setLogsLoading(true)
-		setLogsErr("")
-		go readAndFollow(logsv1connect.NewLogsServiceClient(cli.Conn()), name, lv, search, seq)
+		streamSeq := streamSeqRef.Current.Add(1)
+		streamCtx, cancel := context.WithCancel(p.app.Context())
+		followCancelRef.Current.replace(cancel)
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.seq = seq
+			prev.streamSeq = streamSeq
+			if clearLines {
+				prev.lines = nil
+			}
+			prev.follow = true
+			prev.sel = 0
+			prev.streamStatus = ""
+			prev.streamErr = ""
+			prev.selectedLog = name
+			prev.levelFilter = lv
+			prev.liveStream = false
+			prev.streamActive = true
+			prev.loading = true
+			prev.err = ""
+			prev.streamRollbackResync = false
+			if wantFocus != "" {
+				prev.pendingFocus = wantFocus
+			}
+			return prev
+		})
+		go func() {
+			defer cancel()
+			readAndFollow(streamCtx, logsv1connect.NewLogsServiceClient(cli.Conn()), name, lv, search, gen, seq, streamSeq, reqSwitchSeq, startRollbackSeq)
+		}()
 	}
 
-	reloadLogs := func() {
+	reloadLogs := func(isReconnect, notifyOffline bool) {
+		reqSwitchSeq := profileSwitchSeq
+		scrollbarDragRef.Current = false
+		renderedTopRef.Current = -1
 		cli := p.app.Client()
 		if cli == nil {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				gen := logGenRef.Current.Load()
+				newSeq := logSeqRef.Current.Add(1)
+				newStreamSeq := streamSeqRef.Current.Add(1)
+				followCancelRef.Current.stop()
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.seq = newSeq
+					prev.streamSeq = newStreamSeq
+					prev.liveStream = false
+					prev.streamActive = false
+					prev.loading = false
+					prev.loaded = true
+					prev.err = ""
+					prev.streamStatus = ""
+					prev.streamErr = ""
+					prev.rollbackResync = false
+					prev.streamRollbackResync = false
+					return prev
+				})
+			}
+			if notifyOffline {
+				p.app.Notify("error", "Logs", "Not connected to server.")
+			}
 			return
 		}
+		gen := logGenRef.Current.Load()
+		startRollbackSeq, ok := sysProfileLoadToken(p.app, reqSwitchSeq)
+		if !ok {
+			if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen {
+						return prev
+					}
+					prev.loading = false
+					prev.rollbackResync = true
+					return prev
+				})
+			}
+			return
+		}
+		wantFocus := ""
+		if logsListFocusedRef.Current.Load() || focusedTopIDRef.Current == "logs-tail-btn" {
+			wantFocus = "logs-list"
+		} else if isReconnect && focusedTopIDRef.Current != "" {
+			wantFocus = focusedTopIDRef.Current
+		}
+		if (wantFocus == "logs-list" || wantFocus == "logs-copy") && !anyUIModalOpen() && appHandle.SetFocus != nil {
+			clickGuard.markClickOrigin("logs-filter")
+			appHandle.SetFocus("logs-filter")
+		}
 		seq := logSeqRef.Current.Add(1)
-		followCancelRef.Current.stop()
-		setLogLines(nil)
-		setLogFollow(true)
-		setLogSel(0)
-		setLogsLoading(true)
-		setLogsErr("")
-		setStreamStatus("")
-		setStreamErr("")
+		streamSeq := streamSeqRef.Current.Add(1)
+		streamCtx, cancel := context.WithCancel(p.app.Context())
+		followCancelRef.Current.replace(cancel)
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			if prev.gen != gen {
+				return prev
+			}
+			prev.seq = seq
+			prev.streamSeq = streamSeq
+			prev.liveStream = false
+			prev.streamActive = false
+			prev.lines = nil
+			prev.follow = true
+			prev.sel = 0
+			prev.loading = true
+			prev.err = ""
+			prev.streamStatus = ""
+			prev.streamErr = ""
+			prev.rollbackResync = false
+			prev.streamRollbackResync = false
+			if wantFocus != "" {
+				prev.pendingFocus = wantFocus
+			}
+			return prev
+		})
 		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
-			defer cancel()
+			committed := false
+			abortedSwitch := false
+			defer func() {
+				cancel()
+				if !committed && logGenRef.Current.Load() == gen && logSeqRef.Current.Load() == seq && streamSeqRef.Current.Load() == streamSeq {
+					if abortedSwitch || !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							updateLogsState(func(prev sysLogsState) sysLogsState {
+								if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+									return prev
+								}
+								prev.liveStream = false
+								prev.streamActive = false
+								prev.loading = false
+								prev.rollbackResync = true
+								return prev
+							})
+						}
+						return
+					}
+					updateLogsState(func(prev sysLogsState) sysLogsState {
+						if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+							return prev
+						}
+						if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+							prev.liveStream = false
+							prev.streamActive = false
+							prev.loading = false
+							if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+								prev.rollbackResync = true
+							}
+							return prev
+						}
+						prev.liveStream = false
+						prev.streamActive = false
+						prev.loading = false
+						prev.loaded = true
+						return prev
+					})
+				}
+			}()
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
+				return
+			}
+			filesCtx, filesCancel := context.WithTimeout(streamCtx, 12*time.Second)
 			logsSvc := logsv1connect.NewLogsServiceClient(cli.Conn())
-			rf, ferr := logsSvc.Files(ctx, &logsv1.FilesRequest{})
-			if logSeqRef.Current.Load() != seq {
+			rf, ferr := logsSvc.Files(filesCtx, &logsv1.FilesRequest{})
+			filesCancel()
+			if streamCtx.Err() != nil || logGenRef.Current.Load() != gen || logSeqRef.Current.Load() != seq || streamSeqRef.Current.Load() != streamSeq {
+				return
+			}
+			if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+				abortedSwitch = true
 				return
 			}
 			if ferr != nil {
-				setLogsErr(state.ErrorMessage(ferr))
-				setLogsLoading(false)
+				errMsg := rewriteSlashFindingText(state.ErrorMessage(ferr), nil)
+				committed = true
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.liveStream = false
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.err = errMsg
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					prev.streamRollbackResync = false
+					return prev
+				})
 				return
 			}
 			if rf == nil {
-				setLogsLoading(false)
+				committed = true
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.liveStream = false
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					prev.streamRollbackResync = false
+					return prev
+				})
 				return
 			}
 			files := rf.GetFiles()
-			setLogFiles(files)
 			target := getSelectedLog()
 			found := false
 			for _, f := range files {
@@ -8313,36 +13798,114 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 					break
 				}
 			}
-			if !found && len(files) > 0 {
-				next := files[0].GetName()
-				if next != target {
-					setLogLines(nil)
-				}
-				target = next
-				selectedLogRef.Current.Store(target)
-				setSelectedLog(target)
-			} else if len(files) == 0 {
-				selectedLogRef.Current.Store("")
-				setSelectedLog("")
-				setLogLines(nil)
-				setLogsLoading(false)
+			if len(files) == 0 {
+				committed = true
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.liveStream = false
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.files = files
+					prev.selectedLog = ""
+					prev.lines = nil
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					prev.streamRollbackResync = false
+					return prev
+				})
 				return
 			}
+			clearLines := false
+			if !found {
+				next := files[0].GetName()
+				if next != target {
+					clearLines = true
+				}
+				target = next
+			}
 			if target != "" {
-				readAndFollow(logsSvc, target, getLevel(), getSearch(), seq)
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.liveStream = false
+						prev.streamActive = false
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.files = files
+					prev.selectedLog = target
+					prev.streamActive = true
+					prev.rollbackResync = false
+					if clearLines {
+						prev.lines = nil
+					}
+					return prev
+				})
+				if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+					abortedSwitch = true
+					return
+				}
+				committed = true
+				readAndFollow(streamCtx, logsSvc, target, getLevel(), getSearch(), gen, seq, streamSeq, reqSwitchSeq, startRollbackSeq)
 			} else {
-				setLogsLoading(false)
+				committed = true
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.gen != gen || prev.seq != seq || prev.streamSeq != streamSeq {
+						return prev
+					}
+					if !sysProfileLoadStable(p.app, reqSwitchSeq, startRollbackSeq) {
+						prev.liveStream = false
+						prev.loading = false
+						if sysCommittedProfileSeqMatches(p.app, reqSwitchSeq) {
+							prev.rollbackResync = true
+						}
+						return prev
+					}
+					prev.files = files
+					prev.loading = false
+					prev.loaded = true
+					prev.rollbackResync = false
+					prev.streamRollbackResync = false
+					return prev
+				})
 			}
 		}()
 	}
 
-	// Debounce search text into server-side Filter.Search reads without blocking typing.
 	m.UseEffect(c, func() m.Cleanup {
-		trimmed := strings.TrimSpace(logFilter)
-		if trimmed == getSearch() {
+		if prevLogsProfileRef.Current != p.profile || prevLogsProfileSwitchSeqRef.Current != profileSwitchSeq {
+			searchDebounceCancelRef.Current.stop()
 			return nil
 		}
+		trimmed := strings.TrimSpace(logFilter)
+		if trimmed == getSearch() {
+			searchDebounceCancelRef.Current.stop()
+			return nil
+		}
+		pgen := logProfileGenRef.Current.Load()
+		sseq := searchSeqRef.Current.Add(1)
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			if prev.profileGen != pgen {
+				return prev
+			}
+			prev.searchSeq = sseq
+			return prev
+		})
 		ctx, cancel := context.WithCancel(p.app.Context())
+		searchDebounceCancelRef.Current.replace(cancel)
 		go func() {
 			t := time.NewTimer(220 * time.Millisecond)
 			defer t.Stop()
@@ -8350,26 +13913,186 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				searchRef.Current.Store(trimmed)
-				setSearchQuery(trimmed)
+				if ctx.Err() != nil || logProfileGenRef.Current.Load() != pgen || searchSeqRef.Current.Load() != sseq {
+					return
+				}
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					if prev.profileGen != pgen || prev.searchSeq != sseq {
+						return prev
+					}
+					prev.searchQuery = trimmed
+					return prev
+				})
 			}
 		}()
 		return cancel
-	}, logFilter)
+	}, logFilter, p.profile, profileSwitchSeq)
 
 	m.UseEffect(c, func() m.Cleanup {
+		searchRef.Current.Store(searchQuery)
+		if skipSearchReloadRef.Current {
+			skipSearchReloadRef.Current = false
+			return nil
+		}
 		if cur := getSelectedLog(); cur != "" {
-			loadLog(cur, getLevel(), searchQuery)
+			loadLog(cur, getLevel(), searchQuery, false)
 		}
 		return nil
 	}, searchQuery)
 
-	m.UseEffect(c, func() m.Cleanup {
-		reloadLogs()
-		return func() {
-			followCancelRef.Current.stop()
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if prevLayoutLogsProfileRef.Current != p.profile || prevLayoutLogsProfileSwitchSeqRef.Current != profileSwitchSeq || prevLayoutLogsLinkRevRef.Current != p.linkRev {
+			prevLayoutLogsProfileRef.Current = p.profile
+			prevLayoutLogsProfileSwitchSeqRef.Current = profileSwitchSeq
+			prevLayoutLogsLinkRevRef.Current = p.linkRev
+			snap := logsLinkFocusSnapRef.Current
+			curTop := focusedTopIDRef.Current
+			if snap.wasTopID == "" && curTop != "" {
+				snap.wasTopID = curTop
+			}
+			snap.wasFocused = snap.wasFocused || paneFocusedRef.Current.Load() || logsFilterFocusedRef.Current || logsListFocusedRef.Current.Load() || curTop != ""
+			logsLinkFocusSnapRef.Current = snap
 		}
-	}, p.linkRev, p.profile)
+		return nil
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	resetPendingThisCommit := false
+	m.UseEffect(c, func() m.Cleanup {
+		profileChanged := prevLogsProfileRef.Current != p.profile || prevLogsProfileSwitchSeqRef.Current != profileSwitchSeq
+		linkChanged := !profileChanged && prevLogsLinkRevRef.Current != p.linkRev
+		prevLogsProfileRef.Current = p.profile
+		prevLogsProfileSwitchSeqRef.Current = profileSwitchSeq
+		prevLogsLinkRevRef.Current = p.linkRev
+		snap := logsLinkFocusSnapRef.Current
+		logsLinkFocusSnapRef.Current = logsLinkFocusSnap{}
+		wasTopID := cmp.Or(snap.wasTopID, focusedTopIDRef.Current)
+		wasFocused := snap.wasFocused || paneFocusedRef.Current.Load() || logsFilterFocusedRef.Current || logsListFocusedRef.Current.Load() || wasTopID != ""
+		isOfflineNow := p.app.Client() == nil
+		newGen := logGenRef.Current.Add(1)
+		newSeq := logSeqRef.Current.Add(1)
+		newStreamSeq := streamSeqRef.Current.Add(1)
+		followCancelRef.Current.stop()
+		scrollbarDragRef.Current = false
+		renderedTopRef.Current = -1
+		var newProfileGen, newSearchSeq uint64
+		setFocus := false
+		nextPendingFocus := ""
+		if profileChanged {
+			focusPromRef.Current.cancel()
+			logsFilterFocusedRef.Current = false
+			setLogsFilterFocused(false)
+			logsListFocusedRef.Current.Store(false)
+			focusedTopIDRef.Current = ""
+			newProfileGen = logProfileGenRef.Current.Add(1)
+			newSearchSeq = searchSeqRef.Current.Add(1)
+			searchDebounceCancelRef.Current.stop()
+			if searchQuery != "" {
+				skipSearchReloadRef.Current = true
+			}
+			searchRef.Current.Store("")
+			selectedLogRef.Current.Store("")
+			levelRef.Current.Store("")
+			setLogFilter("")
+			resetPendingThisCommit = true
+			pendingLogsFocusRef.Current = ""
+			clickGuard.clearOrigin()
+			setFocus = true
+			if wasFocused {
+				if isOfflineNow {
+					nextPendingFocus = "logs-refresh"
+				} else {
+					nextPendingFocus = "logs-list"
+				}
+			}
+		} else if linkChanged && isOfflineNow && (strings.HasPrefix(wasTopID, "log-tab-") || strings.HasPrefix(wasTopID, "log-lv-")) {
+			focusedTopIDRef.Current = ""
+			resetPendingThisCommit = true
+			pendingLogsFocusRef.Current = ""
+			clickGuard.clearOrigin()
+			setFocus = true
+			nextPendingFocus = "logs-refresh"
+		} else if linkChanged && isOfflineNow && wasTopID == "logs-copy" && !hasFilteredLogsRef.Current {
+			focusedTopIDRef.Current = ""
+			resetPendingThisCommit = true
+			pendingLogsFocusRef.Current = ""
+			clickGuard.clearOrigin()
+			setFocus = true
+			nextPendingFocus = "logs-refresh"
+		} else if linkChanged {
+			resetPendingThisCommit = true
+			pendingLogsFocusRef.Current = ""
+			clickGuard.clearOrigin()
+			setFocus = true
+			nextPendingFocus = ""
+		}
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			next := prev
+			next.gen = newGen
+			next.seq = newSeq
+			next.streamSeq = newStreamSeq
+			next.liveStream = false
+			next.streamActive = false
+			next.rollbackResync = false
+			next.streamRollbackResync = false
+			if setFocus {
+				next.pendingFocus = nextPendingFocus
+			}
+			if profileChanged {
+				next.profileGen = newProfileGen
+				next.searchSeq = newSearchSeq
+				next.loaded = false
+				next.loading = false
+				next.files = nil
+				next.selectedLog = ""
+				next.levelFilter = ""
+				next.lines = nil
+				next.searchQuery = ""
+				next.sel = 0
+				next.follow = true
+				next.err = ""
+				next.streamStatus = ""
+				next.streamErr = ""
+			}
+			return next
+		})
+		if profileChanged && wasFocused && !isOfflineNow && !anyUIModalOpen() && appHandle.SetFocus != nil {
+			clickGuard.markClickOrigin("logs-filter")
+			appHandle.SetFocus("logs-filter")
+		}
+		reloadLogs(linkChanged, false)
+		return func() {
+			logGenRef.Current.Add(1)
+			logSeqRef.Current.Add(1)
+			streamSeqRef.Current.Add(1)
+			followCancelRef.Current.stop()
+			searchDebounceCancelRef.Current.stop()
+		}
+	}, p.linkRev, p.profile, profileSwitchSeq)
+
+	lastRollbackSeqRef := m.UseRef(c, rollbackSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset {
+			lastRollbackSeqRef.Current = rollbackSeq
+			return nil
+		}
+		rollbackChanged := rollbackSeq != lastRollbackSeqRef.Current
+		if (!rollbackChanged && !logsRollbackResync && !streamRollbackResync) || p.app.Client() == nil || !sysProfileSwitchCurrent(p.app, profileSwitchSeq) {
+			return nil
+		}
+		lastRollbackSeqRef.Current = rollbackSeq
+		if logsRollbackResync || (!logsLoaded && len(logFiles) == 0) || (rollbackChanged && logsLoading) {
+			reloadLogs(false, false)
+			return nil
+		}
+		if !logsLoaded || streamRollbackResync || (rollbackChanged && (liveStream || streamActive)) {
+			if cur := cmp.Or(selectedLog, getSelectedLog()); cur != "" {
+				loadLog(cur, levelFilter, getSearch(), false)
+			} else {
+				reloadLogs(false, false)
+			}
+		}
+		return nil
+	}, rollbackSeq, logsRollbackResync, streamRollbackResync)
 
 	lq := strings.ToLower(strings.TrimSpace(logFilter))
 	lqWords := strings.Fields(lq)
@@ -8391,24 +14114,77 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 	}
 
+	logsListRendered := (offline || logsErr == "") && len(logFiles) > 0 && len(filteredLogs) > 0
+	hasFilteredLogsRef.Current = logsListRendered
+	logsInitialPending := !logsLoaded && !logsListRendered && logsErr == "" && !offline
+	logsPending := logsLoading || logsInitialPending
+
+	m.UseEffect(c, func() m.Cleanup {
+		if p.onSubContext != nil {
+			if logsFilterFocused {
+				p.onSubContext("logs:filter")
+			} else {
+				p.onSubContext("logs")
+			}
+		}
+		return nil
+	}, logsFilterFocused)
+
+	m.UseEffect(c, func() m.Cleanup {
+		if uiModalOpen || anyUIModalOpen() || appHandle.SetFocus == nil {
+			return nil
+		}
+		prom := focusPromRef.Current
+		if p.focusSeq > 0 && p.focusSeq != prom.lastSeq {
+			prom.lastSeq = p.focusSeq
+			if logsInitialPending {
+				prom.pending = true
+				prom.autoFallbackID = "logs-filter"
+				appHandle.SetFocus("logs-filter")
+				return nil
+			}
+			prom.cancel()
+			if logsListRendered {
+				appHandle.SetFocus("logs-list")
+			} else {
+				appHandle.SetFocus("logs-filter")
+			}
+			return nil
+		}
+		if prom.pending && !logsInitialPending {
+			prom.cancel()
+			if logsListRendered {
+				appHandle.SetFocus("logs-list")
+			} else {
+				appHandle.SetFocus("logs-filter")
+			}
+		}
+		return nil
+	}, p.focusSeq, logsInitialPending, logsLoaded, logsListRendered, uiModalOpen)
 	lineCountLabel := ""
-	if len(logLines) > 0 {
+	if (offline || logsErr == "") && len(logFiles) > 0 && len(logLines) > 0 {
 		if lq != "" && len(filteredLogs) != len(logLines) {
-			lineCountLabel = fmt.Sprintf("%d of %d lines", len(filteredLogs), len(logLines))
+			lineCountLabel = fmt.Sprintf("%d of %d entries", len(filteredLogs), len(logLines))
 		} else if len(filteredLogs) == 1 {
-			lineCountLabel = "1 line"
+			lineCountLabel = "1 entry"
 		} else {
-			lineCountLabel = fmt.Sprintf("%d lines", len(filteredLogs))
+			lineCountLabel = fmt.Sprintf("%d entries", len(filteredLogs))
 		}
 	}
 
-	fullW := win.W
-	if fullW <= 0 {
-		fullW = 180
+	fullW := sysEffectiveW(p.paneW, win.W)
+	logWinH := win.H
+	if logWinH <= 0 {
+		logWinH = 28
+	}
+	logPadY := L.PaneY
+	if logWinH > 26 {
+		logPadY = max(1, L.PaneY)
 	}
 	levelGap := 1
 	sepGap := L.GapInline
-	fileTabGap := L.GapInline
+	fileTabGap := max(L.GapInline, L.GapTextBtn)
+	compactFileLabels := fullW < 96
 
 	activeLogLabel := humanLogTitle(selectedLog, "")
 	totalTabW := 0
@@ -8419,23 +14195,68 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		if fname == selectedLog {
 			activeLogLabel = flabel
 		}
+		tabLabel := flabel
+		if compactFileLabels {
+			switch flabel {
+			case "Server log":
+				tabLabel = "Server"
+			case "Warnings and errors":
+				tabLabel = "Errors"
+			}
+		}
 		if i > 0 {
 			totalTabW += fileTabGap
 		}
-		totalTabW += m.StringWidth(flabel)
-		fileBtns = append(fileBtns, flushTabBtn("log-tab-"+fname, flabel, fname == selectedLog, false, func() {
-			loadLog(fname, levelFilter, getSearch())
-		}))
+		totalTabW += m.StringWidth(tabLabel)
+		fileBtns = append(fileBtns, keyedNode("log-tab-"+fname, flushTabBtn("log-tab-"+fname, tabLabel, fname == selectedLog, offline, func() {
+			clickGuard.markClickOrigin("log-tab-" + fname)
+			loadLog(fname, levelFilter, getSearch(), true)
+		})))
 	}
 
-	logsRefresh := refreshBtn("logs-refresh", "Refresh", reloadLogs)
-	// Budget against worst-case fixed widths so typing in search or scrolling never flips mergedHeader mid-keystroke.
-	worstCountW := 3 + m.StringWidth("999 of 999 lines")
+	copyLogs := func() {
+		if !logsListRendered {
+			return
+		}
+		clip.Copy(strings.Join(filteredLogs, "\n"))
+		p.app.Notify("success", "Logs", fmt.Sprintf("Copied %s.", pluralCount(len(filteredLogs), "entry", "entries")))
+	}
+	logsCopyBtn := uiBtn("logs-copy", "Copy", m.ButtonText, m.RoleDefault, !logsListRendered, copyLogs)
+	logsRefresh := refreshBtn("logs-refresh", "Refresh", func() {
+		clickGuard.markClickOrigin("logs-refresh")
+		reloadLogs(false, true)
+	})
+	logsRightActW := m.StringWidth("Copy") + L.GapTextBtn + m.StringWidth("Refresh")
+	logsRightActs := m.HStack(logsCopyBtn, logsRefresh).Gap(L.GapTextBtn).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+
+	statusLbl := ""
+	var statusCol m.Color
+	switch {
+	case offline:
+		statusLbl, statusCol = "Disconnected", th.FGSecondary
+	case streamStatus == "reconnecting":
+		statusLbl, statusCol = "Reconnecting", th.Warning
+	case streamStatus == "disconnected":
+		statusLbl, statusCol = "Offline", th.Error
+	case liveStream && logFollow && logsErr == "" && len(logFiles) > 0 && !logsLoading:
+		statusLbl, statusCol = "Live", th.Success
+	case !logFollow && logsListRendered:
+		statusLbl, statusCol = "Scrolled", th.FGSecondary
+	}
+	actualCountW := 0
+	if lineCountLabel != "" {
+		actualCountW = 3 + m.StringWidth(lineCountLabel)
+	}
+	actualStatusW := 0
+	if statusLbl != "" {
+		actualStatusW = 3 + m.StringWidth(statusLbl)
+	}
+	neededInlineW := m.StringWidth("Logs") + actualCountW + actualStatusW + L.GapCol + totalTabW + sepGap + 1 + sepGap + logsRightActW + 2*L.PaneX
+	narrowInlineFiles := len(fileBtns) > 0 && len(fileBtns) <= 2 && neededInlineW <= fullW
+	inlineSelector := len(fileBtns) > 0 && ((len(fileBtns) <= 4 && (fullW >= logsInlineBreakpoint && neededInlineW <= fullW)) || narrowInlineFiles)
+
+	worstCountW := 3 + m.StringWidth("999 of 999 entries")
 	worstStatusW := 3 + max(m.StringWidth("Scrolled"), m.StringWidth("Reconnecting"))
-	neededInlineW := m.StringWidth("Logs") + worstCountW + worstStatusW + L.GapCol + totalTabW + sepGap + 1 + sepGap + m.StringWidth("Refresh") + 2*L.PaneX
-	narrowInlineFiles := len(fileBtns) > 0 && len(fileBtns) <= 2 &&
-		m.StringWidth("Logs")+L.GapCol+totalTabW+sepGap+1+sepGap+m.StringWidth("Refresh")+2*L.PaneX <= fullW
-	inlineSelector := len(fileBtns) > 0 && ((len(fileBtns) <= 4 && (win.W == 0 || (win.W >= logsInlineBreakpoint && neededInlineW <= fullW))) || narrowInlineFiles)
 
 	mergedSearchW := logsMergedSearchInputW
 	if fullW >= 150 {
@@ -8444,13 +14265,148 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	worstTitleMetaW := m.StringWidth("Logs") + worstCountW + worstStatusW
 	worstExtraSearchW := (L.GapInline + m.StringWidth("Clear")) + (L.GapInline + m.StringWidth("Tail") + 4)
 	sepW := 1 + 2*sepGap
-	rightGroupW := m.StringWidth("Refresh")
+	rightGroupW := logsRightActW
 	if len(fileBtns) > 0 {
 		rightGroupW += totalTabW + sepW
 	}
 	levelTabsW := 34 + 4*levelGap
 	neededMergedW := worstTitleMetaW + sepW + levelTabsW + sepW + mergedSearchW + worstExtraSearchW + L.GapCol + rightGroupW + 2*L.PaneX
-	mergedHeader := (win.W == 0 || win.W >= logsMergedBreakpoint) && len(fileBtns) <= 4 && neededMergedW <= fullW
+	mergedHeader := fullW >= logsMergedBreakpoint && len(fileBtns) <= 4 && neededMergedW <= fullW
+	headerLayout := "split-none"
+	switch {
+	case mergedHeader:
+		headerLayout = "merged"
+	case inlineSelector:
+		headerLayout = "split-inline"
+	case len(fileBtns) > 1:
+		headerLayout = "split-wrapped"
+	}
+	isLogsTopIDRendered := func(id string) bool {
+		switch id {
+		case "logs-filter", "logs-refresh":
+			return true
+		case "log-lv-all", "log-lv-DEBUG", "log-lv-INFO", "log-lv-WARN", "log-lv-ERROR":
+			return !offline
+		case "logs-copy":
+			return logsListRendered
+		case "logs-filter-clear":
+			return logFilter != ""
+		case "logs-tail-btn":
+			return !logFollow && logsListRendered
+		}
+		if strings.HasPrefix(id, "log-tab-") {
+			if offline || !(mergedHeader || inlineSelector || len(fileBtns) > 1) {
+				return false
+			}
+			want := strings.TrimPrefix(id, "log-tab-")
+			for _, f := range logFiles {
+				if f.GetName() == want {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	prevHeaderLayoutRef := m.UseRef(c, headerLayout)
+	prevEffWRef := m.UseRef(c, fullW)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		prevLayout := prevHeaderLayoutRef.Current
+		prevW := prevEffWRef.Current
+		prevHeaderLayoutRef.Current = headerLayout
+		prevEffWRef.Current = fullW
+		if prevLayout == headerLayout || prevW == 0 || fullW == 0 {
+			return nil
+		}
+		wasFilter := logsFilterFocusedRef.Current
+		wasList := logsListFocusedRef.Current.Load()
+		wasTopID := focusedTopIDRef.Current
+		if wasList || (!wasFilter && wasTopID == "") {
+			return nil
+		}
+		logsFilterFocusedRef.Current = false
+		setLogsFilterFocused(false)
+		focusedTopIDRef.Current = ""
+		if wasFilter {
+			setPendingLogsFocus("logs-filter")
+		} else {
+			setPendingLogsFocus(wasTopID)
+		}
+		return nil
+	}, headerLayout, fullW)
+
+	logsModalOpen := uiModalOpen || anyUIModalOpen()
+	logsModalClosing, logsPostModalTick := useSysModalCloseDelay(c, logsModalOpen)
+	prevLogsOfflineRef := m.UseRef(c, offline)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		wentOffline := !prevLogsOfflineRef.Current && offline
+		prevLogsOfflineRef.Current = offline
+		if !wentOffline || logsModalOpen || logsModalClosing || appHandle.SetFocus == nil {
+			return nil
+		}
+		curTop := cmp.Or(focusedTopIDRef.Current, logsLinkFocusSnapRef.Current.wasTopID)
+		if !paneFocusedRef.Current.Load() && !logsLinkFocusSnapRef.Current.wasFocused && curTop == "" {
+			return nil
+		}
+		if strings.HasPrefix(curTop, "log-tab-") || strings.HasPrefix(curTop, "log-lv-") || (curTop == "logs-copy" && !logsListRendered) {
+			focusedTopIDRef.Current = ""
+			clickGuard.clearOrigin()
+			setPendingLogsFocus("")
+			appHandle.SetFocus("logs-refresh")
+		}
+		return nil
+	}, offline, uiModalOpen, logsModalOpen, logsModalClosing, logsListRendered)
+
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if resetPendingThisCommit || scopePendingReset || logsModalOpen || logsModalClosing || pendingLogsFocus == "" || appHandle.SetFocus == nil {
+			return nil
+		}
+		target := pendingLogsFocus
+		if offline {
+			clickGuard.clearOrigin()
+			setPendingLogsFocus("")
+			if target == "logs-refresh" || target == "logs-filter" || paneFocusedRef.Current.Load() {
+				if target == "logs-list" && !logsListRendered {
+					target = "logs-refresh"
+				} else if target != "logs-list" && !isLogsTopIDRendered(target) {
+					target = "logs-refresh"
+				}
+				if appHandle.Blur != nil {
+					appHandle.Blur()
+				}
+				appHandle.SetFocus(target)
+			}
+			return nil
+		}
+		if target == "logs-list" {
+			if logsLoading && !logsListRendered {
+				return nil
+			}
+			if !logsListRendered {
+				target = "logs-filter"
+			}
+		} else if target == "logs-copy" {
+			if logsLoading {
+				return nil
+			}
+			if !isLogsTopIDRendered(target) {
+				target = "logs-filter"
+			}
+		} else if !isLogsTopIDRendered(target) {
+			if logsListRendered && !logsLoading {
+				target = "logs-list"
+			} else {
+				target = "logs-filter"
+			}
+		}
+		clickGuard.clearOrigin()
+		setPendingLogsFocus("")
+		if appHandle.Blur != nil {
+			appHandle.Blur()
+		}
+		appHandle.SetFocus(target)
+		return nil
+	}, pendingLogsFocus, offline, headerLayout, uiModalOpen, logsModalOpen, logsLoading, logsListRendered, logFilter != "", logFollow, len(logFiles), scopePendingReset, tailJumpSeq, logsModalClosing, logsPostModalTick)
 
 	logsHeaderTitle := "Logs"
 	if !mergedHeader && !inlineSelector && len(fileBtns) == 1 && activeLogLabel != "" {
@@ -8465,30 +14421,13 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			m.Text(lineCountLabel, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
 		)
 	}
-	switch {
-	case streamStatus == "reconnecting":
+	if statusLbl != "" {
 		headerLeftParts = append(headerLeftParts,
 			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			statusTag(th, "Reconnecting", th.Warning),
-		)
-	case streamStatus == "disconnected":
-		headerLeftParts = append(headerLeftParts,
-			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			statusTag(th, "Offline", th.Error),
-		)
-	case liveStream && logFollow:
-		headerLeftParts = append(headerLeftParts,
-			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			statusTag(th, "Live", th.Success),
-		)
-	case !logFollow && len(filteredLogs) > 0:
-		headerLeftParts = append(headerLeftParts,
-			m.Text("·", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
-			statusTag(th, "Scrolled", th.FGSecondary),
+			statusTag(th, statusLbl, statusCol),
 		)
 	}
 
-	// Level filter chips ordered by minimum threshold severity.
 	levels := []struct {
 		id    string
 		label string
@@ -8502,14 +14441,23 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	levelTabBtns := make([]m.Node, 0, len(levels))
 	for _, lv := range levels {
 		id := lv.id
-		levelTabBtns = append(levelTabBtns, segmentedChip("log-lv-"+cmp.Or(id, "all"), lv.label, m.Color{}, strings.EqualFold(levelFilter, id), func() {
+		chipID := "log-lv-" + cmp.Or(id, "all")
+		levelTabBtns = append(levelTabBtns, keyedNode(chipID, segmentedChipDisabled(chipID, lv.label, m.Color{}, strings.EqualFold(levelFilter, id), offline, func() {
+			if p.app.Client() == nil {
+				p.app.Notify("error", "Logs", "Not connected to server.")
+				return
+			}
 			if cur := getSelectedLog(); cur != "" {
-				loadLog(cur, id, getSearch())
+				clickGuard.markClickOrigin(chipID)
+				loadLog(cur, id, getSearch(), true)
 			} else {
 				levelRef.Current.Store(id)
-				setLevelFilter(id)
+				updateLogsState(func(prev sysLogsState) sysLogsState {
+					prev.levelFilter = id
+					return prev
+				})
 			}
-		}))
+		})))
 	}
 
 	narrowToolbar := !mergedHeader && fullW < 96
@@ -8517,26 +14465,65 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 	if mergedHeader {
 		searchWrapSt = m.NewStyle().W(mergedSearchW).Fixed()
 	} else if narrowToolbar {
-		searchWrapSt = m.NewStyle().Grow(1).MinW(12).MaxW(20)
-	} else if win.W > 0 && win.W < 115 {
+		searchWrapSt = m.NewStyle().Grow(1).MinW(12)
+	} else if fullW < 115 {
 		searchWrapSt = m.NewStyle().W(20).Fixed()
+	}
+	clearLogFilter := func(focusList bool) {
+		searchDebounceCancelRef.Current.stop()
+		scrollbarDragRef.Current = false
+		renderedTopRef.Current = -1
+		newSearchSeq := searchSeqRef.Current.Add(1)
+		searchRef.Current.Store("")
+		setLogFilter("")
+		wantListFocus := focusList
+		willRemount := !logFollow
+		updateLogsState(func(prev sysLogsState) sysLogsState {
+			prev.searchSeq = newSearchSeq
+			prev.searchQuery = ""
+			if !prev.follow {
+				prev.tailJumpSeq++
+				if wantListFocus {
+					prev.pendingFocus = "logs-list"
+				} else if prev.pendingFocus == "logs-list" {
+					prev.pendingFocus = ""
+				}
+			}
+			prev.follow = true
+			return prev
+		})
+		if focusList && !willRemount && appHandle.SetFocus != nil {
+			if hasFilteredLogsRef.Current {
+				appHandle.SetFocus("logs-list")
+			} else {
+				appHandle.SetFocus("logs-filter")
+			}
+		}
 	}
 	searchRight := []m.Node{
 		m.Box(m.Props{
-			Style:          searchWrapSt,
-			OnFocusCapture: func(*m.FocusEvent) { logsFilterFocusedRef.Current = true },
-			OnBlurCapture:  func(*m.FocusEvent) { logsFilterFocusedRef.Current = false },
+			Key:   "logs-filter-wrap",
+			Style: searchWrapSt,
+			OnFocusCapture: func(*m.FocusEvent) {
+				logsFilterFocusedRef.Current = true
+				setLogsFilterFocused(true)
+			},
+			OnBlurCapture: func(*m.FocusEvent) {
+				logsFilterFocusedRef.Current = false
+				setLogsFilterFocused(false)
+			},
 		}, m.Input(m.InputProps{
 			ID:          "logs-filter",
 			Value:       &logFilter,
 			Placeholder: "Search logs…",
 			Rounded:     m.RadiusNone,
 			OnChange: func(v string) {
+				focusPromRef.Current.cancel()
 				setLogFilter(v)
 				enableFollow(false)
 			},
 			OnSubmit: func(string) {
-				if appHandle.SetFocus != nil {
+				if logsListRendered && appHandle.SetFocus != nil {
 					appHandle.SetFocus("logs-list")
 				}
 			},
@@ -8546,7 +14533,7 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				}
 				switch ev.Key {
 				case m.KeyDown:
-					if len(filteredLogs) > 0 && appHandle.SetFocus != nil {
+					if logsListRendered && appHandle.SetFocus != nil {
 						ev.StopPropagation()
 						ev.PreventDefault()
 						appHandle.SetFocus("logs-list")
@@ -8555,9 +14542,8 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 					ev.StopPropagation()
 					ev.PreventDefault()
 					if logFilter != "" {
-						setLogFilter("")
-						enableFollow(false)
-					} else if appHandle.SetFocus != nil {
+						clearLogFilter(false)
+					} else if logsListRendered && appHandle.SetFocus != nil {
 						appHandle.SetFocus("logs-list")
 					}
 				}
@@ -8566,24 +14552,26 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		})),
 	}
 	if logFilter != "" {
-		searchRight = append(searchRight, uiBtn("logs-filter-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
-			setLogFilter("")
-			enableFollow(true)
-		}))
+		searchRight = append(searchRight, keyedNode("logs-filter-clear", uiBtn("logs-filter-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
+			clearLogFilter(false)
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("logs-filter")
+			}
+		})))
 	}
-	if !logFollow && len(filteredLogs) > 0 {
+	if !logFollow && logsListRendered {
 		tailLabel := "Jump to End"
 		if mergedHeader || narrowToolbar {
 			tailLabel = "Tail"
 		}
-		searchRight = append(searchRight, uiBtn("logs-tail-btn", tailLabel, m.ButtonFlat, m.RolePrimary, false, func() {
+		searchRight = append(searchRight, keyedNode("logs-tail-btn", uiBtn("logs-tail-btn", tailLabel, m.ButtonFlat, m.RolePrimary, false, func() {
 			enableFollow(true)
-		}))
+		})))
 	}
 
+	stackToolbar := !mergedHeader && fullW < 74
 	var topBars []m.Node
 	if mergedHeader {
-		// Wide terminals merge Logs metadata, level tabs, search input, log tabs, and Refresh into one header bar.
 		barSep := func() m.Node { return m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()) }
 		mergedLeft := m.HStack(
 			m.HStack(headerLeftParts...).Gap(1).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
@@ -8592,15 +14580,15 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			barSep(),
 			m.HStack(searchRight...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 		).Gap(sepGap).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
-		var mergedRight m.Node = logsRefresh
+		var mergedRight m.Node = logsRightActs
 		if len(fileBtns) > 0 {
 			mergedRight = m.HStack(
 				m.HStack(fileBtns...).Gap(fileTabGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 				barSep(),
-				logsRefresh,
+				logsRightActs,
 			).Gap(sepGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 		}
-		topBars = append(topBars, paneHeader(L, th, mergedLeft, mergedRight))
+		topBars = append(topBars, keyedNode("logs-hdr", paneHeader(L, th, mergedLeft, mergedRight)))
 	} else {
 		headerLeft := m.HStack(headerLeftParts...).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
 		var headerRight m.Node
@@ -8609,14 +14597,14 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			headerRight = m.HStack(
 				m.HStack(fileBtns...).Gap(fileTabGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 				m.Text("│", m.NewStyle().FGColor(th.Border).NoWrapText().Fixed()),
-				logsRefresh,
+				logsRightActs,
 			).Gap(sepGap).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 		} else {
-			headerRight = logsRefresh
+			headerRight = logsRightActs
 			if len(fileBtns) > 1 {
 				selStyle := m.NewStyle().WPct(100).H(1).Fixed().Align(m.AlignCenter).GapXY(fileTabGap, 0).PadXY(L.PaneX, 0).Clip()
 				if totalTabW+2*L.PaneX > fullW {
-					selStyle = m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).GapXY(fileTabGap, 0).PadXY(L.PaneX, 0).WrapItems()
+					selStyle = m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).GapXY(fileTabGap, L.GapWrapY).PadXY(L.PaneX, 0).WrapItems()
 				}
 				wrappedSelector = m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().Col()},
 					m.HStack(fileBtns...).Gap(0).Style(selStyle),
@@ -8626,42 +14614,50 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		}
 		levelBtns := make([]m.Node, 0, len(levelTabBtns)+1)
 		if !narrowToolbar {
-			levelBtns = append(levelBtns, m.Text("Level:", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()))
+			levelBtns = append(levelBtns, m.Text("Level:", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()).Key("log-lv-lbl"))
 		}
 		levelBtns = append(levelBtns, levelTabBtns...)
-		levelRowSt := m.NewStyle().Align(m.AlignCenter).MinW(0).Clip()
+		levelRowSt := m.NewStyle().Align(m.AlignCenter).GapXY(levelGap, 0).MinW(0).Clip()
 		searchRowSt := m.NewStyle().Align(m.AlignCenter).Fixed()
-		if narrowToolbar {
-			levelRowSt = m.NewStyle().Align(m.AlignCenter).Fixed()
+		toolbarBoxSt := m.NewStyle().WPct(100).Fixed().Row().
+			Justify(m.JustifySpaceBetween).Align(m.AlignCenter).
+			GapAll(L.GapCol).PadTRBL(L.PaneY, L.PaneX, L.PaneY, L.PaneX).Clip()
+		if stackToolbar {
+			levelRowSt = m.NewStyle().WPct(100).Align(m.AlignCenter).GapXY(levelGap, L.GapWrapY).WrapItems()
+			searchRowSt = m.NewStyle().WPct(100).Align(m.AlignCenter)
+			toolbarBoxSt = m.NewStyle().WPct(100).Fixed().Col().
+				GapAll(L.GapWrapY).PadTRBL(L.PaneY, L.PaneX, L.PaneY, L.PaneX)
+		} else if narrowToolbar {
+			levelRowSt = m.NewStyle().Align(m.AlignCenter).GapXY(levelGap, 0).Fixed()
 			searchRowSt = m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Justify(m.JustifyEnd)
 		}
 		toolbar := m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().Col()},
-			m.Box(m.Props{
-				Style: m.NewStyle().WPct(100).Fixed().Row().
-					Justify(m.JustifySpaceBetween).Align(m.AlignCenter).
-					GapAll(L.GapCol).PadTRBL(L.PaneY, L.PaneX, L.PaneY, L.PaneX).Clip(),
-			},
-				m.HStack(levelBtns...).Gap(levelGap).Style(levelRowSt),
+			m.Box(m.Props{Style: toolbarBoxSt},
+				m.HStack(levelBtns...).Gap(0).Style(levelRowSt),
 				m.HStack(searchRight...).Gap(L.GapInline).Style(searchRowSt),
 			),
 			m.Divider(),
 		)
-		topBars = append(topBars, paneHeader(L, th, headerLeft, headerRight))
+		topBars = append(topBars, keyedNode("logs-hdr", paneHeader(L, th, headerLeft, headerRight)))
 		if wrappedSelector != nil {
-			topBars = append(topBars, wrappedSelector)
+			topBars = append(topBars, keyedNode("logs-wrapped-sel", wrappedSelector))
 		}
-		topBars = append(topBars, toolbar)
+		topBars = append(topBars, keyedNode("logs-toolbar", toolbar))
 	}
 
 	var logBody m.Node
 	switch {
-	case logsErr != "":
+	case !offline && logsErr != "":
 		logBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, 0)},
 			m.Text("Failed to load logs: "+logsErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)),
 		)
-	case logsLoading && len(logLines) == 0:
+	case logsPending && len(logLines) == 0:
 		logBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, 0)},
 			m.Spinner(m.SpinnerProps{Label: "Loading logs…"}),
+		)
+	case offline && len(logLines) == 0:
+		logBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, 0)},
+			m.Text("Not connected to server.", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
 		)
 	case len(logFiles) == 0:
 		logBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, 0)},
@@ -8677,24 +14673,25 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		)
 	case len(filteredLogs) == 0:
 		logBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadXY(L.PaneX, 0)},
-			m.Text("No matching log lines", m.NewStyle().FGColor(th.FGSecondary)),
+			m.Text("No matching log entries", m.NewStyle().FGColor(th.FGSecondary)),
 		)
 	default:
-		// Reserve listRowFocus leftPad, rail(1), inner right pad(1), outer rightPad, and scrollbar(1).
-		logRightPad := L.ScrollGap
-		availW := max(20, fullW-(max(0, L.PaneX-1)+1+1+logRightPad+1))
+		availW := max(20, fullW-(max(0, L.PaneX-2)+2+1+max(max(0, L.PaneX-1), L.ScrollGap+1)))
 		displayRows, tsW, hasLevel, prefixW := buildLogDisplayRows(filteredLogs, availW)
-		logViewH := max(0, logBodyRect.H-2)
+		logViewH := max(0, logBodyRect.H-2*logPadY)
 		if logViewH <= 0 {
-			winH := win.H
-			if winH <= 0 {
-				winH = 28
-			}
-			chromeH := 9
+			chromeH := 7 + 2*logPadY
 			if !mergedHeader {
-				chromeH = 11
+				chromeH = 9 + 2*logPadY
+				if stackToolbar {
+					chromeH += 1 + L.GapWrapY
+				}
 			}
-			logViewH = max(1, winH-chromeH)
+			logViewH = max(1, logWinH-chromeH)
+		}
+		logRightPad := max(0, L.PaneX-1)
+		if len(displayRows) > logViewH {
+			logRightPad = L.ScrollGap
 		}
 		effLogSel := 0
 		if len(displayRows) > 0 {
@@ -8708,18 +14705,180 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 		if len(displayRows) > 0 && effLogSel >= 0 && effLogSel < len(displayRows) {
 			selectedRecIdx = displayRows[effLogSel].recIdx
 		}
+		scrollbarMetrics := func(viewH int) (size, limit, travel int) {
+			size = min(viewH-1, max(1, int(math.Round(float64(viewH)*float64(viewH)/float64(len(displayRows))))))
+			limit = len(displayRows) - viewH
+			travel = viewH - size
+			return size, limit, travel
+		}
+		scrollbarSeekTop := func(viewH, localY, grab int) int {
+			if viewH < 2 || len(displayRows) <= viewH {
+				return effLogSel
+			}
+			_, limit, travel := scrollbarMetrics(viewH)
+			if travel <= 0 {
+				return effLogSel
+			}
+			offset := max(0, min(travel, localY-grab))
+			return max(0, min(limit, int(math.Round(float64(offset)*float64(limit)/float64(travel)))))
+		}
+		renderedPassCountRef.Current = 0
+		renderedLastIdxRef.Current = -2
 		logBody = m.Box(m.Props{
 			Style: m.NewStyle().WPct(100).HPct(100),
+			OnFocusCapture: func(*m.FocusEvent) {
+				logsListFocusedRef.Current.Store(true)
+			},
+			OnBlurCapture: func(*m.FocusEvent) {
+				if !anyUIModalOpen() {
+					logsListFocusedRef.Current.Store(false)
+				}
+			},
+			OnMouseDownCapture: func(ev *m.MouseEvent) {
+				if ev == nil || ev.Button != m.MouseLeft {
+					return
+				}
+				listW := logBodyRect.W
+				viewH := logViewH
+				if ev.CurrentTarget != nil {
+					if cr := ev.CurrentTarget.ContentRect(); cr.W > 0 {
+						listW = cr.W
+					}
+					if cr := ev.CurrentTarget.ContentRect(); cr.H > 0 {
+						viewH = cr.H
+					}
+				}
+				if viewH < 2 || len(displayRows) <= viewH || listW <= 0 || ev.LocalX < listW-1 {
+					scrollbarDragRef.Current = false
+					return
+				}
+				size, limit, travel := scrollbarMetrics(viewH)
+				scrollbarDragRef.Current = true
+				grab := size / 2
+				knownTop := -1
+				if renderedTopRef.Current >= 0 {
+					knownTop = max(0, min(renderedTopRef.Current, limit))
+				} else if logFollow {
+					knownTop = limit
+				}
+				if knownTop >= 0 && limit > 0 {
+					start := int(math.Round(float64(knownTop) * float64(travel) / float64(limit)))
+					if g := ev.LocalY - start; g >= 0 && g < size {
+						scrollbarGrabRef.Current = g
+						renderedTopRef.Current = knownTop
+						if logFollow {
+							setLogSelFollow(effLogSel, false)
+						}
+						return
+					}
+				}
+				scrollbarGrabRef.Current = grab
+				nextSel := scrollbarSeekTop(viewH, ev.LocalY, grab)
+				renderedTopRef.Current = nextSel
+				setLogSelFollow(nextSel, false)
+			},
+			OnMouseMoveCapture: func(ev *m.MouseEvent) {
+				if ev == nil || !scrollbarDragRef.Current {
+					return
+				}
+				if ev.Action != m.MouseDrag {
+					scrollbarDragRef.Current = false
+					return
+				}
+				viewH := logViewH
+				if ev.CurrentTarget != nil && ev.CurrentTarget.ContentRect().H > 0 {
+					viewH = ev.CurrentTarget.ContentRect().H
+				}
+				if viewH < 2 || len(displayRows) <= viewH {
+					return
+				}
+				nextSel := scrollbarSeekTop(viewH, ev.LocalY, scrollbarGrabRef.Current)
+				renderedTopRef.Current = nextSel
+				setLogSelFollow(nextSel, false)
+			},
+			OnMouseUpCapture: func(*m.MouseEvent) {
+				scrollbarDragRef.Current = false
+			},
 			OnWheelCapture: func(ev *m.MouseEvent) {
 				if ev.Action == m.MouseWheelUp && logFollow && len(displayRows) > logViewH {
-					setLogSel(max(0, len(displayRows)-1-3))
-					setLogFollow(false)
+					setLogSelFollow(max(0, len(displayRows)-1-3), false)
 				}
+			},
+			OnKeyDownCapture: func(ev *m.KeyEvent) {
+				if ev.Mod != m.ModNone || len(displayRows) == 0 || selectedRecIdx < 0 {
+					return
+				}
+				isUp := ev.Key == m.KeyUp || (ev.Key == m.KeyRune && ev.Rune == 'k')
+				isDown := ev.Key == m.KeyDown || (ev.Key == m.KeyRune && ev.Rune == 'j')
+				if !isUp && !isDown {
+					return
+				}
+				ev.StopPropagation()
+				ev.PreventDefault()
+				recStart := effLogSel
+				for recStart > 0 && displayRows[recStart-1].recIdx == selectedRecIdx {
+					recStart--
+				}
+				recEnd := effLogSel
+				for recEnd < len(displayRows)-1 && displayRows[recEnd+1].recIdx == selectedRecIdx {
+					recEnd++
+				}
+				recOversize := (recEnd - recStart + 1) > logViewH
+				target := effLogSel
+				if isUp {
+					if recOversize && effLogSel > recStart {
+						target = effLogSel - 1
+					} else if recStart == 0 {
+						target = 0
+					} else {
+						prevEnd := recStart - 1
+						prevRec := displayRows[prevEnd].recIdx
+						prevStart := prevEnd
+						for prevStart > 0 && displayRows[prevStart-1].recIdx == prevRec {
+							prevStart--
+						}
+						if (prevEnd - prevStart + 1) > logViewH {
+							target = prevEnd
+						} else {
+							target = prevStart
+						}
+					}
+					nextFollow := logFollow
+					if logFollow && (target < len(displayRows)-1 || len(displayRows) > logViewH) {
+						nextFollow = false
+					}
+					setLogSelFollow(target, nextFollow)
+					return
+				}
+				if recOversize && effLogSel < recEnd {
+					target = effLogSel + 1
+				} else if recEnd == len(displayRows)-1 {
+					target = len(displayRows) - 1
+				} else {
+					nextStart := recEnd + 1
+					nextRec := displayRows[nextStart].recIdx
+					nextEnd := nextStart
+					for nextEnd < len(displayRows)-1 && displayRows[nextEnd+1].recIdx == nextRec {
+						nextEnd++
+					}
+					if (nextEnd - nextStart + 1) > logViewH {
+						target = nextStart
+					} else {
+						target = nextEnd
+					}
+				}
+				lastIdx := len(displayRows) - 1
+				lastRecIdx := displayRows[lastIdx].recIdx
+				lastRecStart := lastIdx
+				for lastRecStart > 0 && displayRows[lastRecStart-1].recIdx == lastRecIdx {
+					lastRecStart--
+				}
+				lastRecFits := (len(displayRows) - lastRecStart) <= logViewH
+				atTail := target == lastIdx || (displayRows[target].recIdx == lastRecIdx && lastRecFits)
+				setLogSelFollow(target, atTail)
 			},
 		}, m.VirtualList(m.VirtualListProps[logDisplayRow]{
 			ID:              "logs-list",
-			AutoFocus:       !logsFilterFocusedRef.Current,
-			FollowEnd:       logFollow,
 			DefaultSelected: max(0, len(displayRows)-1),
 			Items:           displayRows,
 			Selected:        &effLogSel,
@@ -8727,16 +14886,35 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 			ItemKey:         func(r logDisplayRow) string { return r.key },
 			Style:           m.NewStyle().WPct(100).HPct(100),
 			OnSelect: func(i int, _ logDisplayRow) {
-				setLogSel(i)
-				if i >= len(displayRows)-1 {
-					if !logFollow {
-						setLogFollow(true)
-					}
-				} else if logFollow {
-					setLogFollow(false)
+				if len(displayRows) == 0 {
+					return
 				}
+				target := min(max(0, i), len(displayRows)-1)
+				lastIdx := len(displayRows) - 1
+				lastRecIdx := displayRows[lastIdx].recIdx
+				lastRecStart := lastIdx
+				for lastRecStart > 0 && displayRows[lastRecStart-1].recIdx == lastRecIdx {
+					lastRecStart--
+				}
+				lastRecFits := (len(displayRows) - lastRecStart) <= logViewH
+				atTail := target == lastIdx || (displayRows[target].recIdx == lastRecIdx && lastRecFits)
+				if atTail {
+					target = lastIdx
+				}
+				setLogSelFollow(target, atTail)
 			},
-			RenderItem: func(row logDisplayRow, _ int, selected, focused bool) m.Node {
+			RenderItem: func(row logDisplayRow, idx int, selected, focused bool) m.Node {
+				page := max(1, logViewH)
+				if logBodyRect.H-2*logPadY <= 0 {
+					page = 12
+				}
+				if idx != renderedLastIdxRef.Current+1 || renderedPassCountRef.Current >= page {
+					renderedTopRef.Current = idx
+					renderedPassCountRef.Current = 1
+				} else {
+					renderedPassCountRef.Current++
+				}
+				renderedLastIdxRef.Current = idx
 				rowSelected := selected || (selectedRecIdx >= 0 && row.recIdx == selectedRecIdx)
 				var parts []m.Node
 				if row.cont {
@@ -8745,7 +14923,7 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 					}
 				} else {
 					if tsW > 0 {
-						tsFG := m.Mix(th.FGSecondary, th.BG, 0.15)
+						tsFG := th.FGSecondary
 						if rowSelected {
 							tsFG = th.FGHighlight
 						}
@@ -8759,19 +14937,19 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 							if rowSelected && focused {
 								lvSt = lvSt.FGColor(th.FGHighlightStrong).Bold()
 							} else {
-								lvSt = lvSt.FGColor(m.Mix(th.FGSecondary, th.Primary, 0.65))
+								lvSt = lvSt.FGColor(selectedAccentFG(th, m.Mix(th.FGSecondary, th.Primary, 0.65), rowSelected))
 							}
 						case "WARN":
 							if rowSelected && focused {
 								lvSt = lvSt.FGColor(m.Mix(th.Warning, th.FGHighlightStrong, 0.35)).Bold()
 							} else {
-								lvSt = lvSt.FGColor(th.Warning).Bold()
+								lvSt = lvSt.FGColor(selectedAccentFG(th, th.Warning, rowSelected)).Bold()
 							}
 						case "ERROR", "FATAL":
 							if rowSelected && focused {
 								lvSt = lvSt.FGColor(m.Mix(th.Error, th.FGHighlightStrong, 0.35)).Bold()
 							} else {
-								lvSt = lvSt.FGColor(th.Error).Bold()
+								lvSt = lvSt.FGColor(selectedAccentFG(th, th.Error, rowSelected)).Bold()
 							}
 						case "DEBUG", "TRACE":
 							if rowSelected && focused {
@@ -8807,24 +14985,64 @@ var sysLogsComp = m.Component(func(c *m.Ctx, p sysSubProps) m.Node {
 				)
 				return listRowFocus(L, th, rowSelected, focused, logRightPad, content)
 			},
-		}))
+		}).Key(fmt.Sprintf("logs-list-%d", tailJumpSeq)))
 	}
 
 	var cols []m.Node
-	cols = append(cols, topBars...)
-	if streamErr != "" && logsErr == "" {
+	cols = append(cols, m.Box(m.Props{
+		Key:   "logs-top",
+		Style: m.NewStyle().WPct(100).Fixed().Col(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			if ev != nil && ev.Target != nil {
+				focusedTopIDRef.Current = ev.Target.ID()
+			}
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				focusedTopIDRef.Current = ""
+			}
+		},
+	}, topBars...))
+	if offline && len(logLines) > 0 {
+		cols = append(cols, m.Box(m.Props{
+			Key:   "logs-offline-note",
+			Style: m.NewStyle().WPct(100).Fixed().PadXY(L.PaneX, 0),
+		}, m.Text("Not connected to server.", m.NewStyle().FGColor(th.FGSecondary).Truncate())))
+	} else if !offline && streamErr != "" && logsErr == "" {
 		bannerCol := th.Warning
 		if streamStatus == "disconnected" {
 			bannerCol = th.Error
 		}
 		cols = append(cols, m.Box(m.Props{
+			Key:   "logs-stream-err",
 			Style: m.NewStyle().WPct(100).Fixed().PadXY(L.PaneX, 0),
 		}, m.Text(streamErr, m.NewStyle().FGColor(bannerCol).Truncate())))
 	}
 	cols = append(cols, m.Box(m.Props{
+		Key:   "logs-body",
 		Ref:   logBodyRef,
-		Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).PadTRBL(1, 0, 1, 0),
+		Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).PadTRBL(logPadY, 0, logPadY, 0),
 	}, logBody))
 
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col()}, cols...)
+	return m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).Col(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			paneFocusedRef.Current.Store(true)
+			focusPromRef.Current.onFocusCapture(ev)
+			if clickGuard.shouldCancelPending(ev, pendingLogsFocusRef.Current != "") {
+				setPendingLogsFocus("")
+			}
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			focusPromRef.Current.onBlurOutside(ev)
+			clickGuard.onBlurOutside(ev)
+			if !anyUIModalOpen() && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				paneFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil && pendingLogsFocusRef.Current != "" {
+					clickGuard.clearOrigin()
+					setPendingLogsFocus("")
+				}
+			}
+		},
+	}, cols...)
 })

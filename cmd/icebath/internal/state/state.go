@@ -11,11 +11,11 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 	m "github.com/lotekrelay/matrix"
@@ -33,6 +33,8 @@ import (
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/mcp/v1/mcpv1connect"
 	skillsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/skills/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/plugins/skills/v1/skillsv1connect"
+	providerv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1"
+	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/provider/v1/providerv1connect"
 	referencesv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/references/v1"
 	"github.com/lotekrelay/icebath/v2/pkg/gen/icebath/references/v1/referencesv1connect"
 	sessionsv1 "github.com/lotekrelay/icebath/v2/pkg/gen/icebath/sessions/v1"
@@ -58,18 +60,21 @@ const (
 
 // Link describes the active server connection shown in the top chrome.
 type Link struct {
-	Phase      Phase
-	Error      string
-	Server     string
-	Local      bool
-	Profile    string
-	Fell       string
-	FellReason string
-	Answers    bool
-	Update     string
-	SetupDue   bool
-	SetupSaid  string
-	Revision   uint64
+	Phase             Phase
+	Error             string
+	Server            string
+	Local             bool
+	Profile           string
+	Fell              string
+	FellReason        string
+	Answers           bool
+	Update            string
+	SetupDue          bool
+	SetupSaid         string
+	Revision          uint64
+	ProfileSwitchSeq  uint64
+	SwitchRollbackSeq uint64
+	updateSeq         uint64
 }
 
 // Where returns a concise connection label for the status bar.
@@ -138,6 +143,8 @@ type SessionView struct {
 	TakenPrompt     string
 	TakenSeq        uint64
 	Revision        uint64
+	EntriesRev      uint64
+	SubagentRev     uint64
 	NewSessionRev   uint64
 	ManualSwitchSeq uint64
 	sessionGen      uint64
@@ -175,6 +182,7 @@ type ActiveWidget struct {
 	Error  string
 	Run    *icebath.WidgetRun
 	Cancel context.CancelFunc
+	widget *extensionsv1.Widget
 	cols   int
 	rows   int
 }
@@ -189,11 +197,12 @@ type Notice struct {
 
 // UIAction is emitted when a server slash command asks the UI to navigate or open a widget.
 type UIAction struct {
-	Seq       uint64
-	Kind      slashv1.UiActionKind
-	Target    string
-	Argument  string
-	Extension string
+	Seq              uint64
+	ProfileSwitchSeq uint64
+	Kind             slashv1.UiActionKind
+	Target           string
+	Argument         string
+	Extension        string
 }
 
 // VoiceState reports push-to-talk voice conversation state.
@@ -223,44 +232,71 @@ type App struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu                sync.Mutex
-	client            *icebath.Client
-	sessionStop       func()
-	sessionCtx        context.Context
-	sessionFol        *icebath.SessionFollower
-	sessionGen        uint64
-	codeStop          context.CancelFunc
-	codeSeq           uint64
-	codeSess          string
-	secretStop        context.CancelFunc
-	secretSeq         uint64
-	voiceConv         *icebath.Conversation
-	voiceCancel       context.CancelFunc
-	voiceSeq          uint64
-	wakeInstallCancel context.CancelFunc
-	wakeInstallSeq    uint64
-	storedSess        []*sessionsv1.Session
-	liveSess          map[string]*agentv1.LiveSession
-	sudoAsks          map[string]*terminalv1.SudoAsk
-	codeAsks          map[string]*browserv1.CodeAsk
-	secretAsks        map[string]*skillsv1.SecretAsk
-	mcpOps            map[string]*mcpv1.Operation
-	widgets           map[string]*ActiveWidget
-	localCat          localCatalogSync
-	lastSlashDir      string
-	slashSeq          uint64
-	chatInfoSeq       uint64
-	sessionsSeq       uint64
-	lastResizeSID     string
-	lastResizeCols    int
-	lastResizeRows    int
-	takenSeq          uint64
-	noticeSeq         uint64
-	actionSeq         uint64
-	sessionRev        uint64
-	newSessRev        uint64
-	manualSwitchSeq   uint64
-	linkRev           uint64
+	mu                 sync.Mutex
+	switchMu           sync.Mutex
+	client             *icebath.Client
+	sessionStop        func()
+	sessionCtx         context.Context
+	sessionFol         *icebath.SessionFollower
+	sessionGen         uint64
+	codeStop           context.CancelFunc
+	codeSeq            uint64
+	codeSess           string
+	sudoStop           context.CancelFunc
+	sudoSeq            uint64
+	mcpStop            context.CancelFunc
+	mcpSeq             uint64
+	secretStop         context.CancelFunc
+	secretSeq          uint64
+	widgetsStop        context.CancelFunc
+	voiceConv          *icebath.Conversation
+	voiceCancel        context.CancelFunc
+	voiceSeq           uint64
+	wakeInstallCancel  context.CancelFunc
+	wakeInstallSeq     uint64
+	storedSess         []*sessionsv1.Session
+	liveSess           map[string]*agentv1.LiveSession
+	sudoAsks           map[string]*terminalv1.SudoAsk
+	codeAsks           map[string]*browserv1.CodeAsk
+	secretAsks         map[string]*skillsv1.SecretAsk
+	mcpOps             map[string]*mcpv1.Operation
+	widgets            map[string]*ActiveWidget
+	localCat           localCatalogSync
+	lastSlashDir       string
+	slashSeq           uint64
+	chatInfoSeq        uint64
+	sessionsSeq        uint64
+	sessionsPublishSeq uint64
+	processesSeq       uint64
+	asksPublishSeq     uint64
+	widgetsPublishSeq  uint64
+	widgetsCatalogSeq  uint64
+	lastResizeSID      string
+	lastResizeCols     int
+	lastResizeRows     int
+	resizeSeq          uint64
+	takenSeq           uint64
+	noticeSeq          uint64
+	actionSeq          uint64
+	sessionRev         uint64
+	entriesRev         uint64
+	hadProgress        bool
+	cachedRisks        map[string]*agentv1.ToolRisk
+	cachedRisksGen     uint64
+	subagentRev        uint64
+	newSessRev         uint64
+	manualSwitchSeq    uint64
+	linkRev            uint64
+	linkUpdateSeq      uint64
+	profile            string
+	profileSwitchSeq   uint64
+	switchRollbackSeq  uint64
+	sawInitialJoin     bool
+	skipInitialJoin    bool
+	profileSwitching   int
+	switchDeferred     deferredSwitchEvents
+	skipSwitchProfiles map[string]int
+	skipSwitchJoins    int
 
 	Link            *m.Store[Link]
 	Sessions        *m.Store[[]SessionSummary]
@@ -269,6 +305,7 @@ type App struct {
 	Asks            *m.Store[[]GlobalAsk]
 	Processes       *m.Store[[]*terminalv1.Process]
 	Widgets         *m.Store[[]*extensionsv1.Widget]
+	WidgetsRev      *m.Store[uint64]
 	OpenWids        *m.Store[[]*ActiveWidget]
 	SlashCmds       *m.Store[[]*slashv1.Command]
 	Voice           *m.Store[VoiceState]
@@ -297,6 +334,7 @@ func New(parent context.Context) *App {
 		Asks:            m.NewStore[[]GlobalAsk](nil),
 		Processes:       m.NewStore[[]*terminalv1.Process](nil),
 		Widgets:         m.NewStore[[]*extensionsv1.Widget](nil),
+		WidgetsRev:      m.NewStore[uint64](0),
 		OpenWids:        m.NewStore[[]*ActiveWidget](nil),
 		SlashCmds:       m.NewStore[[]*slashv1.Command](nil),
 		Voice:           m.NewStore(VoiceState{}),
@@ -327,18 +365,32 @@ func (a *App) Close() {
 	}
 	a.codeSeq++
 	a.codeSess = ""
+	if a.sudoStop != nil {
+		a.sudoStop()
+		a.sudoStop = nil
+	}
+	a.sudoSeq++
+	clear(a.sudoAsks)
+	if a.mcpStop != nil {
+		a.mcpStop()
+		a.mcpStop = nil
+	}
+	a.mcpSeq++
+	clear(a.mcpOps)
 	if a.secretStop != nil {
 		a.secretStop()
 		a.secretStop = nil
 	}
 	a.secretSeq++
-	if a.localCat.cancel != nil {
-		a.localCat.cancel()
-		a.localCat.cancel = nil
+	clear(a.secretAsks)
+	if a.widgetsStop != nil {
+		a.widgetsStop()
+		a.widgetsStop = nil
 	}
-	a.localCat.client = nil
-	a.localCat.loading = false
-	a.localCat.watching = false
+	a.widgetsCatalogSeq++
+	if cancel := a.cancelLocalCatalogLocked(); cancel != nil {
+		cancel()
+	}
 	if a.voiceCancel != nil {
 		a.voiceCancel()
 		a.voiceCancel = nil
@@ -362,7 +414,6 @@ func (a *App) Close() {
 	a.widgets = nil
 	a.mu.Unlock()
 	if voiceConv != nil {
-		_ = voiceConv.Release()
 		_ = voiceConv.Close()
 	}
 	if c != nil {
@@ -380,17 +431,85 @@ func (a *App) Client() *icebath.Client {
 // Context returns the app's lifecycle context.
 func (a *App) Context() context.Context { return a.ctx }
 
+// CheckProfileSeq reports whether the app is still active, not mid-profile-switch,
+// and still at the expected profile-switch sequence.
+func (a *App) CheckProfileSeq(expected uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ctx.Err() == nil && a.profileSwitching == 0 && a.profileSwitchSeq == expected
+}
+
+// ProfileSwitchToken returns the current (profileSwitchSeq, switchRollbackSeq) pair
+// and whether the app is active with no profile switch in flight.
+func (a *App) ProfileSwitchToken() (switchSeq, rollbackSeq uint64, ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		return a.profileSwitchSeq, a.switchRollbackSeq, false
+	}
+	return a.profileSwitchSeq, a.switchRollbackSeq, true
+}
+
+// CheckProfileStable reports whether the app is still active, not mid-profile-switch,
+// and neither a committed switch nor a rolled-back switch has occurred since
+// (expectedSwitchSeq, expectedRollbackSeq) was captured.
+func (a *App) CheckProfileStable(expectedSwitchSeq, expectedRollbackSeq uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ctx.Err() == nil && a.profileSwitching == 0 && a.profileSwitchSeq == expectedSwitchSeq && a.switchRollbackSeq == expectedRollbackSeq
+}
+
+func (a *App) mutatorClient() (c *icebath.Client, profile string, switchSeq, rollbackSeq uint64, switching bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		return nil, "", a.profileSwitchSeq, a.switchRollbackSeq, true
+	}
+	return a.client, a.profile, a.profileSwitchSeq, a.switchRollbackSeq, false
+}
+
+func (a *App) activeSessionMutator() (c *icebath.Client, sid, profile string, switchSeq, rollbackSeq uint64, switching bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		return nil, "", "", a.profileSwitchSeq, a.switchRollbackSeq, true
+	}
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	return a.client, sid, a.profile, a.profileSwitchSeq, a.switchRollbackSeq, false
+}
+
+func (a *App) checkSessionProfileScope(expectedProfileSeq, expectedRollbackSeq uint64, expectedSID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || a.profileSwitchSeq != expectedProfileSeq || a.switchRollbackSeq != expectedRollbackSeq {
+		return false
+	}
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	return sid == expectedSID
+}
+
+func cleanOneLine(s string) string {
+	return strings.Join(strings.Fields(CleanText(s)), " ")
+}
+
 // Notify pushes a user-facing notification into the Notices store.
 func (a *App) Notify(level, title, text string) {
+	title = cleanOneLine(title)
 	text = CleanText(text)
 	if text == "" {
 		return
 	}
-	a.mu.Lock()
-	a.noticeSeq++
-	n := Notice{ID: a.noticeSeq, Level: level, Title: title, Text: text}
-	a.mu.Unlock()
 	a.Notices.Update(func(cur []Notice) []Notice {
+		a.mu.Lock()
+		a.noticeSeq++
+		id := a.noticeSeq
+		a.mu.Unlock()
+		n := Notice{ID: id, Level: level, Title: title, Text: text}
 		out := append(slices.Clone(cur), n)
 		if len(out) > 40 {
 			out = out[len(out)-40:]
@@ -428,7 +547,7 @@ func (a *App) connect() {
 		if a.ctx.Err() != nil {
 			return
 		}
-		a.Link.Set(Link{Phase: PhaseFailed, Error: ErrorMessage(err)})
+		a.Link.Set(Link{Phase: PhaseFailed, Error: CleanCLIGuidance(ErrorMessage(err))})
 		return
 	}
 	a.mu.Lock()
@@ -438,46 +557,277 @@ func (a *App) connect() {
 		return
 	}
 	a.client = c
+	a.skipInitialJoin = !a.sawInitialJoin
 	a.mu.Unlock()
 
-	a.syncReach(c.Reach())
+	a.syncReach(c.Reach(), true)
 	a.startFollowers(c)
+}
+
+type deferredSwitchEvents struct {
+	joinedProfiles  map[string]int
+	joinedBlank     int
+	needFollowers   bool
+	fellOrAnswers   bool
+	reachNotice     string
+	reachNoticeProf string
+	profileSeen     bool
+	profileFallback bool
+	profileText     string
+	profileEvProf   string
+}
+
+func (d *deferredSwitchEvents) recordJoin(profile string) {
+	if profile == "" {
+		d.joinedBlank++
+		return
+	}
+	if d.joinedProfiles == nil {
+		d.joinedProfiles = make(map[string]int)
+	}
+	d.joinedProfiles[profile]++
+}
+
+func (d *deferredSwitchEvents) hasAnyJoin() bool {
+	return d.joinedBlank > 0 || len(d.joinedProfiles) > 0
+}
+
+func (d *deferredSwitchEvents) hasJoinFor(profiles ...string) bool {
+	for _, p := range profiles {
+		if p != "" && d.joinedProfiles[p] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *deferredSwitchEvents) hasAny() bool {
+	return d.hasAnyJoin() || d.needFollowers || d.fellOrAnswers || d.profileSeen
+}
+
+func (d *deferredSwitchEvents) recordEvent(ev icebath.Event) {
+	switch ev.Kind {
+	case icebath.EventJoined:
+		d.recordJoin(ev.Reach.Profile)
+	case icebath.EventFell, icebath.EventAnswers:
+		d.fellOrAnswers = true
+		if ev.Text != "" {
+			d.reachNotice = ev.Text
+			d.reachNoticeProf = ev.Reach.Profile
+		}
+	case icebath.EventProfile:
+		d.profileSeen = true
+		if !strings.Contains(ev.Text, "was renamed") {
+			d.profileFallback = true
+		}
+		d.profileText = ev.Text
+		d.profileEvProf = ev.Reach.Profile
+	}
 }
 
 func (a *App) onClientEvent(ev icebath.Event) {
 	switch ev.Kind {
 	case icebath.EventJoined, icebath.EventFell, icebath.EventAnswers, icebath.EventProfile:
-		a.syncReach(ev.Reach)
-		if ev.Text != "" && ev.Kind != icebath.EventJoined {
-			a.Notify("info", "Connection", ev.Text)
-		}
-		if ev.Kind == icebath.EventJoined || ev.Kind == icebath.EventProfile {
+		a.mu.Lock()
+		c := a.client
+		if c == nil {
 			if ev.Kind == icebath.EventJoined {
-				a.mu.Lock()
-				a.lastResizeSID = ""
+				a.sawInitialJoin = true
+			}
+			a.mu.Unlock()
+			return
+		}
+		switching := a.profileSwitching > 0
+		startSwitchSeq := a.profileSwitchSeq
+		if ev.Kind == icebath.EventJoined {
+			if ev.Reach.Profile != "" && a.skipSwitchProfiles[ev.Reach.Profile] > 0 {
+				a.skipSwitchProfiles[ev.Reach.Profile]--
+				if a.skipSwitchProfiles[ev.Reach.Profile] == 0 {
+					delete(a.skipSwitchProfiles, ev.Reach.Profile)
+				}
 				a.mu.Unlock()
+				if !switching {
+					a.syncReachGuarded(c.Reach(), false, true, startSwitchSeq, func() {
+						a.switchDeferred.fellOrAnswers = true
+					})
+				}
+				return
 			}
-			go a.refreshMetadata()
-			go a.refreshChatInfo(a.Active.Get().ID)
-			if c := a.Client(); c != nil {
-				a.startSkillSecrets(c)
+			if a.skipSwitchJoins > 0 {
+				a.skipSwitchJoins--
+				a.mu.Unlock()
+				if !switching {
+					a.syncReachGuarded(c.Reach(), false, true, startSwitchSeq, func() {
+						a.switchDeferred.fellOrAnswers = true
+					})
+				}
+				return
 			}
+			if a.skipInitialJoin {
+				a.skipInitialJoin = false
+				a.mu.Unlock()
+				if !switching {
+					a.syncReachGuarded(c.Reach(), false, true, startSwitchSeq, func() {
+						a.switchDeferred.fellOrAnswers = true
+					})
+				}
+				return
+			}
+		}
+		if switching {
+			a.switchDeferred.recordEvent(ev)
+			a.mu.Unlock()
+			return
+		}
+		a.mu.Unlock()
+
+		live := c.Reach()
+		staleProfile := ev.Reach.Profile != "" && live.Profile != "" && ev.Reach.Profile != live.Profile
+		if ev.Kind == icebath.EventFell || ev.Kind == icebath.EventAnswers {
+			if a.syncReachGuarded(live, false, true, startSwitchSeq, func() {
+				a.switchDeferred.recordEvent(ev)
+			}) && ev.Text != "" && !staleProfile {
+				a.Notify("info", "Connection", CleanCLIGuidance(ev.Text))
+			}
+			return
+		}
+		if staleProfile {
+			a.syncReachGuarded(live, false, true, startSwitchSeq, func() {
+				a.switchDeferred.fellOrAnswers = true
+			})
+			return
+		}
+		profileFallback := ev.Kind == icebath.EventProfile && !strings.Contains(ev.Text, "was renamed")
+		committedSeq := startSwitchSeq
+		if profileFallback {
+			var ok bool
+			committedSeq, ok = a.resetAndSyncProfileSwitch(live, true, startSwitchSeq, &ev)
+			if !ok {
+				return
+			}
+		} else {
+			if !a.syncReachImpl(live, true, true, false, startSwitchSeq, func() {
+				a.switchDeferred.recordEvent(ev)
+			}, func() {
+				if ev.Kind == icebath.EventProfile && live.Profile != "" {
+					delete(a.skipSwitchProfiles, live.Profile)
+				}
+				if ev.Kind == icebath.EventJoined {
+					a.lastResizeSID = ""
+				}
+			}) {
+				return
+			}
+		}
+		if ev.Text != "" && ev.Kind != icebath.EventJoined {
+			a.Notify("info", "Connection", CleanCLIGuidance(ev.Text))
+		}
+		a.mu.Lock()
+		if a.ctx.Err() != nil || a.profileSwitchSeq != committedSeq {
+			a.mu.Unlock()
+			return
+		}
+		if a.profileSwitching > 0 {
+			a.switchDeferred.needFollowers = true
+			a.mu.Unlock()
+			return
+		}
+		a.mu.Unlock()
+		go a.refreshMetadata()
+		chatInfoSID := a.Active.Get().ID
+		if profileFallback {
+			chatInfoSID = ""
+		}
+		go a.refreshChatInfo(chatInfoSID)
+		go a.refreshSessions()
+		go a.refreshProcesses()
+		a.mu.Lock()
+		if a.ctx.Err() != nil || a.profileSwitchSeq != committedSeq {
+			a.mu.Unlock()
+			return
+		}
+		if a.profileSwitching > 0 {
+			a.switchDeferred.needFollowers = true
+			a.mu.Unlock()
+			return
+		}
+		curCli := a.client
+		a.mu.Unlock()
+		if curCli != nil {
+			a.startSudoAsksForSeq(curCli, true, committedSeq)
+			a.startMCPConnectionsForSeq(curCli, true, committedSeq)
+			a.startSkillSecretsForSeq(curCli, true, committedSeq)
+			a.startWidgetsForSeq(curCli, true, committedSeq)
 		}
 	case icebath.EventNotice, icebath.EventRefused:
 		if ev.Text != "" {
-			a.Notify("warning", noticeTitle("Server", ev.Text), ev.Text)
+			a.Notify("warning", noticeTitle("Server", ev.Text), CleanCLIGuidance(ev.Text))
 		} else if ev.Err != nil {
-			a.Notify("warning", "Server", ErrorMessage(ev.Err))
+			a.Notify("warning", "Server", CleanCLIGuidance(ErrorMessage(ev.Err)))
 		}
 	}
 }
 
-func (a *App) syncReach(r icebath.Reach) {
+func (a *App) syncReach(r icebath.Reach, bumpRev bool) {
+	a.syncReachImpl(r, bumpRev, false, false, 0, nil, nil)
+}
+
+func (a *App) syncReachGuarded(r icebath.Reach, bumpRev, preserveProfile bool, expectedSwitchSeq uint64, onSwitching func()) bool {
+	return a.syncReachImpl(r, bumpRev, true, preserveProfile, expectedSwitchSeq, onSwitching, nil)
+}
+
+func (a *App) syncReachImpl(r icebath.Reach, bumpRev, guarded, preserveProfile bool, expectedSwitchSeq uint64, onSwitching, onCommit func()) bool {
 	a.mu.Lock()
-	a.linkRev++
+	if guarded {
+		if a.profileSwitchSeq != expectedSwitchSeq {
+			a.mu.Unlock()
+			return false
+		}
+		if a.profileSwitching > 0 {
+			if onSwitching != nil {
+				onSwitching()
+			}
+			a.mu.Unlock()
+			return false
+		}
+	}
+	if onCommit != nil {
+		onCommit()
+	}
+	if preserveProfile && a.profile != "" {
+		r.Profile = a.profile
+	}
+	var prevCatCancel context.CancelFunc
+	if bumpRev {
+		a.linkRev++
+		prevCatCancel = a.cancelLocalCatalogLocked()
+	}
+	if r.Profile != "" {
+		a.profile = r.Profile
+	}
 	rev := a.linkRev
+	profSwitchSeq := a.profileSwitchSeq
+	a.linkUpdateSeq++
+	useq := a.linkUpdateSeq
 	a.mu.Unlock()
+	if prevCatCancel != nil {
+		prevCatCancel()
+	}
+	if bumpRev {
+		a.LocalCatalog.Update(func(prev LocalCatalogState) LocalCatalogState {
+			a.mu.Lock()
+			stale := prev.LinkRev != a.linkRev
+			a.mu.Unlock()
+			if !stale {
+				return prev
+			}
+			return LocalCatalogState{}
+		})
+	}
 	a.Link.Update(func(cur Link) Link {
+		if cur.updateSeq > useq {
+			return cur
+		}
 		cur.Phase = PhaseConnected
 		cur.Error = ""
 		cur.Server = r.Server
@@ -487,8 +837,11 @@ func (a *App) syncReach(r icebath.Reach) {
 		cur.FellReason = r.Why
 		cur.Answers = r.Answers
 		cur.Revision = rev
+		cur.ProfileSwitchSeq = profSwitchSeq
+		cur.updateSeq = useq
 		return cur
 	})
+	return true
 }
 
 func (a *App) startFollowers(c *icebath.Client) {
@@ -564,20 +917,63 @@ func (a *App) startFollowers(c *icebath.Client) {
 		}
 	}, nil, icebath.FollowOptions{})
 
-	// Widgets catalog stream.
-	go func() {
-		_ = c.FollowWidgets(a.ctx, icebath.ListFollow{}, func(list []*extensionsv1.Widget) {
-			a.Widgets.Set(slices.Clone(list))
-		})
-	}()
+	// Widgets catalog stream (restartable on profile switch so SDK proto.Equal dedup never leaves Widgets nil).
+	a.startWidgets(c)
 
-	// Sessionless asks: sudo, MCP connections, skill secrets.
+	// Sessionless asks: sudo, MCP connections, skill secrets (all restartable on profile switch).
 	// Browser 2FA codes require a session ID and are followed per open session in openSession.
-	c.FollowSudo(a.ctx, &terminalv1.SudoAsksRequest{}, func(resp *terminalv1.SudoAsksResponse) {
-		if resp == nil {
+	a.startSudoAsks(c)
+	a.startMCPConnections(c)
+	a.startSkillSecrets(c)
+}
+
+func (a *App) startSudoAsks(c *icebath.Client) {
+	a.startSudoAsksForSeq(c, false, 0)
+}
+
+func (a *App) startSudoAsksForSeq(c *icebath.Client, checkSeq bool, expectedSwitchSeq uint64) {
+	if c == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.ctx.Err() != nil {
+		a.mu.Unlock()
+		return
+	}
+	if checkSeq && a.profileSwitchSeq != expectedSwitchSeq {
+		a.mu.Unlock()
+		return
+	}
+	if a.profileSwitching > 0 {
+		a.switchDeferred.needFollowers = true
+		a.mu.Unlock()
+		return
+	}
+	if a.sudoStop != nil {
+		a.sudoStop()
+		a.sudoStop = nil
+	}
+	a.sudoSeq++
+	seq := a.sudoSeq
+	had := len(a.sudoAsks) > 0
+	if had {
+		clear(a.sudoAsks)
+	}
+	sctx, scancel := context.WithCancel(a.ctx)
+	a.sudoStop = scancel
+	a.mu.Unlock()
+	if had {
+		a.publishAsks()
+	}
+	c.FollowSudo(sctx, &terminalv1.SudoAsksRequest{}, func(resp *terminalv1.SudoAsksResponse) {
+		if resp == nil || sctx.Err() != nil {
 			return
 		}
 		a.mu.Lock()
+		if a.sudoSeq != seq {
+			a.mu.Unlock()
+			return
+		}
 		if ask := resp.GetAsk(); ask != nil && ask.GetId() != "" {
 			a.sudoAsks[ask.GetId()] = ask
 		}
@@ -587,12 +983,55 @@ func (a *App) startFollowers(c *icebath.Client) {
 		a.mu.Unlock()
 		a.publishAsks()
 	}, icebath.FollowOptions{})
+}
 
-	c.FollowConnections(a.ctx, &mcpv1.WatchRequest{}, func(op *mcpv1.Operation, ended bool) {
-		if op == nil || op.GetId() == "" {
+func (a *App) startMCPConnections(c *icebath.Client) {
+	a.startMCPConnectionsForSeq(c, false, 0)
+}
+
+func (a *App) startMCPConnectionsForSeq(c *icebath.Client, checkSeq bool, expectedSwitchSeq uint64) {
+	if c == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.ctx.Err() != nil {
+		a.mu.Unlock()
+		return
+	}
+	if checkSeq && a.profileSwitchSeq != expectedSwitchSeq {
+		a.mu.Unlock()
+		return
+	}
+	if a.profileSwitching > 0 {
+		a.switchDeferred.needFollowers = true
+		a.mu.Unlock()
+		return
+	}
+	if a.mcpStop != nil {
+		a.mcpStop()
+		a.mcpStop = nil
+	}
+	a.mcpSeq++
+	seq := a.mcpSeq
+	had := len(a.mcpOps) > 0
+	if had {
+		clear(a.mcpOps)
+	}
+	mctx, mcancel := context.WithCancel(a.ctx)
+	a.mcpStop = mcancel
+	a.mu.Unlock()
+	if had {
+		a.publishAsks()
+	}
+	c.FollowConnections(mctx, &mcpv1.WatchRequest{}, func(op *mcpv1.Operation, ended bool) {
+		if op == nil || op.GetId() == "" || mctx.Err() != nil {
 			return
 		}
 		a.mu.Lock()
+		if a.mcpSeq != seq {
+			a.mu.Unlock()
+			return
+		}
 		if ended || op.GetSettled() != "" {
 			delete(a.mcpOps, op.GetId())
 		} else {
@@ -601,8 +1040,6 @@ func (a *App) startFollowers(c *icebath.Client) {
 		a.mu.Unlock()
 		a.publishAsks()
 	}, icebath.FollowOptions{})
-
-	a.startSkillSecrets(c)
 }
 
 func (a *App) onCodeAsk(seq uint64, ask *browserv1.CodeAsk) {
@@ -623,12 +1060,82 @@ func (a *App) onCodeAsk(seq uint64, ask *browserv1.CodeAsk) {
 	a.publishAsks()
 }
 
-func (a *App) startSkillSecrets(c *icebath.Client) {
+func (a *App) startWidgets(c *icebath.Client) {
+	a.startWidgetsForSeq(c, false, 0)
+}
+
+func (a *App) startWidgetsForSeq(c *icebath.Client, checkSeq bool, expectedSwitchSeq uint64) {
 	if c == nil {
 		return
 	}
 	a.mu.Lock()
 	if a.ctx.Err() != nil {
+		a.mu.Unlock()
+		return
+	}
+	if checkSeq && a.profileSwitchSeq != expectedSwitchSeq {
+		a.mu.Unlock()
+		return
+	}
+	if a.profileSwitching > 0 {
+		a.switchDeferred.needFollowers = true
+		a.mu.Unlock()
+		return
+	}
+	if a.widgetsStop != nil {
+		a.widgetsStop()
+		a.widgetsStop = nil
+	}
+	a.widgetsCatalogSeq++
+	seq := a.widgetsCatalogSeq
+	wctx, wcancel := context.WithCancel(a.ctx)
+	a.widgetsStop = wcancel
+	a.mu.Unlock()
+	go func() {
+		defer wcancel()
+		_ = c.FollowWidgets(wctx, icebath.ListFollow{}, func(list []*extensionsv1.Widget) {
+			if wctx.Err() != nil {
+				return
+			}
+			cloned := slices.Clone(list)
+			published := false
+			a.Widgets.Update(func(cur []*extensionsv1.Widget) []*extensionsv1.Widget {
+				a.mu.Lock()
+				current := a.widgetsCatalogSeq == seq
+				a.mu.Unlock()
+				if !current {
+					return cur
+				}
+				published = true
+				return cloned
+			})
+			if published {
+				a.WidgetsRev.Update(func(v uint64) uint64 { return v + 1 })
+			}
+			a.pruneUnlistedWidgets(seq, cloned)
+		})
+	}()
+}
+
+func (a *App) startSkillSecrets(c *icebath.Client) {
+	a.startSkillSecretsForSeq(c, false, 0)
+}
+
+func (a *App) startSkillSecretsForSeq(c *icebath.Client, checkSeq bool, expectedSwitchSeq uint64) {
+	if c == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.ctx.Err() != nil {
+		a.mu.Unlock()
+		return
+	}
+	if checkSeq && a.profileSwitchSeq != expectedSwitchSeq {
+		a.mu.Unlock()
+		return
+	}
+	if a.profileSwitching > 0 {
+		a.switchDeferred.needFollowers = true
 		a.mu.Unlock()
 		return
 	}
@@ -648,7 +1155,10 @@ func (a *App) startSkillSecrets(c *icebath.Client) {
 	if had {
 		a.publishAsks()
 	}
-	go a.followSkillSecrets(sctx, c, seq)
+	go func() {
+		defer scancel()
+		a.followSkillSecrets(sctx, c, seq)
+	}()
 }
 
 const (
@@ -783,6 +1293,8 @@ func appendAskDetail(detail, extra string) string {
 func (a *App) publishAsks() {
 	now := time.Now()
 	a.mu.Lock()
+	a.asksPublishSeq++
+	seq := a.asksPublishSeq
 	var out []GlobalAsk
 	for _, s := range a.sudoAsks {
 		if s == nil {
@@ -812,7 +1324,7 @@ func (a *App) publishAsks() {
 			Key:    "code:" + c.GetId(),
 			ID:     c.GetId(),
 			Kind:   AskBrowserCode,
-			Title:  "Browser code for " + CleanText(c.GetSite()),
+			Title:  "Browser code for " + cleanOneLine(c.GetSite()),
 			Detail: detail,
 		})
 	}
@@ -828,7 +1340,7 @@ func (a *App) publishAsks() {
 			Key:         "secret:" + s.GetId(),
 			ID:          s.GetId(),
 			Kind:        AskSkillSecret,
-			Title:       "Secret for " + CleanText(s.GetSkill()) + " (" + CleanText(s.GetVariable()) + ")",
+			Title:       "Secret for " + cleanOneLine(s.GetSkill()) + " (" + cleanOneLine(s.GetVariable()) + ")",
 			Detail:      detail,
 			Secret:      true,
 			SecretScope: s.GetSkill(),
@@ -837,7 +1349,7 @@ func (a *App) publishAsks() {
 	for _, op := range a.mcpOps {
 		var names []string
 		for _, t := range op.GetTargets() {
-			names = append(names, CleanText(t.GetName()))
+			names = append(names, cleanOneLine(t.GetName()))
 		}
 		out = append(out, GlobalAsk{
 			Key:    "mcp:" + op.GetId(),
@@ -850,7 +1362,15 @@ func (a *App) publishAsks() {
 	}
 	a.mu.Unlock()
 	slices.SortFunc(out, func(x, y GlobalAsk) int { return strings.Compare(x.Key, y.Key) })
-	a.Asks.Set(out)
+	a.Asks.Update(func(cur []GlobalAsk) []GlobalAsk {
+		a.mu.Lock()
+		current := a.asksPublishSeq == seq
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return out
+	})
 }
 
 func (a *App) refreshMetadata() {
@@ -858,49 +1378,96 @@ func (a *App) refreshMetadata() {
 }
 
 func (a *App) refreshMetadataFor(dir string) {
-	c := a.Client()
-	if c == nil {
+	a.mu.Lock()
+	c := a.client
+	if c == nil || a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
 		return
 	}
-	a.mu.Lock()
 	a.lastSlashDir = dir
 	a.slashSeq++
 	seq := a.slashSeq
+	switchSeq := a.profileSwitchSeq
+	rollbackSeq := a.switchRollbackSeq
+	linkRev := a.linkRev
+	a.mu.Unlock()
+	a.fetchSlashCommands(c, dir, seq, switchSeq, rollbackSeq, linkRev)
+}
+
+func (a *App) fetchSlashCommands(c *icebath.Client, dir string, seq, switchSeq, rollbackSeq, linkRev uint64) {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || a.slashSeq != seq ||
+		a.profileSwitchSeq != switchSeq || a.switchRollbackSeq != rollbackSeq || a.linkRev != linkRev {
+		if a.slashSeq == seq && a.profileSwitchSeq == switchSeq && a.lastSlashDir == dir {
+			a.lastSlashDir = ""
+		}
+		a.mu.Unlock()
+		return
+	}
 	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
-	if resp, err := slashv1connect.NewSlashServiceClient(c.Conn()).List(ctx, &slashv1.ListRequest{
+	resp, err := slashv1connect.NewSlashServiceClient(c.Conn()).List(ctx, &slashv1.ListRequest{
 		Surface: icebath.KindTUI,
 		Folder:  dir,
-	}); err == nil && resp != nil {
+	})
+	if err != nil || resp == nil {
 		a.mu.Lock()
-		current := a.slashSeq == seq
-		a.mu.Unlock()
-		if current {
-			a.SlashCmds.Set(resp.GetCommands())
+		if a.slashSeq == seq && a.profileSwitchSeq == switchSeq && a.lastSlashDir == dir {
+			a.lastSlashDir = ""
 		}
+		a.mu.Unlock()
+		return
 	}
+	cmds := resp.GetCommands()
+	a.SlashCmds.Update(func(cur []*slashv1.Command) []*slashv1.Command {
+		a.mu.Lock()
+		current := a.ctx.Err() == nil && a.profileSwitching == 0 && a.slashSeq == seq &&
+			a.profileSwitchSeq == switchSeq && a.switchRollbackSeq == rollbackSeq && a.linkRev == linkRev
+		if !current && a.slashSeq == seq && a.profileSwitchSeq == switchSeq && a.lastSlashDir == dir {
+			a.lastSlashDir = ""
+		}
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return cmds
+	})
 }
 
-func (a *App) maybeRefreshSlashForDir(dir string) {
+func (a *App) maybeRefreshSlashForDir(gen uint64, dir string) {
 	a.mu.Lock()
-	if a.client == nil || a.lastSlashDir == dir {
+	c := a.client
+	if c == nil || a.ctx.Err() != nil || a.profileSwitching > 0 || a.sessionGen != gen || a.lastSlashDir == dir {
 		a.mu.Unlock()
 		return
 	}
 	a.lastSlashDir = dir
+	a.slashSeq++
+	seq := a.slashSeq
+	switchSeq := a.profileSwitchSeq
+	rollbackSeq := a.switchRollbackSeq
+	linkRev := a.linkRev
 	a.mu.Unlock()
-	go a.refreshMetadataFor(dir)
+	go a.fetchSlashCommands(c, dir, seq, switchSeq, rollbackSeq, linkRev)
 }
 
 func (a *App) refreshChatInfo(sid string) {
-	c := a.Client()
-	if c == nil {
+	a.mu.Lock()
+	c := a.client
+	curID := ""
+	if a.sessionFol != nil {
+		curID = a.sessionFol.Session()
+	}
+	if c == nil || a.ctx.Err() != nil || a.profileSwitching > 0 || curID != sid {
+		a.mu.Unlock()
 		return
 	}
-	a.mu.Lock()
 	a.chatInfoSeq++
 	seq := a.chatInfoSeq
+	switchSeq := a.profileSwitchSeq
+	rollbackSeq := a.switchRollbackSeq
+	linkRev := a.linkRev
 	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
@@ -910,18 +1477,19 @@ func (a *App) refreshChatInfo(sid string) {
 	if err != nil || resp == nil {
 		return
 	}
-	a.mu.Lock()
-	if a.chatInfoSeq != seq {
-		a.mu.Unlock()
-		return
-	}
-	a.sessionRev++
-	rev := a.sessionRev
-	a.mu.Unlock()
 	a.Active.Update(func(cur SessionView) SessionView {
 		if cur.ID != sid {
 			return cur
 		}
+		a.mu.Lock()
+		if a.ctx.Err() != nil || a.profileSwitching > 0 || a.chatInfoSeq != seq ||
+			a.profileSwitchSeq != switchSeq || a.switchRollbackSeq != rollbackSeq || a.linkRev != linkRev {
+			a.mu.Unlock()
+			return cur
+		}
+		a.sessionRev++
+		rev := a.sessionRev
+		a.mu.Unlock()
 		cur.ChatInfo = resp
 		cur.Revision = max(cur.Revision+1, rev)
 		return cur
@@ -935,25 +1503,49 @@ func (a *App) SetIncludeArchived(v bool) {
 }
 
 func (a *App) refreshProcesses() {
-	c := a.Client()
-	if c == nil {
+	a.mu.Lock()
+	c := a.client
+	if c == nil || a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
 		return
 	}
+	a.processesSeq++
+	seq := a.processesSeq
+	switchSeq := a.profileSwitchSeq
+	rollbackSeq := a.switchRollbackSeq
+	linkRev := a.linkRev
+	a.mu.Unlock()
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
-	if resp, err := terminalv1connect.NewProcessServiceClient(c.Conn()).List(ctx, &terminalv1.ListRequest{}); err == nil && resp != nil {
-		a.Processes.Set(resp.GetProcesses())
+	resp, err := terminalv1connect.NewProcessServiceClient(c.Conn()).List(ctx, &terminalv1.ListRequest{})
+	if err != nil || resp == nil {
+		return
 	}
+	procs := resp.GetProcesses()
+	a.Processes.Update(func(cur []*terminalv1.Process) []*terminalv1.Process {
+		a.mu.Lock()
+		current := a.ctx.Err() == nil && a.profileSwitching == 0 && a.processesSeq == seq &&
+			a.profileSwitchSeq == switchSeq && a.switchRollbackSeq == rollbackSeq && a.linkRev == linkRev
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return procs
+	})
 }
 
 func (a *App) refreshSessions() {
-	c := a.Client()
-	if c == nil {
+	a.mu.Lock()
+	c := a.client
+	if c == nil || a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
 		return
 	}
-	a.mu.Lock()
 	a.sessionsSeq++
 	seq := a.sessionsSeq
+	switchSeq := a.profileSwitchSeq
+	rollbackSeq := a.switchRollbackSeq
+	linkRev := a.linkRev
 	a.mu.Unlock()
 	includeArchived := a.IncludeArchived.Get()
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
@@ -970,7 +1562,8 @@ func (a *App) refreshSessions() {
 		return
 	}
 	a.mu.Lock()
-	if a.sessionsSeq != seq {
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || a.sessionsSeq != seq ||
+		a.profileSwitchSeq != switchSeq || a.switchRollbackSeq != rollbackSeq || a.linkRev != linkRev {
 		a.mu.Unlock()
 		return
 	}
@@ -981,9 +1574,18 @@ func (a *App) refreshSessions() {
 
 func (a *App) publishSessions() {
 	a.mu.Lock()
+	a.sessionsPublishSeq++
+	seq := a.sessionsPublishSeq
+	curProf := a.profile
 	stored := slices.Clone(a.storedSess)
 	live := make(map[string]*agentv1.LiveSession, len(a.liveSess))
 	for k, v := range a.liveSess {
+		if v == nil {
+			continue
+		}
+		if lp := v.GetProfile(); lp != "" && curProf != "" && lp != curProf {
+			continue
+		}
 		live[k] = v
 	}
 	a.mu.Unlock()
@@ -1050,32 +1652,39 @@ func (a *App) publishSessions() {
 			Activity: CleanText(ls.GetActivity()),
 		})
 	}
-	if len(extra) == 0 {
-		a.Sessions.Set(storedRows)
-		return
-	}
-	slices.SortFunc(extra, func(x, y SessionSummary) int {
-		if !x.Updated.Equal(y.Updated) {
-			if x.Updated.After(y.Updated) {
-				return -1
+	rows := storedRows
+	if len(extra) > 0 {
+		slices.SortFunc(extra, func(x, y SessionSummary) int {
+			if !x.Updated.Equal(y.Updated) {
+				if x.Updated.After(y.Updated) {
+					return -1
+				}
+				return 1
 			}
-			return 1
+			return strings.Compare(x.ID, y.ID)
+		})
+		// Preserve server tree order for stored sessions and place unseen live sessions right after pinned root trees.
+		insertAt := len(storedRows)
+		for i, r := range storedRows {
+			if r.Depth == 0 && (!r.Pinned || r.Archived) {
+				insertAt = i
+				break
+			}
 		}
-		return strings.Compare(x.ID, y.ID)
-	})
-	// Preserve server tree order for stored sessions and place unseen live sessions right after pinned root trees.
-	insertAt := len(storedRows)
-	for i, r := range storedRows {
-		if r.Depth == 0 && (!r.Pinned || r.Archived) {
-			insertAt = i
-			break
-		}
+		rows = make([]SessionSummary, 0, len(storedRows)+len(extra))
+		rows = append(rows, storedRows[:insertAt]...)
+		rows = append(rows, extra...)
+		rows = append(rows, storedRows[insertAt:]...)
 	}
-	rows := make([]SessionSummary, 0, len(storedRows)+len(extra))
-	rows = append(rows, storedRows[:insertAt]...)
-	rows = append(rows, extra...)
-	rows = append(rows, storedRows[insertAt:]...)
-	a.Sessions.Set(rows)
+	a.Sessions.Update(func(cur []SessionSummary) []SessionSummary {
+		a.mu.Lock()
+		current := a.sessionsPublishSeq == seq
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return rows
+	})
 }
 
 // OpenSession starts following the session with id (or clears to a new empty conversation when id is empty).
@@ -1085,6 +1694,64 @@ func (a *App) OpenSession(id string) {
 
 func (a *App) openSession(id string, bumpNew, manual bool) {
 	a.mu.Lock()
+	a.openSessionLocked(id, bumpNew, manual)
+}
+
+// openSessionIfUnchanged atomically verifies that neither the active session,
+// manual switch sequence, new-session revision, connection revision, nor rollback sequence changed
+// since the caller snapshotted them before opening id.
+func (a *App) openSessionIfUnchanged(id, expectedSID string, expectedSwitchSeq, expectedNewRev, expectedLinkRev, expectedRollbackSeq uint64) {
+	a.mu.Lock()
+	curID := ""
+	if a.sessionFol != nil {
+		curID = a.sessionFol.Session()
+	}
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || curID != expectedSID || a.manualSwitchSeq != expectedSwitchSeq || a.newSessRev != expectedNewRev || a.linkRev != expectedLinkRev || a.switchRollbackSeq != expectedRollbackSeq {
+		a.mu.Unlock()
+		return
+	}
+	a.openSessionLocked(id, false, false)
+}
+
+// openBranchedIfUnchanged atomically verifies that neither the active session
+// (including non-manual session starts from an empty conversation), manual
+// session switches, new-session clears, connection revision, nor rollback sequence changed since
+// BranchSession started before opening id.
+func (a *App) openBranchedIfUnchanged(id, expectedSID string, expectedSwitchSeq, expectedNewRev, expectedLinkRev, expectedRollbackSeq uint64) bool {
+	a.mu.Lock()
+	curID := ""
+	if a.sessionFol != nil {
+		curID = a.sessionFol.Session()
+	}
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || curID != expectedSID || a.manualSwitchSeq != expectedSwitchSeq || a.newSessRev != expectedNewRev || a.linkRev != expectedLinkRev || a.switchRollbackSeq != expectedRollbackSeq {
+		a.mu.Unlock()
+		return false
+	}
+	a.openSessionLocked(id, false, true)
+	return true
+}
+
+// clearSessionIfCurrent atomically clears the active conversation only if id is
+// still the currently followed session under the same connection revision and rollback sequence.
+func (a *App) clearSessionIfCurrent(id string, expectedLinkRev, expectedRollbackSeq uint64) {
+	a.mu.Lock()
+	curID := ""
+	if a.sessionFol != nil {
+		curID = a.sessionFol.Session()
+	}
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || curID != id || a.linkRev != expectedLinkRev || a.switchRollbackSeq != expectedRollbackSeq {
+		a.mu.Unlock()
+		return
+	}
+	a.openSessionLocked("", false, true)
+}
+
+// openSessionLocked expects a.mu to be held by the caller and releases it on all paths.
+func (a *App) openSessionLocked(id string, bumpNew, manual bool) {
+	if id != "" && (a.ctx.Err() != nil || a.profileSwitching > 0) {
+		a.mu.Unlock()
+		return
+	}
 	curID := ""
 	if a.sessionFol != nil {
 		curID = a.sessionFol.Session()
@@ -1094,7 +1761,7 @@ func (a *App) openSession(id string, bumpNew, manual bool) {
 		return
 	}
 	switching := id != curID
-	stopVoice := manual && switching && (a.voiceConv != nil || a.voiceCancel != nil)
+	stopVoice := manual && (switching || bumpNew) && (a.voiceConv != nil || a.voiceCancel != nil)
 	if a.sessionStop != nil {
 		a.sessionStop()
 		a.sessionStop = nil
@@ -1122,6 +1789,11 @@ func (a *App) openSession(id string, bumpNew, manual bool) {
 	mseq := a.manualSwitchSeq
 	a.sessionGen++
 	gen := a.sessionGen
+	a.entriesRev++
+	erev := a.entriesRev
+	a.hadProgress = false
+	a.cachedRisks = nil
+	a.cachedRisksGen = 0
 	c := a.client
 	if id == "" || c == nil {
 		a.sessionRev++
@@ -1138,7 +1810,7 @@ func (a *App) openSession(id string, bumpNew, manual bool) {
 			if cur.sessionGen >= gen {
 				return cur
 			}
-			next := SessionView{Revision: rev, NewSessionRev: nrev, ManualSwitchSeq: mseq, sessionGen: gen}
+			next := SessionView{Revision: rev, EntriesRev: erev, SubagentRev: cur.SubagentRev, NewSessionRev: nrev, ManualSwitchSeq: mseq, sessionGen: gen}
 			if cur.ID == "" && c != nil && (cur.ChatInfo.GetProfile() == "" || linkProf == "" || cur.ChatInfo.GetProfile() == linkProf) {
 				next.ChatInfo = cur.ChatInfo
 			}
@@ -1146,7 +1818,7 @@ func (a *App) openSession(id string, bumpNew, manual bool) {
 		})
 		if c != nil {
 			go a.refreshChatInfo("")
-			a.maybeRefreshSlashForDir(sessionDirectory(SessionView{}))
+			a.maybeRefreshSlashForDir(gen, sessionDirectory(SessionView{}))
 		}
 		return
 	}
@@ -1177,7 +1849,7 @@ func (a *App) openSession(id string, bumpNew, manual bool) {
 		if cur.sessionGen >= gen {
 			return cur
 		}
-		return SessionView{ID: id, Revision: rev, NewSessionRev: nrev, ManualSwitchSeq: mseq, sessionGen: gen}
+		return SessionView{ID: id, Revision: rev, EntriesRev: erev, SubagentRev: cur.SubagentRev, NewSessionRev: nrev, ManualSwitchSeq: mseq, sessionGen: gen}
 	})
 	go a.refreshChatInfo(id)
 }
@@ -1192,6 +1864,25 @@ func (a *App) publishActive(gen uint64, ev icebath.SessionEvent) {
 	tr := fol.Transcript()
 	a.sessionRev++
 	rev := a.sessionRev
+	entriesChanged := ev.Applied.Reset || ev.Applied.Added > 0 || len(ev.Applied.Changed) > 0 || ev.Applied.Cut > 0 || ev.Applied.Session != "" || ev.Applied.Renewed
+	riskChanged := entriesChanged || ev.Event.GetToolRisk() != nil
+	prevHadProgress := a.hadProgress
+	var isBusyOrSnapEnd bool
+	if ev.Event != nil {
+		switch ev.Event.GetEvent().(type) {
+		case *agentv1.WatchResponse_Busy, *agentv1.WatchResponse_SnapshotEnd:
+			isBusyOrSnapEnd = true
+		}
+	}
+	baseChanged := riskChanged || ev.Event.GetProgress() != nil || ev.Event.GetSide() != nil ||
+		(prevHadProgress && (isBusyOrSnapEnd || ev.Applied.Settled))
+	if baseChanged || a.cachedRisksGen != gen {
+		a.entriesRev++
+	}
+	erev := a.entriesRev
+	needRisks := riskChanged || a.cachedRisksGen != gen || a.cachedRisks == nil
+	cachedRisks := a.cachedRisks
+	srev := a.subagentRev
 	nrev := a.newSessRev
 	mseq := a.manualSwitchSeq
 	id := cmp.Or(fol.Session(), ev.Session)
@@ -1240,38 +1931,61 @@ func (a *App) publishActive(gen uint64, ev icebath.SessionEvent) {
 	draftText, draftReason := tr.Draft()
 	lat, rate := tr.Pace()
 	entries := tr.Entries()
-	risks := make(map[string]*agentv1.ToolRisk)
-	recordRisk := func(key string) {
-		if key == "" {
-			return
+	risks := cachedRisks
+	if needRisks {
+		risks = make(map[string]*agentv1.ToolRisk)
+		recordRisk := func(key string) {
+			if key == "" {
+				return
+			}
+			if _, exists := risks[key]; exists {
+				return
+			}
+			if r := tr.Risk(key); r != nil {
+				risks[key] = r
+			}
 		}
-		if _, exists := risks[key]; exists {
-			return
+		for _, e := range entries {
+			if e.Message == nil {
+				continue
+			}
+			for _, tc := range e.Message.GetToolCalls() {
+				recordRisk(tc.GetId())
+				recordRisk(tc.GetUid())
+			}
+			recordRisk(e.Message.GetToolCallId())
+			recordRisk(e.Message.GetToolCallUid())
 		}
-		if r := tr.Risk(key); r != nil {
-			risks[key] = r
+		a.mu.Lock()
+		if a.sessionGen == gen {
+			a.cachedRisks = risks
+			a.cachedRisksGen = gen
 		}
-	}
-	for _, e := range entries {
-		if e.Message == nil {
-			continue
-		}
-		for _, tc := range e.Message.GetToolCalls() {
-			recordRisk(tc.GetId())
-			recordRisk(tc.GetUid())
-		}
-		recordRisk(e.Message.GetToolCallId())
-		recordRisk(e.Message.GetToolCallUid())
+		a.mu.Unlock()
 	}
 	st := tr.State()
 	attached := slices.Clone(tr.Attached().GetStaged())
 	control := tr.Control()
+	progress := tr.Progress()
+	if hasProg := len(progress) > 0; hasProg != prevHadProgress {
+		a.mu.Lock()
+		if a.sessionGen == gen {
+			a.hadProgress = hasProg
+			if !hasProg && !baseChanged {
+				a.entriesRev++
+				erev = a.entriesRev
+			}
+		}
+		a.mu.Unlock()
+	}
 
+	var applied bool
 	var refreshChat bool
 	a.Active.Update(func(cur SessionView) SessionView {
 		if cur.sessionGen > gen {
 			return cur
 		}
+		applied = true
 		next := SessionView{
 			ID:              id,
 			Title:           CleanText(tr.Title()),
@@ -1290,7 +2004,7 @@ func (a *App) publishActive(gen uint64, ev icebath.SessionEvent) {
 			Todos:           tr.Todos(),
 			Subagents:       tr.Subagents(),
 			Sides:           tr.Sides(),
-			Progress:        tr.Progress(),
+			Progress:        progress,
 			Risks:           risks,
 			Failure:         tr.Failure(),
 			Exhausted:       tr.Exhausted(),
@@ -1298,6 +2012,8 @@ func (a *App) publishActive(gen uint64, ev icebath.SessionEvent) {
 			Attached:        attached,
 			Control:         control,
 			Revision:        rev,
+			EntriesRev:      erev,
+			SubagentRev:     srev,
 			NewSessionRev:   nrev,
 			ManualSwitchSeq: mseq,
 			sessionGen:      gen,
@@ -1306,6 +2022,7 @@ func (a *App) publishActive(gen uint64, ev icebath.SessionEvent) {
 			next.ChatInfo = cur.ChatInfo
 			next.TakenPrompt = cur.TakenPrompt
 			next.TakenSeq = cur.TakenSeq
+			next.SubagentRev = max(next.SubagentRev, cur.SubagentRev)
 		}
 		if takenSeq != 0 {
 			next.TakenPrompt = takenPrompt
@@ -1323,13 +2040,16 @@ func (a *App) publishActive(gen uint64, ev icebath.SessionEvent) {
 		}
 		return next
 	})
+	if !applied {
+		return
+	}
 	if refreshChat {
 		go a.refreshChatInfo(id)
 	}
 	if dir := st.GetDirectory(); dir != "" {
-		a.maybeRefreshSlashForDir(dir)
+		a.maybeRefreshSlashForDir(gen, dir)
 	} else if tr.Settled() {
-		a.maybeRefreshSlashForDir(sessionDirectory(SessionView{}))
+		a.maybeRefreshSlashForDir(gen, sessionDirectory(SessionView{}))
 	}
 }
 
@@ -1340,22 +2060,44 @@ func (a *App) NewSession() {
 
 // DeleteSession deletes session id on the server and clears it if currently open.
 func (a *App) DeleteSession(id string) {
-	c := a.Client()
-	if c == nil || id == "" {
+	if id == "" {
+		return
+	}
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
+		return
+	}
+	c := a.client
+	startLinkRev := a.linkRev
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
+	a.mu.Unlock()
+	if c == nil {
+		a.Notify("error", "Delete session", "Not connected to server.")
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
-		defer cancel()
-		_, err := sessionsv1connect.NewSessionServiceClient(c.Conn()).Delete(ctx, &sessionsv1.DeleteRequest{Id: id})
-		if err != nil {
-			a.Notify("error", "Delete session", ErrorMessage(err))
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			return
 		}
-		if a.Active.Get().ID == id {
-			a.OpenSession("")
+		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+		defer cancel()
+		_, err := sessionsv1connect.NewSessionServiceClient(c.Conn()).Delete(ctx, &sessionsv1.DeleteRequest{
+			Id:      id,
+			Profile: profile,
+		})
+		if err != nil {
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Delete session", ErrorMessage(err))
+			}
+			return
 		}
-		a.refreshSessions()
+		a.clearSessionIfCurrent(id, startLinkRev, startRollbackSeq)
+		if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			a.refreshSessions()
+		}
 	}()
 }
 
@@ -1384,25 +2126,45 @@ func (a *App) SearchSessions(ctx context.Context, query string) ([]*sessionsv1.H
 
 // RenameSession updates the title of session id on the server and refreshes the sessions list.
 func (a *App) RenameSession(id, title string) {
-	c := a.Client()
 	title = strings.TrimSpace(title)
-	if c == nil || id == "" || title == "" {
+	if id == "" || title == "" {
+		return
+	}
+	c, profile, startProfileSeq, startRollbackSeq, switching := a.mutatorClient()
+	if switching {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Rename session", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 		defer cancel()
 		resp, err := sessionsv1connect.NewSessionServiceClient(c.Conn()).Rename(ctx, &sessionsv1.RenameRequest{
-			Id:    id,
-			Title: title,
+			Id:      id,
+			Title:   title,
+			Profile: profile,
 		})
 		if err != nil {
-			a.Notify("error", "Rename session", ErrorMessage(err))
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Rename session", ErrorMessage(err))
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			return
 		}
 		shown := CleanText(cmp.Or(resp.GetTitle(), title))
 		if a.Active.Get().ID == id {
 			a.mu.Lock()
+			if a.ctx.Err() != nil || a.profileSwitching > 0 || a.profileSwitchSeq != startProfileSeq || a.switchRollbackSeq != startRollbackSeq {
+				a.mu.Unlock()
+				return
+			}
 			a.sessionRev++
 			rev := a.sessionRev
 			a.mu.Unlock()
@@ -1415,6 +2177,9 @@ func (a *App) RenameSession(id, title string) {
 				return cur
 			})
 		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		a.Notify("success", "Rename session", fmt.Sprintf("Renamed to %q.", shown))
 		a.refreshSessions()
 	}()
@@ -1422,8 +2187,15 @@ func (a *App) RenameSession(id, title string) {
 
 // MarkSession updates pinned and archived flags on session id and refreshes the sessions list.
 func (a *App) MarkSession(id string, pinned *bool, archived *bool) {
-	c := a.Client()
-	if c == nil || id == "" || (pinned == nil && archived == nil) {
+	if id == "" || (pinned == nil && archived == nil) {
+		return
+	}
+	c, profile, startProfileSeq, startRollbackSeq, switching := a.mutatorClient()
+	if switching {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Session", "Not connected to server.")
 		return
 	}
 	var pinCopy, archCopy *bool
@@ -1436,15 +2208,24 @@ func (a *App) MarkSession(id string, pinned *bool, archived *bool) {
 		archCopy = &v
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 		defer cancel()
 		_, err := sessionsv1connect.NewSessionServiceClient(c.Conn()).Mark(ctx, &sessionsv1.MarkRequest{
 			Id:       id,
 			Pinned:   pinCopy,
 			Archived: archCopy,
+			Profile:  profile,
 		})
 		if err != nil {
-			a.Notify("error", "Session", ErrorMessage(err))
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Session", ErrorMessage(err))
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			return
 		}
 		var parts []string
@@ -1471,27 +2252,63 @@ func (a *App) MarkSession(id string, pinned *bool, archived *bool) {
 
 // BranchSession creates a branched copy of session id on the server and opens it if returned.
 func (a *App) BranchSession(id string) {
-	c := a.Client()
-	if c == nil || id == "" {
+	if id == "" {
+		return
+	}
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
+		return
+	}
+	c := a.client
+	startSID := ""
+	if a.sessionFol != nil {
+		startSID = a.sessionFol.Session()
+	}
+	startSwitchSeq := a.manualSwitchSeq
+	startNewRev := a.newSessRev
+	startLinkRev := a.linkRev
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
+	a.mu.Unlock()
+	if c == nil {
+		a.Notify("error", "Branch session", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 		defer cancel()
 		resp, err := sessionsv1connect.NewSessionServiceClient(c.Conn()).Branch(ctx, &sessionsv1.BranchRequest{
-			Id:     id,
-			Source: icebath.KindTUI,
+			Id:      id,
+			Profile: profile,
+			Source:  icebath.KindTUI,
 		})
 		if err != nil {
-			a.Notify("error", "Branch session", ErrorMessage(err))
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Branch session", ErrorMessage(err))
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			return
 		}
 		if branched := resp.GetSession(); branched != nil && branched.GetId() != "" {
-			a.OpenSession(branched.GetId())
+			opened := a.openBranchedIfUnchanged(branched.GetId(), startSID, startSwitchSeq, startNewRev, startLinkRev, startRollbackSeq)
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				return
+			}
+			verb := "Opened"
+			if !opened {
+				verb = "Created"
+			}
 			if title := CleanText(branched.GetTitle()); title != "" {
-				a.Notify("success", "Branch session", fmt.Sprintf("Opened branch %q.", title))
+				a.Notify("success", "Branch session", fmt.Sprintf("%s branch %q.", verb, title))
 			} else {
-				a.Notify("success", "Branch session", "Opened branched session.")
+				a.Notify("success", "Branch session", verb+" branched session.")
 			}
 		}
 		a.refreshSessions()
@@ -1500,18 +2317,28 @@ func (a *App) BranchSession(id string) {
 
 // RemoveQueued removes a single queued message by id from the active session.
 func (a *App) RemoveQueued(id string) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" || id == "" {
+	if id == "" {
+		return
+	}
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Queue", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).RemoveQueued(ctx, &agentv1.RemoveQueuedRequest{
 			SessionId: sid,
 			Id:        id,
-		}); err != nil {
+			Profile:   profile,
+		}); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			a.Notify("error", "Queue", ErrorMessage(err))
 		}
 	}()
@@ -1519,17 +2346,24 @@ func (a *App) RemoveQueued(id string) {
 
 // ClearQueue clears all queued messages on the active session.
 func (a *App) ClearQueue() {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Queue", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).ClearQueue(ctx, &agentv1.ClearQueueRequest{
 			SessionId: sid,
-		}); err != nil {
+			Profile:   profile,
+		}); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			a.Notify("error", "Queue", ErrorMessage(err))
 		}
 	}()
@@ -1537,17 +2371,24 @@ func (a *App) ClearQueue() {
 
 // ReleaseQueue releases held queued messages on the active session.
 func (a *App) ReleaseQueue() {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Queue", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).ReleaseQueue(ctx, &agentv1.ReleaseQueueRequest{
 			SessionId: sid,
-		}); err != nil {
+			Profile:   profile,
+		}); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			a.Notify("error", "Queue", ErrorMessage(err))
 		}
 	}()
@@ -1555,18 +2396,28 @@ func (a *App) ReleaseQueue() {
 
 // SteerQueued promotes a queued message by id to steer the running turn on the active session.
 func (a *App) SteerQueued(id string) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" || id == "" {
+	if id == "" {
+		return
+	}
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Queue", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).SteerQueued(ctx, &agentv1.SteerQueuedRequest{
 			SessionId: sid,
 			Id:        id,
-		}); err != nil {
+			Profile:   profile,
+		}); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			a.Notify("error", "Queue", ErrorMessage(err))
 		}
 	}()
@@ -1574,19 +2425,26 @@ func (a *App) SteerQueued(id string) {
 
 // DetachAttachment removes a staged attachment by id from the active session, or all staged attachments when id is empty.
 func (a *App) DetachAttachment(id string) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Attachments", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).Detach(ctx, &agentv1.DetachRequest{
 			SessionId: sid,
+			Profile:   profile,
 			Id:        id,
 			All:       id == "",
-		}); err != nil {
+		}); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			a.Notify("error", "Attachments", ErrorMessage(err))
 		}
 	}()
@@ -1597,12 +2455,20 @@ func (a *App) ResizeSession(cols, rows int) {
 	if cols <= 0 || rows <= 0 {
 		return
 	}
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
 		return
 	}
-	a.mu.Lock()
+	c := a.client
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	if c == nil || sid == "" {
+		a.mu.Unlock()
+		return
+	}
 	if a.lastResizeSID == sid && a.lastResizeCols == cols && a.lastResizeRows == rows {
 		a.mu.Unlock()
 		return
@@ -1610,62 +2476,127 @@ func (a *App) ResizeSession(cols, rows int) {
 	a.lastResizeSID = sid
 	a.lastResizeCols = cols
 	a.lastResizeRows = rows
+	a.resizeSeq++
+	reqSeq := a.resizeSeq
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
 	a.mu.Unlock()
+	clearDedup := func() {
+		a.mu.Lock()
+		if a.resizeSeq == reqSeq && a.lastResizeSID == sid && a.lastResizeCols == cols && a.lastResizeRows == rows && a.profileSwitchSeq == startProfileSeq {
+			a.lastResizeSID = ""
+		}
+		a.mu.Unlock()
+	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			clearDedup()
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).Resize(ctx, &agentv1.ResizeRequest{
 			SessionId: sid,
+			Profile:   profile,
 			Columns:   int32(cols),
 			Rows:      int32(rows),
-		}); err != nil {
-			a.mu.Lock()
-			if a.lastResizeSID == sid && a.lastResizeCols == cols && a.lastResizeRows == rows {
-				a.lastResizeSID = ""
-			}
-			a.mu.Unlock()
+		}); err != nil || !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			clearDedup()
 		}
 	}()
 }
 
 // PauseSubagents pauses or resumes subagents running under the active session.
-func (a *App) PauseSubagents(paused bool) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+func (a *App) PauseSubagents(paused bool, onDone func(ok bool, actualPaused bool)) {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
+		if onDone != nil {
+			onDone(false, !paused)
+		}
+		return
+	}
+	c := a.client
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
+	a.mu.Unlock()
+	if sid == "" {
+		if onDone != nil {
+			onDone(false, !paused)
+		}
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Subagents", "Not connected to server.")
+		if onDone != nil {
+			onDone(false, !paused)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, !paused)
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		resp, err := agentv1connect.NewAgentServiceClient(c.Conn()).Pause(ctx, &agentv1.PauseRequest{
 			SessionId: sid,
+			Profile:   profile,
 			Paused:    paused,
 		})
 		if err != nil {
-			a.Notify("error", "Subagents", ErrorMessage(err))
-			a.bumpActiveRevision(sid)
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Subagents", ErrorMessage(err))
+			}
+			if onDone != nil {
+				onDone(false, !paused)
+			}
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.bumpSubagentRev(sid)
+			}
 			return
 		}
-		if resp != nil && resp.GetPaused() != paused {
-			a.bumpActiveRevision(sid)
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, !paused)
+			}
+			return
+		}
+		actual := paused
+		if resp != nil {
+			actual = resp.GetPaused()
+		}
+		if onDone != nil {
+			onDone(true, actual)
+		}
+		if actual != paused && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			a.bumpSubagentRev(sid)
 		}
 	}()
 }
 
-func (a *App) bumpActiveRevision(sid string) {
+func (a *App) bumpSubagentRev(sid string) {
 	if sid == "" || a.Active.Get().ID != sid {
 		return
 	}
 	a.mu.Lock()
-	a.sessionRev++
-	rev := a.sessionRev
+	a.subagentRev++
+	srev := a.subagentRev
 	a.mu.Unlock()
 	a.Active.Update(func(cur SessionView) SessionView {
 		if cur.ID != sid {
 			return cur
 		}
-		cur.Revision = max(cur.Revision+1, rev)
+		cur.SubagentRev = max(cur.SubagentRev+1, srev)
 		return cur
 	})
 }
@@ -1715,149 +2646,297 @@ func (a *App) CompleteReference(ctx context.Context, query string) (*referencesv
 
 // Send submits text (or a slash command starting with '/') to the active session, creating one if needed.
 func (a *App) Send(text string) {
+	a.sendImpl(text, false, 0)
+}
+
+// SendForSeq submits text only if the app is not mid-profile-switch and still at expectedSwitchSeq.
+func (a *App) SendForSeq(expectedSwitchSeq uint64, text string) {
+	a.sendImpl(text, true, expectedSwitchSeq)
+}
+
+func (a *App) sendImpl(text string, checkSeq bool, expectedSwitchSeq uint64) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
-	c := a.Client()
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || (checkSeq && a.profileSwitchSeq != expectedSwitchSeq) {
+		a.mu.Unlock()
+		return
+	}
+	c := a.client
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	startSwitchSeq := a.manualSwitchSeq
+	startNewRev := a.newSessRev
+	startLinkRev := a.linkRev
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
+	a.mu.Unlock()
 	if c == nil {
 		a.Notify("warning", "Offline", "Not connected to an icebath server yet.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 		defer cancel()
-		active := a.Active.Get()
-		sid := active.ID
 		agents := agentv1connect.NewAgentServiceClient(c.Conn())
 
 		req := &agentv1.SendRequest{
 			SessionId: sid,
 			Text:      text,
+			Profile:   profile,
 			Surface:   icebath.KindTUI,
 		}
 		if sid == "" {
 			wd, _ := os.Getwd()
 			req.Start = &agentv1.NewSession{Directory: wd}
-			if env, err := c.Environment(ctx, ""); err == nil && env != nil {
+			if env, err := c.Environment(ctx, profile); err == nil && env != nil {
 				req.ClientEnv = env.Env
 				req.ClientHost = env.Host
 				req.Launched = env.Launched
 			}
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				return
+			}
 		}
 		resp, err := agents.Send(ctx, req)
 		if err != nil {
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				return
+			}
 			title := "Send"
 			if strings.HasPrefix(text, "/") {
-				if cmd, _, _ := strings.Cut(text, " "); len(cmd) > 1 && !strings.ContainsRune(cmd[1:], '/') {
+				cmd := text
+				if idx := strings.IndexAny(text, " \t\r\n"); idx >= 0 {
+					cmd = text[:idx]
+				}
+				if len(cmd) > 1 && !strings.ContainsRune(cmd[1:], '/') {
 					title = cmd
 				}
 			}
 			a.Notify("error", title, ErrorMessage(err))
 			return
 		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		if resp != nil {
 			if nextID := resp.GetSessionId(); nextID != "" && nextID != sid {
-				a.openSession(nextID, false, false)
+				a.openSessionIfUnchanged(nextID, sid, startSwitchSeq, startNewRev, startLinkRev, startRollbackSeq)
 			}
 			if act := resp.GetUiAction(); act != nil && act.GetKind() != slashv1.UiActionKind_UI_ACTION_KIND_UNSPECIFIED {
-				a.emitAction(act)
+				a.mu.Lock()
+				sameLink := a.ctx.Err() == nil && a.linkRev == startLinkRev && a.profileSwitching == 0 &&
+					a.profileSwitchSeq == startProfileSeq && a.switchRollbackSeq == startRollbackSeq
+				a.mu.Unlock()
+				if sameLink {
+					a.emitAction(startProfileSeq, startRollbackSeq, act)
+				}
 			}
 		}
 	}()
 }
 
-func (a *App) emitAction(act *slashv1.UiAction) {
+func (a *App) emitAction(startProfileSeq, startRollbackSeq uint64, act *slashv1.UiAction) {
 	if act == nil || act.GetKind() == slashv1.UiActionKind_UI_ACTION_KIND_UNSPECIFIED {
 		return
 	}
 	if act.GetKind() == slashv1.UiActionKind_UI_ACTION_KIND_CLIENT_ACTION {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		go func() {
-			if _, err := icebath.OpenAction(a.ctx, act, nil); err != nil {
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				return
+			}
+			if _, err := icebath.OpenAction(a.ctx, act, nil); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 				a.Notify("error", "Open link", ErrorMessage(err))
 			}
 		}()
 		return
 	}
 	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || a.profileSwitchSeq != startProfileSeq || a.switchRollbackSeq != startRollbackSeq {
+		a.mu.Unlock()
+		return
+	}
 	a.actionSeq++
 	seq := a.actionSeq
 	a.mu.Unlock()
-	a.Actions.Set(UIAction{
-		Seq:       seq,
-		Kind:      act.GetKind(),
-		Target:    act.GetTarget(),
-		Argument:  act.GetArgument(),
-		Extension: act.GetExtension(),
+	a.Actions.Update(func(cur UIAction) UIAction {
+		if cur.Seq > seq {
+			return cur
+		}
+		return UIAction{
+			Seq:              seq,
+			ProfileSwitchSeq: startProfileSeq,
+			Kind:             act.GetKind(),
+			Target:           act.GetTarget(),
+			Argument:         act.GetArgument(),
+			Extension:        act.GetExtension(),
+		}
 	})
 }
 
 // Stop cancels the running turn in the active session.
 func (a *App) Stop() {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Stop", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
-		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).Stop(ctx, &agentv1.StopRequest{SessionId: sid}); err != nil {
+		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).Stop(ctx, &agentv1.StopRequest{
+			SessionId: sid,
+			Profile:   profile,
+		}); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			a.Notify("error", "Stop", ErrorMessage(err))
 		}
 	}()
 }
 
 // Approve approves a pending tool approval in the active session.
-func (a *App) Approve(approvalID string, scope agentv1.ApprovalScope) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+func (a *App) Approve(approvalID string, scope agentv1.ApprovalScope, onDone func(ok bool)) {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		if onDone != nil {
+			onDone(false)
+		}
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Approve", "Not connected to server.")
+		if onDone != nil {
+			onDone(false)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		_, err := agentv1connect.NewAgentServiceClient(c.Conn()).Approve(ctx, &agentv1.ApproveRequest{
 			SessionId: sid,
 			Id:        approvalID,
 			Scope:     scope,
+			Profile:   profile,
 		})
 		if err != nil {
-			a.Notify("error", "Approve", ErrorMessage(err))
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Approve", ErrorMessage(err))
+			}
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if onDone != nil {
+			onDone(true)
 		}
 	}()
 }
 
 // Deny denies a pending tool approval in the active session.
-func (a *App) Deny(approvalID, reason string) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+func (a *App) Deny(approvalID, reason string, onDone func(ok bool)) {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		if onDone != nil {
+			onDone(false)
+		}
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Deny", "Not connected to server.")
+		if onDone != nil {
+			onDone(false)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		_, err := agentv1connect.NewAgentServiceClient(c.Conn()).Deny(ctx, &agentv1.DenyRequest{
 			SessionId: sid,
 			Id:        approvalID,
 			Reason:    reason,
+			Profile:   profile,
 		})
 		if err != nil {
-			a.Notify("error", "Deny", ErrorMessage(err))
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Deny", ErrorMessage(err))
+			}
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if onDone != nil {
+			onDone(true)
 		}
 	}()
 }
 
 // AnswerQuestion answers one question in a pending question batch.
-func (a *App) AnswerQuestion(batchID, questionID string, values []string) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+func (a *App) AnswerQuestion(batchID, questionID string, values []string, onDone func(ok bool)) {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		if onDone != nil {
+			onDone(false)
+		}
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Answer", "Not connected to server.")
+		if onDone != nil {
+			onDone(false)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		_, err := agentv1connect.NewAgentServiceClient(c.Conn()).Answer(ctx, &agentv1.AnswerRequest{
@@ -1865,69 +2944,247 @@ func (a *App) AnswerQuestion(batchID, questionID string, values []string) {
 			Id:         batchID,
 			QuestionId: questionID,
 			Answer:     &agentv1.Answer{Values: values},
+			Profile:    profile,
 		})
 		if err != nil {
-			a.Notify("error", "Answer", ErrorMessage(err))
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Answer", ErrorMessage(err))
+			}
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if onDone != nil {
+			onDone(true)
 		}
 	}()
 }
 
 // DismissQuestions dismisses the active question batch.
-func (a *App) DismissQuestions(batchID string) {
-	c := a.Client()
-	sid := a.Active.Get().ID
-	if c == nil || sid == "" {
+func (a *App) DismissQuestions(batchID string, onDone func(ok bool)) {
+	c, sid, profile, startProfileSeq, startRollbackSeq, switching := a.activeSessionMutator()
+	if switching || sid == "" {
+		if onDone != nil {
+			onDone(false)
+		}
+		return
+	}
+	if c == nil {
+		a.Notify("error", "Dismiss", "Not connected to server.")
+		if onDone != nil {
+			onDone(false)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).Dismiss(ctx, &agentv1.DismissRequest{
 			SessionId: sid,
 			Id:        batchID,
+			Profile:   profile,
 		}); err != nil {
-			a.Notify("error", "Dismiss", ErrorMessage(err))
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Dismiss", ErrorMessage(err))
+			}
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false)
+			}
+			return
+		}
+		if onDone != nil {
+			onDone(true)
 		}
 	}()
 }
 
 // AnswerSudo answers a pending sudo password prompt.
-func (a *App) AnswerSudo(id, password string) {
-	c := a.Client()
+func (a *App) AnswerSudo(id, password string, onDone func(ok bool, errMsg string)) {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
+		if onDone != nil {
+			onDone(false, "")
+		}
+		return
+	}
+	c := a.client
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	reqProfile := cmp.Or(a.sudoAsks[id].GetProfile(), a.profile)
+	a.mu.Unlock()
 	if c == nil {
+		msg := "Not connected to server."
+		if onDone != nil {
+			onDone(false, msg)
+		} else {
+			a.Notify("error", "Sudo", msg)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, "")
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
-		if _, err := terminalv1connect.NewSudoServiceClient(c.Conn()).Answer(ctx, &terminalv1.AnswerSudoRequest{
+		resp, err := terminalv1connect.NewSudoServiceClient(c.Conn()).Answer(ctx, &terminalv1.AnswerSudoRequest{
 			Id:       id,
 			Password: password,
-		}); err != nil {
-			a.Notify("error", "Sudo", ErrorMessage(err))
+			Profile:  reqProfile,
+		})
+		if err != nil {
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				if onDone != nil {
+					onDone(false, "")
+				}
+				return
+			}
+			msg := CleanCLIGuidance(ErrorMessage(err))
+			if msg == "" {
+				msg = "Request failed."
+			}
+			if onDone != nil {
+				onDone(false, msg)
+			} else {
+				a.Notify("error", "Sudo", msg)
+			}
+			return
+		}
+		if resp.GetGone() {
+			a.mu.Lock()
+			stable := a.ctx.Err() == nil && a.profileSwitching == 0 &&
+				a.profileSwitchSeq == startProfileSeq && a.switchRollbackSeq == startRollbackSeq
+			existed := false
+			if stable {
+				_, existed = a.sudoAsks[id]
+				if existed {
+					delete(a.sudoAsks, id)
+				}
+			}
+			a.mu.Unlock()
+			if !stable {
+				if onDone != nil {
+					onDone(false, "")
+				}
+				return
+			}
+			if existed {
+				a.publishAsks()
+			}
+		} else if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, "")
+			}
+			return
+		}
+		if onDone != nil {
+			onDone(true, "")
 		}
 	}()
 }
 
 // AnswerBrowserCode answers a pending browser verification code prompt.
-func (a *App) AnswerBrowserCode(id, code string) {
-	c := a.Client()
+func (a *App) AnswerBrowserCode(id, code string, onDone func(ok bool, errMsg string)) {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
+		if onDone != nil {
+			onDone(false, "")
+		}
+		return
+	}
+	c := a.client
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	reqProfile := cmp.Or(a.codeAsks[id].GetProfile(), a.profile)
+	a.mu.Unlock()
 	if c == nil {
+		msg := "Not connected to server."
+		if onDone != nil {
+			onDone(false, msg)
+		} else {
+			a.Notify("error", "Browser code", msg)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, "")
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
 		resp, err := browserv1connect.NewBrowserServiceClient(c.Conn()).Code(ctx, &browserv1.CodeRequest{
-			Id:   id,
-			Code: code,
+			Id:      id,
+			Code:    code,
+			Profile: reqProfile,
 		})
 		if err != nil {
-			a.Notify("error", "Browser code", ErrorMessage(err))
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				if onDone != nil {
+					onDone(false, "")
+				}
+				return
+			}
+			msg := CleanCLIGuidance(ErrorMessage(err))
+			if msg == "" {
+				msg = "Request failed."
+			}
+			if onDone != nil {
+				onDone(false, msg)
+			} else {
+				a.Notify("error", "Browser code", msg)
+			}
 			return
 		}
 		if !resp.GetAccepted() {
-			a.Notify("warning", "Browser code", "Verification code was not accepted.")
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				if onDone != nil {
+					onDone(false, "")
+				}
+				return
+			}
+			msg := "Verification code was not accepted."
+			if onDone != nil {
+				onDone(false, msg)
+			} else {
+				a.Notify("warning", "Browser code", msg)
+			}
+			return
+		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, "")
+			}
+			return
+		}
+		if onDone != nil {
+			onDone(true, "")
 		}
 	}()
 }
@@ -1938,6 +3195,10 @@ func (a *App) DismissBrowserCode(id string) {
 		return
 	}
 	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
+		return
+	}
 	_, existed := a.codeAsks[id]
 	if existed {
 		delete(a.codeAsks, id)
@@ -1949,30 +3210,114 @@ func (a *App) DismissBrowserCode(id string) {
 }
 
 // AnswerSkillSecret answers a pending skill secret prompt.
-func (a *App) AnswerSkillSecret(id, value string) {
-	c := a.Client()
+func (a *App) AnswerSkillSecret(id, value string, onDone func(ok bool, errMsg string)) {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
+		if onDone != nil {
+			onDone(false, "")
+		}
+		return
+	}
+	c := a.client
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	reqProfile := cmp.Or(a.secretAsks[id].GetProfile(), a.profile)
+	a.mu.Unlock()
 	if c == nil {
+		msg := "Not connected to server."
+		if onDone != nil {
+			onDone(false, msg)
+		} else {
+			a.Notify("error", "Skill secret", msg)
+		}
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, "")
+			}
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 		defer cancel()
-		if _, err := skillsv1connect.NewSkillsServiceClient(c.Conn()).AnswerSecret(ctx, &skillsv1.AnswerSecretRequest{
+		req := &skillsv1.AnswerSecretRequest{
 			Id:    id,
 			Value: value,
-		}); err != nil {
-			a.Notify("error", "Skill secret", ErrorMessage(err))
+		}
+		if reqProfile != "" {
+			req.Scope = &skillsv1.Scope{Profile: reqProfile}
+		}
+		resp, err := skillsv1connect.NewSkillsServiceClient(c.Conn()).AnswerSecret(ctx, req)
+		if err != nil {
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				if onDone != nil {
+					onDone(false, "")
+				}
+				return
+			}
+			msg := CleanCLIGuidance(ErrorMessage(err))
+			if msg == "" {
+				msg = "Request failed."
+			}
+			if onDone != nil {
+				onDone(false, msg)
+			} else {
+				a.Notify("error", "Skill secret", msg)
+			}
+			return
+		}
+		if resp.GetGone() {
+			a.mu.Lock()
+			stable := a.ctx.Err() == nil && a.profileSwitching == 0 &&
+				a.profileSwitchSeq == startProfileSeq && a.switchRollbackSeq == startRollbackSeq
+			existed := false
+			if stable {
+				_, existed = a.secretAsks[id]
+				if existed {
+					delete(a.secretAsks, id)
+				}
+			}
+			a.mu.Unlock()
+			if !stable {
+				if onDone != nil {
+					onDone(false, "")
+				}
+				return
+			}
+			if existed {
+				a.publishAsks()
+			}
+		} else if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			if onDone != nil {
+				onDone(false, "")
+			}
+			return
+		}
+		if onDone != nil {
+			onDone(true, "")
 		}
 	}()
 }
 
 // RespondMCP approves or skips all targets in a pending MCP connection operation.
 func (a *App) RespondMCP(op *mcpv1.Operation, connectAll bool) {
-	c := a.Client()
-	if c == nil || op == nil {
+	if op == nil {
+		return
+	}
+	c, profile, startProfileSeq, startRollbackSeq, switching := a.mutatorClient()
+	if switching {
+		return
+	}
+	if c == nil {
+		a.Notify("error", "MCP", "Not connected to server.")
 		return
 	}
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 		defer cancel()
 		answers := make([]*mcpv1.TargetAnswer, 0, len(op.GetTargets()))
@@ -1987,7 +3332,8 @@ func (a *App) RespondMCP(op *mcpv1.Operation, connectAll bool) {
 			Id:      op.GetId(),
 			Answers: answers,
 			Settle:  true,
-		}); err != nil {
+			Profile: profile,
+		}); err != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			a.Notify("error", "MCP", ErrorMessage(err))
 		}
 	}()
@@ -1995,76 +3341,777 @@ func (a *App) RespondMCP(op *mcpv1.Operation, connectAll bool) {
 
 // SetModel switches the model on the active session (or profile default if none open).
 func (a *App) SetModel(provider, model string) {
-	c := a.Client()
-	if c == nil {
+	a.SetModelConfirmed(provider, model, "")
+}
+
+// SetModelConfirmed switches the model on the active session (or profile default if none open),
+// carrying an optional safeguard confirmation token from ProviderService.Guard.
+func (a *App) SetModelConfirmed(provider, model, token string) {
+	a.setModelImpl(false, 0, "", provider, model, token)
+}
+
+// SetModelFor switches the model only if the app is still at expectedSwitchSeq and expectedSID,
+// preventing a session-scoped change from silently escalating into a profile-default SetPrimary.
+func (a *App) SetModelFor(expectedSwitchSeq uint64, expectedSID, provider, model, token string) {
+	a.setModelImpl(true, expectedSwitchSeq, expectedSID, provider, model, token)
+}
+
+func (a *App) setModelImpl(checkScope bool, expectedSwitchSeq uint64, expectedSID, provider, model, token string) {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
 		return
 	}
-	sid := a.Active.Get().ID
+	if checkScope && a.profileSwitchSeq != expectedSwitchSeq {
+		a.mu.Unlock()
+		return
+	}
+	c := a.client
+	sctx := a.sessionCtx
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	if checkScope && sid != expectedSID {
+		a.mu.Unlock()
+		return
+	}
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
+	a.mu.Unlock()
+	if c == nil {
+		a.Notify("error", "Model", "Not connected to server.")
+		return
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
-		defer cancel()
-		reach := ""
-		if sid == "" {
-			reach = "global"
+		if !a.checkSessionProfileScope(startProfileSeq, startRollbackSeq, sid) {
+			return
 		}
-		_, err := agentv1connect.NewAgentServiceClient(c.Conn()).SetModel(ctx, &agentv1.SetModelRequest{
+		if sid == "" {
+			ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+			defer cancel()
+			res, err := providerv1connect.NewProviderServiceClient(c.Conn()).SetPrimary(ctx, &providerv1.SetPrimaryRequest{
+				Provider: provider,
+				Model:    model,
+				Token:    token,
+				Profile:  profile,
+			})
+			if err != nil {
+				if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+					a.Notify("error", "Model", CleanCLIGuidance(ErrorMessage(err)))
+				}
+				return
+			}
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				return
+			}
+			msg := CleanCLIGuidance(res.GetSaid())
+			if msg == "" {
+				if provider != "" {
+					msg = fmt.Sprintf("Default model set to %s (%s).", model, provider)
+				} else {
+					msg = fmt.Sprintf("Default model set to %s.", model)
+				}
+			}
+			a.Notify("success", "Model", msg)
+			a.refreshChatInfo("")
+			return
+		}
+		// Interactive session model switching may wait for an in-chat safeguard approval prompt,
+		// so bind its lifecycle to the active session context rather than a short RPC timeout.
+		reqCtx := sctx
+		if reqCtx == nil {
+			reqCtx = a.ctx
+		}
+		res, err := agentv1connect.NewAgentServiceClient(c.Conn()).SetModel(reqCtx, &agentv1.SetModelRequest{
 			SessionId: sid,
 			Provider:  provider,
 			Model:     model,
-			Reach:     reach,
+			Profile:   profile,
+			Confirm:   token,
 		})
 		if err != nil {
-			a.Notify("error", "Model", ErrorMessage(err))
+			if errors.Is(err, context.Canceled) || connect.CodeOf(err) == connect.CodeCanceled || reqCtx.Err() != nil {
+				return
+			}
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Model", CleanCLIGuidance(ErrorMessage(err)))
+			}
 			return
 		}
-		if provider != "" {
-			a.Notify("success", "Model", fmt.Sprintf("Switched to %s (%s).", model, provider))
-		} else {
-			a.Notify("success", "Model", fmt.Sprintf("Switched to %s.", model))
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			return
 		}
+		msg := CleanCLIGuidance(res.GetSaid())
+		if msg == "" {
+			if provider != "" {
+				msg = fmt.Sprintf("Switched to %s (%s).", model, provider)
+			} else {
+				msg = fmt.Sprintf("Switched to %s.", model)
+			}
+		}
+		a.Notify("success", "Model", msg)
 		a.refreshChatInfo(sid)
 	}()
 }
 
-// SetEffort updates reasoning effort on the active session.
+// SetEffort updates reasoning effort on the active session (or profile default if none open).
 func (a *App) SetEffort(effort string) {
-	c := a.Client()
-	if c == nil {
+	a.setEffortImpl(false, 0, "", effort)
+}
+
+// SetEffortFor updates reasoning effort only if the app is still at expectedSwitchSeq and expectedSID,
+// preventing a session-scoped change from silently escalating into a profile-default ConfigService.Set.
+func (a *App) SetEffortFor(expectedSwitchSeq uint64, expectedSID, effort string) {
+	a.setEffortImpl(true, expectedSwitchSeq, expectedSID, effort)
+}
+
+func (a *App) setEffortImpl(checkScope bool, expectedSwitchSeq uint64, expectedSID, effort string) {
+	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 {
+		a.mu.Unlock()
 		return
 	}
-	sid := a.Active.Get().ID
+	if checkScope && a.profileSwitchSeq != expectedSwitchSeq {
+		a.mu.Unlock()
+		return
+	}
+	c := a.client
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	if checkScope && sid != expectedSID {
+		a.mu.Unlock()
+		return
+	}
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
+	a.mu.Unlock()
+	if c == nil {
+		a.Notify("error", "Effort", "Not connected to server.")
+		return
+	}
+	trimmed := strings.TrimSpace(effort)
 	go func() {
-		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
-		defer cancel()
-		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).SetEffort(ctx, &agentv1.SetEffortRequest{
-			SessionId: sid,
-			Effort:    effort,
-		}); err != nil {
-			a.Notify("error", "Effort", ErrorMessage(err))
+		if !a.checkSessionProfileScope(startProfileSeq, startRollbackSeq, sid) {
 			return
 		}
-		a.refreshChatInfo(sid)
+		ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+		defer cancel()
+		if sid == "" {
+			cfgSvc := configv1connect.NewConfigServiceClient(c.Conn())
+			encoded := icebath.ResetValue
+			if trimmed != "" {
+				var err error
+				encoded, err = icebath.EncodeValue(trimmed)
+				if err != nil {
+					if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+						a.Notify("error", "Effort", CleanCLIGuidance(ErrorMessage(err)))
+					}
+					return
+				}
+			}
+			res, err := cfgSvc.Set(ctx, &configv1.SetRequest{
+				Key:     "agent.reasoning_effort",
+				Value:   encoded,
+				Profile: profile,
+			})
+			if err != nil {
+				if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+					a.Notify("error", "Effort", CleanCLIGuidance(ErrorMessage(err)))
+				}
+				return
+			}
+			if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				return
+			}
+			if note := CleanCLIGuidance(res.GetNote()); note != "" {
+				a.Notify("info", "Effort", note)
+			}
+			a.refreshChatInfo("")
+			return
+		}
+		if _, err := agentv1connect.NewAgentServiceClient(c.Conn()).SetEffort(ctx, &agentv1.SetEffortRequest{
+			SessionId: sid,
+			Effort:    trimmed,
+			Clear:     trimmed == "",
+			Profile:   profile,
+		}); err != nil {
+			if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				a.Notify("error", "Effort", CleanCLIGuidance(ErrorMessage(err)))
+			}
+			return
+		}
+		if a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			a.refreshChatInfo(sid)
+		}
 	}()
+}
+
+// resetAndSyncProfileSwitch atomically guards, tears down active streams/voice/wake/widgets,
+// clears per-profile stores, and publishes the new Link reach under a single a.mu reservation.
+func (a *App) resetAndSyncProfileSwitch(r icebath.Reach, guarded bool, expectedSwitchSeq uint64, deferEv *icebath.Event) (uint64, bool) {
+	a.mu.Lock()
+	if guarded {
+		if a.profileSwitchSeq != expectedSwitchSeq {
+			a.mu.Unlock()
+			return 0, false
+		}
+		if a.profileSwitching > 0 {
+			if deferEv != nil {
+				a.switchDeferred.recordEvent(*deferEv)
+			}
+			a.mu.Unlock()
+			return 0, false
+		}
+		if r.Profile != "" {
+			delete(a.skipSwitchProfiles, r.Profile)
+		}
+	}
+	voiceConv := a.voiceConv
+	voiceCancel := a.voiceCancel
+	a.voiceConv = nil
+	a.voiceCancel = nil
+	a.voiceSeq++
+	voiceStopSeq := a.voiceSeq
+
+	wakeCancel := a.wakeInstallCancel
+	a.wakeInstallCancel = nil
+	a.wakeInstallSeq++
+	wakeStopSeq := a.wakeInstallSeq
+
+	var oldWidgets []*ActiveWidget
+	if len(a.widgets) > 0 {
+		oldWidgets = make([]*ActiveWidget, 0, len(a.widgets))
+		for k, w := range a.widgets {
+			oldWidgets = append(oldWidgets, w)
+			delete(a.widgets, k)
+		}
+	}
+
+	if a.sessionStop != nil {
+		a.sessionStop()
+		a.sessionStop = nil
+	}
+	a.sessionCtx = nil
+	a.sessionFol = nil
+	if a.codeStop != nil {
+		a.codeStop()
+		a.codeStop = nil
+	}
+	a.codeSeq++
+	a.codeSess = ""
+	hadCodes := len(a.codeAsks) > 0
+	if hadCodes {
+		clear(a.codeAsks)
+	}
+	if a.sudoStop != nil {
+		a.sudoStop()
+		a.sudoStop = nil
+	}
+	a.sudoSeq++
+	hadSudo := len(a.sudoAsks) > 0
+	if hadSudo {
+		clear(a.sudoAsks)
+	}
+	if a.mcpStop != nil {
+		a.mcpStop()
+		a.mcpStop = nil
+	}
+	a.mcpSeq++
+	hadMCP := len(a.mcpOps) > 0
+	if hadMCP {
+		clear(a.mcpOps)
+	}
+	if a.secretStop != nil {
+		a.secretStop()
+		a.secretStop = nil
+	}
+	a.secretSeq++
+	hadSecrets := len(a.secretAsks) > 0
+	if hadSecrets {
+		clear(a.secretAsks)
+	}
+	if a.widgetsStop != nil {
+		a.widgetsStop()
+		a.widgetsStop = nil
+	}
+
+	a.profileSwitchSeq++
+	profSwitchSeq := a.profileSwitchSeq
+	if r.Profile != "" {
+		a.profile = r.Profile
+	}
+	a.linkRev++
+	rev := a.linkRev
+	prevCatCancel := a.cancelLocalCatalogLocked()
+	a.linkUpdateSeq++
+	useq := a.linkUpdateSeq
+
+	a.sessionGen++
+	gen := a.sessionGen
+	a.entriesRev++
+	erev := a.entriesRev
+	a.sessionRev++
+	srev := a.sessionRev
+	a.newSessRev++
+	nrev := a.newSessRev
+	a.manualSwitchSeq++
+	mseq := a.manualSwitchSeq
+	a.processesSeq++
+	pseq := a.processesSeq
+	a.slashSeq++
+	sseq := a.slashSeq
+	a.widgetsCatalogSeq++
+	wseq := a.widgetsCatalogSeq
+	a.sessionsSeq++
+	a.chatInfoSeq++
+	a.lastSlashDir = ""
+	a.hadProgress = false
+	a.cachedRisks = nil
+	a.cachedRisksGen = 0
+	a.lastResizeSID = ""
+	a.storedSess = nil
+	for id, ls := range a.liveSess {
+		if r.Profile == "" || ls == nil || ls.GetProfile() != r.Profile {
+			delete(a.liveSess, id)
+		}
+	}
+	a.mu.Unlock()
+
+	a.setVoiceState(voiceStopSeq, VoiceState{seq: voiceStopSeq})
+	if voiceConv != nil {
+		go func() {
+			_ = voiceConv.Close()
+			if voiceCancel != nil {
+				voiceCancel()
+			}
+		}()
+	} else if voiceCancel != nil {
+		voiceCancel()
+	}
+	if wakeCancel != nil {
+		wakeCancel()
+	}
+	a.setWakeInstall(wakeStopSeq, WakeInstallState{})
+	if len(oldWidgets) > 0 {
+		for _, w := range oldWidgets {
+			if w.Cancel != nil {
+				w.Cancel()
+			}
+			if w.Run != nil {
+				w.Run.Close()
+			}
+		}
+		a.publishOpenWidgets()
+	}
+	if prevCatCancel != nil {
+		prevCatCancel()
+	}
+
+	if hadCodes || hadSecrets || hadSudo || hadMCP {
+		a.publishAsks()
+	}
+	a.publishSessions()
+	a.Processes.Update(func(cur []*terminalv1.Process) []*terminalv1.Process {
+		a.mu.Lock()
+		current := a.processesSeq == pseq && a.linkRev == rev
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return nil
+	})
+	a.SlashCmds.Update(func(cur []*slashv1.Command) []*slashv1.Command {
+		a.mu.Lock()
+		current := a.slashSeq == sseq && a.linkRev == rev
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return nil
+	})
+	a.Widgets.Update(func(cur []*extensionsv1.Widget) []*extensionsv1.Widget {
+		a.mu.Lock()
+		current := a.widgetsCatalogSeq == wseq && a.linkRev == rev
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return nil
+	})
+	a.Active.Update(func(cur SessionView) SessionView {
+		if cur.sessionGen >= gen {
+			return cur
+		}
+		return SessionView{
+			Revision:        srev,
+			EntriesRev:      erev,
+			SubagentRev:     cur.SubagentRev,
+			NewSessionRev:   nrev,
+			ManualSwitchSeq: mseq,
+			sessionGen:      gen,
+		}
+	})
+	a.LocalCatalog.Update(func(prev LocalCatalogState) LocalCatalogState {
+		a.mu.Lock()
+		stale := prev.LinkRev != a.linkRev
+		a.mu.Unlock()
+		if !stale {
+			return prev
+		}
+		return LocalCatalogState{}
+	})
+	a.Link.Update(func(cur Link) Link {
+		if cur.updateSeq > useq {
+			return cur
+		}
+		cur.Phase = PhaseConnected
+		cur.Error = ""
+		cur.Server = r.Server
+		cur.Local = r.Local
+		cur.Profile = r.Profile
+		cur.Fell = r.Fell
+		cur.FellReason = r.Why
+		cur.Answers = r.Answers
+		cur.Revision = rev
+		cur.ProfileSwitchSeq = profSwitchSeq
+		cur.updateSeq = useq
+		return cur
+	})
+	return profSwitchSeq, true
 }
 
 // SwitchProfile switches the window's active profile via the root icebath SDK.
 func (a *App) SwitchProfile(profile string) {
-	c := a.Client()
-	if c == nil || profile == "" {
+	if profile == "" {
+		return
+	}
+	if a.Client() == nil {
+		a.Notify("error", "Profile", "Not connected to server.")
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
-		defer cancel()
-		if err := c.Switch(ctx, profile); err != nil {
-			a.Notify("error", "Profile", ErrorMessage(err))
+		a.switchMu.Lock()
+		defer a.switchMu.Unlock()
+
+		c := a.Client()
+		if c == nil {
+			a.Notify("error", "Profile", "Not connected to server.")
 			return
 		}
-		a.StopVoice()
-		a.CancelWakeInstall()
-		a.OpenSession("")
+		ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+		defer cancel()
+		a.mu.Lock()
+		a.profileSwitching++
+		a.switchDeferred = deferredSwitchEvents{}
+		a.mu.Unlock()
+
+		err := c.Switch(ctx, profile)
+
+		if err != nil {
+			// Keep profileSwitching active across any deferred fallback cleanup and syncReach
+			// so a concurrent EventJoined cannot publish the fallback profile before ProfileSwitchSeq bumps.
+			a.mu.Lock()
+			baseProfile := a.profile
+			a.mu.Unlock()
+
+			needRefresh := false
+			ranFallback := false
+			lastResetProfile := ""
+			sawAnyJoin := false
+			synced := false
+			var rollbackSeq uint64
+			var committedSeq uint64
+			var lastSynced icebath.Reach
+			var notices []string
+
+			for {
+				live := c.Reach()
+				a.mu.Lock()
+				def := a.switchDeferred
+				a.switchDeferred = deferredSwitchEvents{}
+				nonProfileMoved := synced && (live.Server != lastSynced.Server || live.Local != lastSynced.Local)
+				nonProfileChanged := synced && (nonProfileMoved || live.Fell != lastSynced.Fell || live.Why != lastSynced.Why || live.Answers != lastSynced.Answers)
+				hasWork := def.hasAny() || nonProfileChanged
+				if !hasWork {
+					a.profileSwitching--
+					committedSeq = a.profileSwitchSeq
+					var unpinnedCatCancel context.CancelFunc
+					var unpinnedCatSeq, unpinnedCatLinkRev uint64
+					var unpinnedCatProfile string
+					var unpinnedCatLoading bool
+					if a.profileSwitching == 0 {
+						a.switchRollbackSeq++
+						rollbackSeq = a.switchRollbackSeq
+						a.lastResizeSID = ""
+						if !ranFallback && a.localCat.reqProfile == "" && a.localCat.cancel != nil {
+							unpinnedCatProfile = a.localCat.profile
+							unpinnedCatLinkRev = a.localCat.linkRev
+							unpinnedCatLoading = a.localCat.loading
+							unpinnedCatCancel = a.cancelLocalCatalogLocked()
+							unpinnedCatSeq = a.localCat.seq
+						}
+					}
+					a.mu.Unlock()
+					if unpinnedCatCancel != nil {
+						unpinnedCatCancel()
+						if unpinnedCatLoading {
+							a.LocalCatalog.Update(func(prev LocalCatalogState) LocalCatalogState {
+								a.mu.Lock()
+								same := a.localCat.seq == unpinnedCatSeq && a.linkRev == unpinnedCatLinkRev
+								a.mu.Unlock()
+								if !same || !prev.Loading || prev.Profile != unpinnedCatProfile || prev.LinkRev != unpinnedCatLinkRev {
+									return prev
+								}
+								prev.Loading = false
+								return prev
+							})
+						}
+					}
+					if rollbackSeq != 0 {
+						a.Link.Update(func(cur Link) Link {
+							if cur.SwitchRollbackSeq < rollbackSeq {
+								cur.SwitchRollbackSeq = rollbackSeq
+							}
+							return cur
+						})
+					}
+					break
+				}
+				a.mu.Unlock()
+
+				if def.needFollowers {
+					needRefresh = true
+				}
+				if def.hasAnyJoin() {
+					sawAnyJoin = true
+				}
+				staleProfile := def.profileEvProf != "" && live.Profile != "" && def.profileEvProf != live.Profile
+
+				if def.profileSeen && !staleProfile {
+					if def.profileFallback && (live.Profile == "" || live.Profile != lastResetProfile) {
+						a.resetAndSyncProfileSwitch(live, false, 0, nil)
+						ranFallback = true
+						lastResetProfile = live.Profile
+					} else {
+						a.syncReach(live, true)
+					}
+					lastSynced = live
+					if live.Profile != "" {
+						baseProfile = live.Profile
+					}
+					synced = true
+					needRefresh = true
+					if def.profileText != "" {
+						notices = append(notices, def.profileText)
+					}
+					if def.reachNotice != "" && (def.reachNoticeProf == "" || live.Profile == "" || def.reachNoticeProf == live.Profile) {
+						notices = append(notices, def.reachNotice)
+					}
+				} else if def.hasAnyJoin() || nonProfileMoved {
+					snap := live
+					if baseProfile != "" && snap.Profile != baseProfile {
+						snap.Profile = baseProfile
+					}
+					if !ranFallback || !synced || nonProfileMoved {
+						a.mu.Lock()
+						a.lastResizeSID = ""
+						a.mu.Unlock()
+						a.syncReach(snap, true)
+						lastSynced = snap
+						if snap.Profile != "" {
+							baseProfile = snap.Profile
+						}
+						synced = true
+						needRefresh = true
+					} else if nonProfileChanged || def.fellOrAnswers {
+						a.syncReach(snap, false)
+						lastSynced = snap
+						if snap.Profile != "" {
+							baseProfile = snap.Profile
+						}
+					}
+					if def.reachNotice != "" && (def.reachNoticeProf == "" || snap.Profile == "" || def.reachNoticeProf == snap.Profile) {
+						notices = append(notices, def.reachNotice)
+					}
+				} else if def.fellOrAnswers || def.profileSeen || nonProfileChanged {
+					snap := live
+					if baseProfile != "" && snap.Profile != baseProfile {
+						snap.Profile = baseProfile
+					}
+					a.syncReach(snap, false)
+					lastSynced = snap
+					if snap.Profile != "" {
+						baseProfile = snap.Profile
+					}
+					synced = true
+					if def.reachNotice != "" && (def.reachNoticeProf == "" || snap.Profile == "" || def.reachNoticeProf == snap.Profile) {
+						notices = append(notices, def.reachNotice)
+					}
+				}
+			}
+
+			if sawAnyJoin {
+				a.mu.Lock()
+				a.lastResizeSID = ""
+				a.mu.Unlock()
+			}
+			for _, msg := range notices {
+				a.Notify("info", "Connection", CleanCLIGuidance(msg))
+			}
+			if needRefresh {
+				go a.refreshMetadata()
+				chatInfoSID := a.Active.Get().ID
+				if ranFallback {
+					chatInfoSID = ""
+				}
+				go a.refreshChatInfo(chatInfoSID)
+				go a.refreshSessions()
+				go a.refreshProcesses()
+				a.startSudoAsksForSeq(c, true, committedSeq)
+				a.startMCPConnectionsForSeq(c, true, committedSeq)
+				a.startSkillSecretsForSeq(c, true, committedSeq)
+				a.startWidgetsForSeq(c, true, committedSeq)
+			} else if !ranFallback && rollbackSeq != 0 {
+				go a.refreshMetadata()
+				go a.refreshChatInfo(a.Active.Get().ID)
+				go a.refreshSessions()
+				go a.refreshProcesses()
+			}
+			a.Notify("error", "Profile", CleanCLIGuidance(ErrorMessage(err)))
+			return
+		}
+
+		// Keep profileSwitching active across cleanup, syncReach, and any secondary fallback
+		// so a concurrent EventJoined/EventFell cannot publish a new profile before ProfileSwitchSeq bumps.
+		live := c.Reach()
+		preMoved := (live.Local || live.Server == "") && live.Profile != "" && live.Profile != profile
+		a.resetAndSyncProfileSwitch(live, false, 0, nil)
+		lastSynced := live
+		lastResetProfile := live.Profile
+		origSkipProf := live.Profile
+		if origSkipProf == "" {
+			origSkipProf = profile
+		}
+		matchedSwitchJoin := false
+		sawProfileEvent := false
+		var committedSeq uint64
+		var notices []string
+
+		for {
+			after := c.Reach()
+			a.mu.Lock()
+			def := a.switchDeferred
+			a.switchDeferred = deferredSwitchEvents{}
+			if def.profileSeen {
+				sawProfileEvent = true
+			}
+			if def.hasJoinFor(origSkipProf, profile) || (origSkipProf == "" && def.joinedBlank > 0) {
+				matchedSwitchJoin = true
+			}
+			nonProfileMoved := after.Server != lastSynced.Server || after.Local != lastSynced.Local
+			nonProfileChanged := nonProfileMoved || after.Fell != lastSynced.Fell || after.Why != lastSynced.Why || after.Answers != lastSynced.Answers
+			hasChanges := def.profileSeen || def.fellOrAnswers || nonProfileChanged
+			if !hasChanges {
+				profileMoved := lastSynced.Profile != "" && origSkipProf != "" && lastSynced.Profile != origSkipProf
+				if !matchedSwitchJoin && !profileMoved && !preMoved && !sawProfileEvent {
+					if origSkipProf != "" {
+						if a.skipSwitchProfiles == nil {
+							a.skipSwitchProfiles = make(map[string]int)
+						}
+						a.skipSwitchProfiles[origSkipProf]++
+					} else {
+						a.skipSwitchJoins++
+					}
+				}
+				a.profileSwitching--
+				committedSeq = a.profileSwitchSeq
+				var rollbackSeq uint64
+				if a.profileSwitching == 0 {
+					a.switchRollbackSeq++
+					rollbackSeq = a.switchRollbackSeq
+					a.lastResizeSID = ""
+				}
+				a.mu.Unlock()
+				if rollbackSeq != 0 {
+					a.Link.Update(func(cur Link) Link {
+						if cur.SwitchRollbackSeq < rollbackSeq {
+							cur.SwitchRollbackSeq = rollbackSeq
+						}
+						return cur
+					})
+				}
+				break
+			}
+			a.mu.Unlock()
+
+			afterProfileMatch := def.profileEvProf == "" || after.Profile == "" || def.profileEvProf == after.Profile
+			if def.profileSeen && afterProfileMatch {
+				if def.profileFallback && after.Profile != "" && after.Profile != lastResetProfile {
+					a.resetAndSyncProfileSwitch(after, false, 0, nil)
+					lastResetProfile = after.Profile
+					lastSynced = after
+				} else if after.Profile != lastSynced.Profile || nonProfileMoved {
+					a.mu.Lock()
+					a.lastResizeSID = ""
+					a.mu.Unlock()
+					a.syncReach(after, true)
+					lastSynced = after
+				} else if def.fellOrAnswers || nonProfileChanged {
+					a.syncReach(after, false)
+					lastSynced = after
+				}
+				if def.profileText != "" {
+					notices = append(notices, def.profileText)
+				}
+				if def.reachNotice != "" && (def.reachNoticeProf == "" || after.Profile == "" || def.reachNoticeProf == after.Profile) {
+					notices = append(notices, def.reachNotice)
+				}
+			} else if nonProfileMoved {
+				snap := after
+				if snap.Profile != lastSynced.Profile {
+					snap.Profile = lastSynced.Profile
+				}
+				a.mu.Lock()
+				a.lastResizeSID = ""
+				a.mu.Unlock()
+				a.syncReach(snap, true)
+				lastSynced = snap
+				if def.reachNotice != "" && (def.reachNoticeProf == "" || snap.Profile == "" || def.reachNoticeProf == snap.Profile) {
+					notices = append(notices, def.reachNotice)
+				}
+			} else if def.fellOrAnswers || nonProfileChanged {
+				snap := after
+				if snap.Profile != lastSynced.Profile {
+					snap.Profile = lastSynced.Profile
+				}
+				a.syncReach(snap, false)
+				lastSynced = snap
+				if def.reachNotice != "" && (def.reachNoticeProf == "" || snap.Profile == "" || def.reachNoticeProf == snap.Profile) {
+					notices = append(notices, def.reachNotice)
+				}
+			}
+		}
+
+		actual := cmp.Or(lastSynced.Profile, profile)
+		if actual == profile || len(notices) == 0 {
+			a.Notify("success", "Profile", "Switched to "+actual+".")
+		}
+		for _, msg := range notices {
+			a.Notify("info", "Connection", CleanCLIGuidance(msg))
+		}
+		go a.refreshMetadata()
+		go a.refreshChatInfo("")
+		go a.refreshProcesses()
+		a.startSudoAsksForSeq(c, true, committedSeq)
+		a.startMCPConnectionsForSeq(c, true, committedSeq)
+		a.startSkillSecretsForSeq(c, true, committedSeq)
+		a.startWidgetsForSeq(c, true, committedSeq)
 		a.refreshSessions()
-		a.Notify("success", "Profile", "Switched to "+profile+".")
 	}()
 }
 
@@ -2085,16 +4132,31 @@ func (a *App) setWakeInstall(seq uint64, next WakeInstallState) {
 func (a *App) StartWakeInstall(engine string, onDone func()) {
 	a.mu.Lock()
 	c := a.client
-	if c == nil || a.ctx.Err() != nil || a.wakeInstallCancel != nil {
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || a.wakeInstallCancel != nil {
 		a.mu.Unlock()
+		return
+	}
+	if c == nil {
+		a.mu.Unlock()
+		a.Notify("error", cmp.Or(CleanText(engine), "Wake Word"), "Not connected to server.")
 		return
 	}
 	wctx, wcancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	a.wakeInstallSeq++
 	seq := a.wakeInstallSeq
 	a.wakeInstallCancel = wcancel
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
 	a.mu.Unlock()
 
+	if profile == "" {
+		profile = a.Link.Get().Profile
+	}
 	label := cmp.Or(CleanText(engine), "wake-word engine")
 	title := cmp.Or(CleanText(engine), "Wake Word")
 	a.setWakeInstall(seq, WakeInstallState{
@@ -2102,9 +4164,6 @@ func (a *App) StartWakeInstall(engine string, onDone func()) {
 		Engine: engine,
 		Step:   "Installing " + label + "...",
 	})
-
-	profile := a.Link.Get().Profile
-	sid := a.Active.Get().ID
 
 	go func() {
 		clearActive := func() bool {
@@ -2123,6 +4182,10 @@ func (a *App) StartWakeInstall(engine string, onDone func()) {
 			}
 			return current
 		}
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			clearActive()
+			return
+		}
 
 		sSvc := speechv1connect.NewSpeechServiceClient(c.Conn())
 		stream, err := sSvc.InstallEngine(wctx, &speechv1.InstallEngineRequest{
@@ -2134,11 +4197,14 @@ func (a *App) StartWakeInstall(engine string, onDone func()) {
 		if err != nil {
 			wErr := wctx.Err()
 			current := clearActive()
-			canceled := errors.Is(err, context.Canceled) || connect.CodeOf(err) == connect.CodeCanceled || errors.Is(wErr, context.Canceled)
-			if current && a.ctx.Err() == nil && !canceled {
-				a.Notify("error", title, ErrorMessage(err))
+			if !current || !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+				return
 			}
-			if current && onDone != nil {
+			canceled := errors.Is(err, context.Canceled) || connect.CodeOf(err) == connect.CodeCanceled || errors.Is(wErr, context.Canceled)
+			if !canceled {
+				a.Notify("error", title, cleanWakeInstallError(ErrorMessage(err)))
+			}
+			if onDone != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 				onDone()
 			}
 			return
@@ -2186,26 +4252,170 @@ func (a *App) StartWakeInstall(engine string, onDone func()) {
 
 		wErr := wctx.Err()
 		current := clearActive()
-		if !current || a.ctx.Err() != nil {
+		if !current || !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			return
 		}
 
 		if declinedBy != "" && !gotDone {
 			a.Notify("warning", title, "Install declined: "+declinedBy)
 		} else if errMsg != "" {
-			a.Notify("error", title, errMsg)
+			a.Notify("error", title, cleanWakeInstallError(errMsg))
 		} else if streamErr != nil {
 			canceled := errors.Is(streamErr, context.Canceled) || connect.CodeOf(streamErr) == connect.CodeCanceled || errors.Is(wErr, context.Canceled)
 			if !canceled {
-				a.Notify("error", title, ErrorMessage(streamErr))
+				a.Notify("error", title, cleanWakeInstallError(ErrorMessage(streamErr)))
 			}
 		} else if gotDone {
 			a.Notify("success", title, "Installed "+label+".")
 		}
-		if onDone != nil {
+		if onDone != nil && a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			onDone()
 		}
 	}()
+}
+
+func cleanWakeInstallError(raw string) string {
+	return CleanCLIGuidance(raw)
+}
+
+// CleanCLIGuidance rewrites raw CLI slash command hints emitted in backend errors and notices
+// into TUI-native view names while leaving URLs and POSIX paths intact.
+func CleanCLIGuidance(raw string) string {
+	s := strings.TrimSpace(CleanText(raw))
+	if s == "" || !strings.Contains(s, "/") {
+		return s
+	}
+	type cliTarget struct {
+		view    string
+		subcmds []string
+	}
+	targets := map[string]cliTarget{
+		"programs":  {view: "System -> Programs", subcmds: []string{"install", "check", "update", "pin", "unpin", "remove", "reset", "lists", "list", "verify", "status"}},
+		"wake":      {view: "Voice", subcmds: []string{"provider", "key", "phrase", "install", "on", "off", "status", "set", "test"}},
+		"setup":     {view: "Setup", subcmds: []string{"start", "finish", "again", "resume", "rerun", "model", "skip", "unskip", "blank", "status", "reset", "continue", "modes", "next", "test", "reviewed"}},
+		"settings":  {view: "Settings", subcmds: []string{"files", "show", "set", "reset", "list"}},
+		"providers": {view: "Providers", subcmds: []string{"add", "connect", "list", "status", "login", "logout"}},
+		"provider":  {view: "Providers", subcmds: []string{"add", "connect", "list", "status", "login", "logout"}},
+		"llamacpp":  {view: "Local Models", subcmds: []string{"catalog", "refresh", "install", "status", "list", "download", "pull", "remove", "serve", "start", "stop"}},
+		"local":     {view: "Local Models", subcmds: []string{"catalog", "refresh", "install", "status", "list", "download", "pull", "remove"}},
+		"model":     {view: "Model picker", subcmds: []string{"list", "set", "reset", "status", "show", "switch", "default", "clear", "pick", "choose"}},
+	}
+	stopWords := []string{
+		"or", "and", "to", "for", "in", "on", "at", "by", "as", "if", "of",
+		"from", "with", "when", "then", "so", "that", "which", "where", "is",
+		"are", "was", "be", "can", "may", "will", "should", "before", "after",
+		"but", "not", "into", "onto", "about", "here", "there", "instead",
+	}
+	isBoundaryBefore := func(b byte) bool {
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '(' || b == '[' || b == '"' || b == '\'' || b == '`'
+	}
+	isBoundaryAfter := func(b byte) bool {
+		return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' || b == ')' || b == ']' || b == '"' || b == '\'' || b == '`'
+	}
+	readTok := func(str string, pos int) (tok string, nextPos int, hitPunct bool, ok bool) {
+		for pos < len(str) && (str[pos] == ' ' || str[pos] == '\t') {
+			pos++
+		}
+		if pos >= len(str) || str[pos] == '\n' || str[pos] == '\r' {
+			return "", pos, true, false
+		}
+		start := pos
+		if str[pos] == '<' {
+			end := strings.IndexByte(str[pos:], '>')
+			if end > 0 {
+				pos += end + 1
+				tok = str[start:pos]
+				hitPunct = pos < len(str) && (str[pos] == '.' || str[pos] == ',' || str[pos] == ';' || str[pos] == ':' || str[pos] == '!' || str[pos] == '?' || str[pos] == ')' || str[pos] == '`')
+				return tok, pos, hitPunct, true
+			}
+		}
+		for pos < len(str) && !isBoundaryAfter(str[pos]) {
+			pos++
+		}
+		if pos == start {
+			return "", pos, true, false
+		}
+		tok = str[start:pos]
+		hitPunct = pos < len(str) && (str[pos] == '.' || str[pos] == ',' || str[pos] == ';' || str[pos] == ':' || str[pos] == '!' || str[pos] == '?' || str[pos] == ')' || str[pos] == '`')
+		return tok, pos, hitPunct, true
+	}
+
+	for scanFrom := 0; scanFrom < len(s); {
+		rel := strings.IndexByte(s[scanFrom:], '/')
+		if rel < 0 {
+			break
+		}
+		i := scanFrom + rel
+		if i > 0 && !isBoundaryBefore(s[i-1]) {
+			scanFrom = i + 1
+			continue
+		}
+		cmdEnd := i + 1
+		for cmdEnd < len(s) && ((s[cmdEnd] >= 'a' && s[cmdEnd] <= 'z') || (s[cmdEnd] >= 'A' && s[cmdEnd] <= 'Z')) {
+			cmdEnd++
+		}
+		if cmdEnd == i+1 || (cmdEnd < len(s) && !isBoundaryAfter(s[cmdEnd])) {
+			scanFrom = cmdEnd
+			continue
+		}
+		cmd := strings.ToLower(s[i+1 : cmdEnd])
+		target, ok := targets[cmd]
+		if !ok {
+			scanFrom = cmdEnd
+			continue
+		}
+
+		start := i
+		end := cmdEnd
+		hasBacktick := start > 0 && s[start-1] == '`'
+		if hasBacktick {
+			start--
+		}
+		if end >= len(s) || (s[end] == ' ' || s[end] == '\t') {
+			if tok, np, hp, tokOK := readTok(s, end); tokOK {
+				if slices.Contains(target.subcmds, strings.ToLower(tok)) {
+					end = np
+					if !hp && (end >= len(s) || s[end] == ' ' || s[end] == '\t') {
+						if arg, np2, _, argOK := readTok(s, end); argOK {
+							if strings.HasPrefix(arg, "<") || !slices.Contains(stopWords, strings.ToLower(arg)) {
+								end = np2
+							}
+						}
+					}
+				}
+			}
+		}
+		if hasBacktick {
+			if relClose := strings.IndexByte(s[end:], '`'); relClose >= 0 {
+				tail := s[end : end+relClose]
+				if !strings.ContainsAny(tail, "\n\r") {
+					end = end + relClose + 1
+				}
+			}
+		}
+
+		repl := target.view
+		prefix := s[:start]
+		lowerPrefix := strings.ToLower(prefix)
+		switch {
+		case strings.HasSuffix(lowerPrefix, ", as in "):
+			start -= len(", as in ")
+			repl = " in " + target.view
+		case strings.HasSuffix(lowerPrefix, " as in "):
+			start -= len(" as in ")
+			repl = " in " + target.view
+		case strings.HasSuffix(lowerPrefix, " with "):
+			start -= len(" with ")
+			repl = " in " + target.view
+		case strings.HasSuffix(lowerPrefix, " via "):
+			start -= len(" via ")
+			repl = " in " + target.view
+		}
+
+		s = s[:start] + repl + s[end:]
+		scanFrom = start + len(repl)
+	}
+	return s
 }
 
 // CancelWakeInstall cancels any in-flight wake-word engine install and clears WakeInstall state.
@@ -2222,7 +4432,7 @@ func (a *App) CancelWakeInstall() {
 	a.setWakeInstall(stopSeq, WakeInstallState{})
 }
 
-// StopVoice immediately releases and closes any active or starting push-to-talk voice conversation.
+// StopVoice immediately closes any active or starting push-to-talk voice conversation.
 func (a *App) StopVoice() {
 	a.mu.Lock()
 	conv := a.voiceConv
@@ -2235,7 +4445,6 @@ func (a *App) StopVoice() {
 	a.setVoiceState(stopSeq, VoiceState{seq: stopSeq})
 	if conv != nil {
 		go func() {
-			_ = conv.Release()
 			_ = conv.Close()
 			if cancel != nil {
 				cancel()
@@ -2246,9 +4455,23 @@ func (a *App) StopVoice() {
 	}
 }
 
-// ToggleVoice starts, releases, re-presses, or stops a push-to-talk voice turn using the root icebath SDK.
+// ToggleVoice starts, releases, re-presses, hushes, resumes, or stops a push-to-talk voice turn using the root icebath SDK.
 func (a *App) ToggleVoice() {
+	a.toggleVoiceImpl(false, 0, false)
+}
+
+// ToggleVoiceFor controls voice only while expectedSwitchSeq is current and not mid-profile-switch.
+// When expectActive is true and voice has already ended, it returns without starting a new recording.
+func (a *App) ToggleVoiceFor(expectedSwitchSeq uint64, expectActive bool) {
+	a.toggleVoiceImpl(true, expectedSwitchSeq, expectActive)
+}
+
+func (a *App) toggleVoiceImpl(checkSeq bool, expectedSwitchSeq uint64, expectActive bool) {
 	a.mu.Lock()
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || (checkSeq && a.profileSwitchSeq != expectedSwitchSeq) {
+		a.mu.Unlock()
+		return
+	}
 	if a.voiceConv != nil {
 		conv := a.voiceConv
 		seq := a.voiceSeq
@@ -2268,7 +4491,7 @@ func (a *App) ToggleVoice() {
 					a.Notify("error", "Voice", ErrorMessage(err))
 				}
 			}()
-		case "Idle":
+		case "Idle", "Waiting for wake word":
 			a.Voice.Update(func(cur VoiceState) VoiceState {
 				if cur.seq != seq || !cur.Active {
 					return cur
@@ -2282,6 +4505,33 @@ func (a *App) ToggleVoice() {
 					a.Notify("error", "Voice", ErrorMessage(err))
 				}
 			}()
+		case "Speaking", "Thinking":
+			a.Voice.Update(func(cur VoiceState) VoiceState {
+				if cur.seq != seq || !cur.Active {
+					return cur
+				}
+				cur.Stage = "Idle"
+				cur.Partial = ""
+				return cur
+			})
+			go func() {
+				if err := conv.Hush(); err != nil && !errors.Is(err, icebath.ErrVoiceEnded) {
+					a.Notify("error", "Voice", ErrorMessage(err))
+				}
+			}()
+		case "Paused":
+			a.Voice.Update(func(cur VoiceState) VoiceState {
+				if cur.seq != seq || !cur.Active {
+					return cur
+				}
+				cur.Stage = "Idle"
+				return cur
+			})
+			go func() {
+				if err := conv.Resume(); err != nil && !errors.Is(err, icebath.ErrVoiceEnded) {
+					a.Notify("error", "Voice", ErrorMessage(err))
+				}
+			}()
 		default:
 			a.StopVoice()
 		}
@@ -2292,40 +4542,36 @@ func (a *App) ToggleVoice() {
 		a.StopVoice()
 		return
 	}
-	c := a.client
-	if c == nil || a.ctx.Err() != nil {
+	if expectActive {
 		a.mu.Unlock()
+		return
+	}
+	c := a.client
+	if c == nil {
+		a.mu.Unlock()
+		a.Notify("error", "Voice", "Not connected to server.")
 		return
 	}
 	vctx, vcancel := context.WithCancel(a.ctx)
 	a.voiceSeq++
 	seq := a.voiceSeq
 	a.voiceCancel = vcancel
+	sid := ""
+	if a.sessionFol != nil {
+		sid = a.sessionFol.Session()
+	}
+	startSwitchSeq := a.manualSwitchSeq
+	startNewRev := a.newSessRev
+	startLinkRev := a.linkRev
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
 	a.mu.Unlock()
 
-	sid := a.Active.Get().ID
 	a.setVoiceState(seq, VoiceState{Active: true, Stage: "Starting", seq: seq})
 	go func() {
-		mic, spk := a.voiceAudioDevices(vctx, c)
-		if vctx.Err() != nil {
-			a.mu.Lock()
-			if a.voiceSeq == seq {
-				a.voiceCancel = nil
-				a.voiceConv = nil
-				a.voiceSeq++
-			}
-			a.mu.Unlock()
-			return
-		}
-		conv, err := c.PushToTalk(vctx, icebath.VoiceOptions{
-			Session:    sid,
-			Microphone: mic,
-			Speaker:    spk,
-			Events: func(ev *speechv1.DuplexEvent) {
-				a.onVoiceEvent(seq, ev)
-			},
-		})
-		if err != nil {
+		mic, spk := a.voiceAudioDevices(vctx, c, profile)
+		if vctx.Err() != nil || !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
 			vcancel()
 			a.mu.Lock()
 			current := a.voiceSeq == seq
@@ -2337,7 +4583,39 @@ func (a *App) ToggleVoice() {
 				endSeq = a.voiceSeq
 			}
 			a.mu.Unlock()
+			if current {
+				a.setVoiceState(endSeq, VoiceState{seq: endSeq})
+			}
+			return
+		}
+		conv, err := c.PushToTalk(vctx, icebath.VoiceOptions{
+			Profile:    profile,
+			Session:    sid,
+			Microphone: mic,
+			Speaker:    spk,
+			Events: func(ev *speechv1.DuplexEvent) {
+				a.onVoiceEvent(seq, startSwitchSeq, startNewRev, startLinkRev, startRollbackSeq, ev)
+			},
+		})
+		if err != nil {
+			vcancel()
+			a.mu.Lock()
+			current := a.voiceSeq == seq
+			stable := a.ctx.Err() == nil && a.profileSwitching == 0 &&
+				a.profileSwitchSeq == startProfileSeq && a.switchRollbackSeq == startRollbackSeq
+			var endSeq uint64
+			if current {
+				a.voiceCancel = nil
+				a.voiceConv = nil
+				a.voiceSeq++
+				endSeq = a.voiceSeq
+			}
+			a.mu.Unlock()
 			if !current || a.ctx.Err() != nil {
+				return
+			}
+			if !stable {
+				a.setVoiceState(endSeq, VoiceState{seq: endSeq})
 				return
 			}
 			msg := ErrorMessage(err)
@@ -2350,6 +4628,17 @@ func (a *App) ToggleVoice() {
 			a.mu.Unlock()
 			_ = conv.Close()
 			vcancel()
+			return
+		}
+		if a.profileSwitching > 0 || a.profileSwitchSeq != startProfileSeq || a.switchRollbackSeq != startRollbackSeq {
+			a.voiceCancel = nil
+			a.voiceConv = nil
+			a.voiceSeq++
+			endSeq := a.voiceSeq
+			a.mu.Unlock()
+			_ = conv.Close()
+			vcancel()
+			a.setVoiceState(endSeq, VoiceState{seq: endSeq})
 			return
 		}
 		a.voiceConv = conv
@@ -2411,12 +4700,12 @@ func (a *App) ToggleVoice() {
 	}()
 }
 
-func (a *App) voiceAudioDevices(parent context.Context, c *icebath.Client) (mic, spk string) {
+func (a *App) voiceAudioDevices(parent context.Context, c *icebath.Client, profile string) (mic, spk string) {
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
 	cfgSvc := configv1connect.NewConfigServiceClient(c.Conn())
 	readKey := func(key string) string {
-		resp, err := cfgSvc.Get(ctx, &configv1.GetRequest{Key: key})
+		resp, err := cfgSvc.Get(ctx, &configv1.GetRequest{Key: key, Profile: profile})
 		if err != nil || resp == nil {
 			return ""
 		}
@@ -2446,22 +4735,7 @@ func (a *App) voiceAudioDevices(parent context.Context, c *icebath.Client) (mic,
 }
 
 func parseConfigDevice(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
-		if u, err := strconv.Unquote(s); err == nil {
-			s = u
-		}
-	} else if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		s = strings.ReplaceAll(s[1:len(s)-1], "''", "'")
-	}
-	s = strings.TrimSpace(s)
-	if s == "" || strings.EqualFold(s, "default") || strings.EqualFold(s, "null") || s == "~" {
-		return ""
-	}
-	return s
+	return strings.TrimSpace(icebath.ValueText(raw))
 }
 
 func (a *App) setVoiceState(seq uint64, next VoiceState) {
@@ -2474,7 +4748,7 @@ func (a *App) setVoiceState(seq uint64, next VoiceState) {
 	})
 }
 
-func (a *App) onVoiceEvent(seq uint64, ev *speechv1.DuplexEvent) {
+func (a *App) onVoiceEvent(seq, startSwitchSeq, startNewRev, startLinkRev, startRollbackSeq uint64, ev *speechv1.DuplexEvent) {
 	if ev == nil {
 		return
 	}
@@ -2552,8 +4826,8 @@ func (a *App) onVoiceEvent(seq uint64, ev *speechv1.DuplexEvent) {
 		}
 	case *speechv1.DuplexEvent_Submitted:
 		a.mu.Unlock()
-		if nextID := part.Submitted.GetSessionId(); nextID != "" && a.Active.Get().ID == "" {
-			a.openSession(nextID, false, false)
+		if nextID := part.Submitted.GetSessionId(); nextID != "" {
+			a.openSessionIfUnchanged(nextID, "", startSwitchSeq, startNewRev, startLinkRev, startRollbackSeq)
 		}
 	case *speechv1.DuplexEvent_Notice:
 		a.mu.Unlock()
@@ -2606,6 +4880,17 @@ func voiceEndError(ended *speechv1.VoiceEnded, err error) string {
 	return ""
 }
 
+// WidgetKey returns a stable composite key scoping a widget by its extension and key.
+func WidgetKey(w *extensionsv1.Widget) string {
+	if w == nil || w.GetKey() == "" {
+		return ""
+	}
+	if ext := w.GetExtension(); ext != "" {
+		return ext + "/" + w.GetKey()
+	}
+	return w.GetKey()
+}
+
 // OpenWidget opens an extension widget and renders its views in the inspector.
 func (a *App) OpenWidget(w *extensionsv1.Widget, arg string) {
 	a.OpenWidgetSized(w, arg, widgetCols)
@@ -2613,7 +4898,8 @@ func (a *App) OpenWidget(w *extensionsv1.Widget, arg string) {
 
 // OpenWidgetSized opens an extension widget with an explicit column width and renders its views in the inspector.
 func (a *App) OpenWidgetSized(w *extensionsv1.Widget, arg string, cols int) {
-	if w == nil || w.GetKey() == "" {
+	key := WidgetKey(w)
+	if key == "" {
 		return
 	}
 	if cols < 1 {
@@ -2621,16 +4907,23 @@ func (a *App) OpenWidgetSized(w *extensionsv1.Widget, arg string, cols int) {
 	}
 	a.mu.Lock()
 	c := a.client
-	if c == nil || a.ctx.Err() != nil || a.widgets == nil {
+	if a.ctx.Err() != nil || a.profileSwitching > 0 || a.widgets == nil {
 		a.mu.Unlock()
 		return
 	}
+	if c == nil {
+		a.mu.Unlock()
+		a.Notify("error", CleanText(cmp.Or(w.GetSpec().GetId(), w.GetKey())), "Not connected to server.")
+		return
+	}
 	wctx, cancel := context.WithCancel(a.ctx)
-	key := w.GetKey()
 	title := CleanText(cmp.Or(w.GetSpec().GetId(), w.GetKey()))
-	aw := &ActiveWidget{Key: key, Title: title, Cancel: cancel, cols: cols, rows: widgetRows}
+	aw := &ActiveWidget{Key: key, Title: title, Cancel: cancel, widget: w, cols: cols, rows: widgetRows}
 	old := a.widgets[key]
 	a.widgets[key] = aw
+	startProfileSeq := a.profileSwitchSeq
+	startRollbackSeq := a.switchRollbackSeq
+	profile := a.profile
 	a.mu.Unlock()
 
 	if old != nil {
@@ -2644,7 +4937,21 @@ func (a *App) OpenWidgetSized(w *extensionsv1.Widget, arg string, cols int) {
 	a.publishOpenWidgets()
 
 	go func() {
+		if !a.CheckProfileStable(startProfileSeq, startRollbackSeq) {
+			cancel()
+			a.mu.Lock()
+			current := a.widgets != nil && a.widgets[key] == aw
+			if current {
+				delete(a.widgets, key)
+			}
+			a.mu.Unlock()
+			if current {
+				a.publishOpenWidgets()
+			}
+			return
+		}
 		run, err := c.OpenWidget(wctx, w, icebath.WidgetOptions{
+			Profile:  profile,
 			Argument: arg,
 			Cols:     cols,
 			Rows:     widgetRows,
@@ -2664,7 +4971,7 @@ func (a *App) OpenWidgetSized(w *extensionsv1.Widget, arg string, cols int) {
 				a.mu.Lock()
 				current := a.widgets != nil && a.widgets[key] == aw
 				if current {
-					aw.Error = ErrorMessage(ferr)
+					aw.Error = CleanCLIGuidance(ErrorMessage(ferr))
 				}
 				a.mu.Unlock()
 				if current {
@@ -2676,37 +4983,59 @@ func (a *App) OpenWidgetSized(w *extensionsv1.Widget, arg string, cols int) {
 			cancel()
 			a.mu.Lock()
 			current := a.widgets != nil && a.widgets[key] == aw
+			stable := a.ctx.Err() == nil && a.profileSwitching == 0 &&
+				a.profileSwitchSeq == startProfileSeq && a.switchRollbackSeq == startRollbackSeq
 			if current {
 				delete(a.widgets, key)
 			}
 			a.mu.Unlock()
 			if current {
 				a.publishOpenWidgets()
-				if a.ctx.Err() == nil && !errors.Is(err, context.Canceled) {
-					a.Notify("error", title, ErrorMessage(err))
+				if stable && !errors.Is(err, context.Canceled) {
+					a.Notify("error", title, CleanCLIGuidance(ErrorMessage(err)))
 				}
 			}
 			return
 		}
 		a.mu.Lock()
 		current := a.widgets != nil && a.widgets[key] == aw
+		stable := a.ctx.Err() == nil && a.profileSwitching == 0 &&
+			a.profileSwitchSeq == startProfileSeq && a.switchRollbackSeq == startRollbackSeq
+		if current && !stable {
+			delete(a.widgets, key)
+		}
 		var targetCols, targetRows int
-		if current {
+		if current && stable {
 			aw.Run = run
 			if aw.cols != cols || aw.rows != widgetRows {
 				targetCols, targetRows = aw.cols, aw.rows
 			}
 		}
 		a.mu.Unlock()
-		if !current {
+		if !current || !stable {
 			cancel()
 			run.Close()
+			if current {
+				a.publishOpenWidgets()
+			}
 			return
 		}
 		if targetCols > 0 && targetRows > 0 {
 			_ = run.Resize(targetCols, targetRows)
 		}
 		a.publishOpenWidgets()
+
+		<-run.Done()
+		cancel()
+		a.mu.Lock()
+		current = a.widgets != nil && a.widgets[key] == aw
+		if current {
+			delete(a.widgets, key)
+		}
+		a.mu.Unlock()
+		if current {
+			a.publishOpenWidgets()
+		}
 	}()
 }
 
@@ -2756,8 +5085,54 @@ func (a *App) CloseWidget(key string) {
 	}
 }
 
+func widgetListed(w *extensionsv1.Widget, list []*extensionsv1.Widget) bool {
+	if w == nil {
+		return false
+	}
+	for _, listed := range list {
+		if listed.GetExtension() == w.GetExtension() && listed.GetKey() == w.GetKey() {
+			return listed.GetSpec().GetMode() == w.GetSpec().GetMode()
+		}
+	}
+	return false
+}
+
+func (a *App) pruneUnlistedWidgets(seq uint64, list []*extensionsv1.Widget) {
+	a.mu.Lock()
+	if a.widgetsCatalogSeq != seq {
+		a.mu.Unlock()
+		return
+	}
+	var drop []*ActiveWidget
+	for k, w := range a.widgets {
+		if w == nil {
+			delete(a.widgets, k)
+			continue
+		}
+		if (w.Run != nil && !w.Run.Listed(list)) || (w.Run == nil && w.widget != nil && !widgetListed(w.widget, list)) {
+			drop = append(drop, w)
+			delete(a.widgets, k)
+		}
+	}
+	a.mu.Unlock()
+	if len(drop) == 0 {
+		return
+	}
+	for _, w := range drop {
+		if w.Cancel != nil {
+			w.Cancel()
+		}
+		if w.Run != nil {
+			w.Run.Close()
+		}
+	}
+	a.publishOpenWidgets()
+}
+
 func (a *App) publishOpenWidgets() {
 	a.mu.Lock()
+	a.widgetsPublishSeq++
+	seq := a.widgetsPublishSeq
 	out := make([]*ActiveWidget, 0, len(a.widgets))
 	for _, w := range a.widgets {
 		cp := *w
@@ -2765,7 +5140,15 @@ func (a *App) publishOpenWidgets() {
 	}
 	a.mu.Unlock()
 	slices.SortFunc(out, func(x, y *ActiveWidget) int { return strings.Compare(x.Key, y.Key) })
-	a.OpenWids.Set(out)
+	a.OpenWids.Update(func(cur []*ActiveWidget) []*ActiveWidget {
+		a.mu.Lock()
+		current := a.widgetsPublishSeq == seq
+		a.mu.Unlock()
+		if !current {
+			return cur
+		}
+		return out
+	})
 }
 
 // noticeTitle extracts a leading slash command name for notification titles, falling back to fallback.
@@ -2785,13 +5168,30 @@ func noticeTitle(fallback, text string) string {
 	return fallback
 }
 
-// CleanText strips ANSI escape sequences and unsafe control/bidi runes while preserving newlines and tabs.
+// isTerminalTofuSymbol reports whether r is an emoji, media-control symbol, or variation selector
+// that renders as a missing-glyph tofu box in standard monospace terminal fonts.
+func isTerminalTofuSymbol(r rune) bool {
+	if r == 0x200d || r == 0xfe0e || r == 0xfe0f {
+		return true
+	}
+	if r >= 0x23e9 && r <= 0x23fa {
+		return true
+	}
+	if r >= 0x1f000 && r <= 0x1faff {
+		return true
+	}
+	return false
+}
+
+// CleanText strips ANSI escape sequences, unsafe control/bidi runes, and tofu-rendering emoji symbols
+// while preserving newlines, tabs, and terminal-safe glyphs.
 func CleanText(s string) string {
 	if s == "" {
 		return ""
 	}
 	var b strings.Builder
 	b.Grow(len(s))
+	strippedLeading := false
 	for i := 0; i < len(s); {
 		if s[i] == 0x1b && i+1 < len(s) {
 			next := s[i+1]
@@ -2828,11 +5228,7 @@ func CleanText(s string) string {
 		r := rune(s[i])
 		size := 1
 		if r >= 0x80 {
-			for _, rr := range s[i:] {
-				r = rr
-				size = len(string(rr))
-				break
-			}
+			r, size = utf8.DecodeRuneInString(s[i:])
 		}
 		i += size
 		if r == '\n' || r == '\t' {
@@ -2842,6 +5238,16 @@ func CleanText(s string) string {
 		if r == '\r' || unicode.IsControl(r) || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
 			continue
 		}
+		if isTerminalTofuSymbol(r) {
+			if b.Len() == 0 {
+				strippedLeading = true
+			}
+			continue
+		}
+		if strippedLeading && r == ' ' && b.Len() == 0 {
+			continue
+		}
+		strippedLeading = false
 		b.WriteRune(r)
 	}
 	return b.String()

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,68 +36,24 @@ import (
 
 const (
 	provInputMaxW           = 64  // Caps form inputs so fields stay readable on wide terminals.
-	provTwoColBreakpoint    = 150 // Minimum window width for 2-column sign-in method cards.
-	provSplitBreakpoint     = 110 // Minimum window width for side-by-side Local Models and Voice panes.
-	provNarrowBreakpoint    = 96  // Below this width, Cloud & Accounts uses a Providers/Details switcher.
+	provTwoColBreakpoint    = 150 // Minimum pane width for 2-column sign-in method cards.
+	provTwoColMaxW          = 152 // Maximum width for 2-column sign-in method grids.
+	provSplitBreakpoint     = 110 // Minimum pane width for side-by-side Local Models and Voice panes.
+	provNarrowBreakpoint    = 96  // Below this width, Providers uses a Providers/Details switcher.
 	voiceHeaderCompactBreak = 62  // Below this inner card width, move TTS/STT/Wake secondary metadata or buttons to line 2.
 )
 
-type providersProps struct {
-	app       *state.App
-	layout    Layout
-	activeTab string // "cloud", "local", "voice"
-	onTab     func(string)
-	linkRev   uint64
-	profile   string
-	openChat  func()
-}
-
 type provSubProps struct {
-	app      *state.App
-	layout   Layout
-	linkRev  uint64
-	profile  string
-	openChat func()
+	app          *state.App
+	layout       Layout
+	paneW        int
+	embedded     bool
+	focusSeq     uint64
+	linkRev      uint64
+	profile      string
+	openChat     func()
+	onSubContext func(string)
 }
-
-var providersComp = m.Component(func(c *m.Ctx, p providersProps) m.Node {
-	th := m.UseTheme(c)
-	L := p.layout
-	tab := cmp.Or(p.activeTab, "cloud")
-	onTab := p.onTab
-	if onTab == nil {
-		onTab = func(string) {}
-	}
-
-	subTabs := []subTab{
-		{ID: "cloud", Label: "Cloud & Accounts"},
-		{ID: "local", Label: "Local Models"},
-		{ID: "voice", Label: "Voice & Speech"},
-	}
-
-	sub := provSubProps{
-		app:      p.app,
-		layout:   L,
-		linkRev:  p.linkRev,
-		profile:  p.profile,
-		openChat: p.openChat,
-	}
-
-	var body m.Node
-	switch tab {
-	case "local":
-		body = localModelsComp(sub)
-	case "voice":
-		body = voiceSpeechComp(sub)
-	default:
-		body = cloudProvidersComp(sub)
-	}
-
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col()},
-		renderSubNav(L, th, "prov-sub", tab, subTabs, onTab),
-		m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).Clip()}, body),
-	)
-})
 
 type provEntry struct {
 	Key      string
@@ -127,6 +84,7 @@ type signInFlowState struct {
 	Title        string
 	ProviderName string
 	MethodTitle  string
+	KeyEnvs      []string
 	Lines        []string
 	Link         string
 	Code         string
@@ -137,44 +95,210 @@ type signInFlowState struct {
 	Advice       []string
 }
 
+// uiAtomicString stores a string safely across render and async RPC goroutines.
+type uiAtomicString struct {
+	p atomic.Pointer[string]
+}
+
+func (s *uiAtomicString) Load() string {
+	if s == nil {
+		return ""
+	}
+	if v := s.p.Load(); v != nil {
+		return *v
+	}
+	return ""
+}
+
+func (s *uiAtomicString) Store(v string) {
+	if s == nil {
+		return
+	}
+	if v == "" {
+		s.p.Store(nil)
+		return
+	}
+	val := v
+	s.p.Store(&val)
+}
+
+func (s *uiAtomicString) Swap(v string) string {
+	if s == nil {
+		return ""
+	}
+	var next *string
+	if v != "" {
+		val := v
+		next = &val
+	}
+	if prev := s.p.Swap(next); prev != nil {
+		return *prev
+	}
+	return ""
+}
+
+func (s *uiAtomicString) ClearIf(match ...string) bool {
+	if s == nil || len(match) == 0 {
+		return false
+	}
+	for {
+		cur := s.p.Load()
+		if cur == nil {
+			return false
+		}
+		matched := false
+		for _, want := range match {
+			if *cur == want {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+		if s.p.CompareAndSwap(cur, nil) {
+			return true
+		}
+	}
+}
+
+// provPendingFocus tracks a deferred focus target along with its triggering source
+// control and optional park control so transient click or park focus events do not clear it.
+type provPendingFocus struct {
+	target string
+	source string
+	park   string
+}
+
+func (pf *provPendingFocus) allows(id string) bool {
+	if pf == nil || id == "" {
+		return false
+	}
+	return id == pf.target ||
+		(pf.source != "" && id == pf.source) ||
+		(pf.park != "" && id == pf.park)
+}
+
+// uiPendingFocus stores a provPendingFocus safely across render and async RPC goroutines.
+type uiPendingFocus struct {
+	p atomic.Pointer[provPendingFocus]
+}
+
+func (f *uiPendingFocus) Load() *provPendingFocus {
+	if f == nil {
+		return nil
+	}
+	return f.p.Load()
+}
+
+func (f *uiPendingFocus) Target() string {
+	if pf := f.Load(); pf != nil {
+		return pf.target
+	}
+	return ""
+}
+
+func (f *uiPendingFocus) Set(target, source, park string) {
+	if f == nil {
+		return
+	}
+	if target == "" {
+		f.p.Store(nil)
+		return
+	}
+	f.p.Store(&provPendingFocus{
+		target: target,
+		source: source,
+		park:   park,
+	})
+}
+
+func (f *uiPendingFocus) Clear() {
+	if f == nil {
+		return
+	}
+	f.p.Store(nil)
+}
+
+func (f *uiPendingFocus) ClearIf(match ...string) bool {
+	if f == nil || len(match) == 0 {
+		return false
+	}
+	for {
+		cur := f.p.Load()
+		if cur == nil {
+			return false
+		}
+		matched := false
+		for _, want := range match {
+			if cur.target == want {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+		if f.p.CompareAndSwap(cur, nil) {
+			return true
+		}
+	}
+}
+
 // seqBusyGate synchronizes single-flight async actions and invalidates stale responses across selection or profile changes.
 type seqBusyGate struct {
 	mu        sync.Mutex
-	seq       uint64
-	activeSeq uint64
+	seq       atomic.Uint64
+	activeSeq atomic.Uint64
 }
 
 func (g *seqBusyGate) tryStart() (uint64, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.activeSeq != 0 {
+	if g.activeSeq.Load() != 0 {
 		return 0, false
 	}
-	g.seq++
-	g.activeSeq = g.seq
-	return g.seq, true
+	next := g.seq.Add(1)
+	g.activeSeq.Store(next)
+	return next, true
 }
 
 func (g *seqBusyGate) finish(seq uint64) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.activeSeq == seq {
-		g.activeSeq = 0
+	if g.activeSeq.Load() == seq {
+		g.activeSeq.Store(0)
 	}
-	return g.seq == seq
+	return g.seq.Load() == seq
 }
 
 func (g *seqBusyGate) isCurrent(seq uint64) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.seq == seq
+	return g.seq.Load() == seq
 }
 
 func (g *seqBusyGate) invalidate() {
 	g.mu.Lock()
-	g.seq++
-	g.activeSeq = 0
+	g.seq.Add(1)
+	g.activeSeq.Store(0)
 	g.mu.Unlock()
+}
+
+func (g *seqBusyGate) isActive() bool {
+	return g.activeSeq.Load() != 0
+}
+
+func (g *seqBusyGate) activeSeqValue() uint64 {
+	return g.activeSeq.Load()
+}
+
+type busyToken struct {
+	gen     uint64
+	keySeq  uint64
+	keyAtom *atomic.Uint64
+}
+
+func (t busyToken) keyCurrent() bool {
+	return t.keyAtom != nil && t.keyAtom.Load() == t.keySeq
 }
 
 type confirmAction struct {
@@ -193,11 +317,96 @@ type methodPickerState struct {
 	Methods     []*providerv1.SignInMethod
 }
 
+type pendingReSignInStart struct {
+	seq         uint64
+	gen         uint64
+	profile     string
+	switchSeq   uint64
+	rollbackSeq uint64
+	provName    string
+	provDisplay string
+	acctName    string
+	method      *providerv1.SignInMethod
+}
+
+type pendingMethodPickerOpen struct {
+	seq         uint64
+	gen         uint64
+	profile     string
+	switchSeq   uint64
+	rollbackSeq uint64
+	picker      *methodPickerState
+}
+
+type pendingPrimaryConfirmOpen struct {
+	seq         uint64
+	gen         uint64
+	profile     string
+	switchSeq   uint64
+	rollbackSeq uint64
+	provName    string
+	confirm     *confirmAction
+}
+
+type pendingNarrowListReq struct {
+	gen         uint64
+	seq         uint64
+	navSeq      uint64
+	profile     string
+	switchSeq   uint64
+	rollbackSeq uint64
+	claimFocus  bool
+}
+
+type primaryBusyState struct {
+	guardSeq uint64
+	saveSeq  uint64
+}
+
+type cloudListState struct {
+	profile          string
+	profileSwitchSeq uint64
+	resp             *providerv1.ListResponse
+	specs            []*providerv1.Spec
+	loaded           bool
+	loading          bool
+	err              string
+	detailRefresh    uint64
+	resync           bool
+}
+
+type cloudDetailState struct {
+	forKey         string
+	methods        []*providerv1.SignInMethod
+	methodsLoaded  bool
+	methodsLoading bool
+	methodsErr     string
+	models         []string
+	modelsLoaded   bool
+	modelsErr      string
+	resync         bool
+}
+
 type renameAccountState struct {
 	ProvName    string
 	ProvDisplay string
 	AcctName    string
 	Current     string
+}
+
+type cloudAddrState struct {
+	editProv string
+	draft    string
+	keyDraft string
+	needsKey bool
+	err      string
+	saving   bool
+}
+
+type cloudRenameState struct {
+	acct   *renameAccountState
+	saving bool
+	err    string
 }
 
 // specGroupLabel returns a concise neutral category label for an unconfigured provider spec.
@@ -399,8 +608,14 @@ func humanizeAccountState(stateLabel, status string) string {
 	}
 }
 
-// promptPlaceholder selects a contextual input placeholder using Unicode ellipsis.
-func promptPlaceholder(pr *signInAskPrompt) string {
+// isEnvVarPromptText reports whether a sign-in prompt asks for an environment variable name.
+func isEnvVarPromptText(text string) bool {
+	low := strings.ToLower(text)
+	return strings.Contains(low, "environment variable") || strings.Contains(low, "env var")
+}
+
+// promptPlaceholder selects a contextual input placeholder for a sign-in prompt.
+func promptPlaceholder(pr *signInAskPrompt, keyEnvs []string) string {
 	if pr.Kind == "paste" {
 		return "Paste browser URL…"
 	}
@@ -415,6 +630,13 @@ func promptPlaceholder(pr *signInAskPrompt) string {
 	}
 	low := strings.ToLower(pr.Text)
 	switch {
+	case isEnvVarPromptText(pr.Text):
+		for _, k := range keyEnvs {
+			if trimmed := strings.TrimSpace(k); trimmed != "" {
+				return "e.g. " + trimmed
+			}
+		}
+		return "Enter environment variable name…"
 	case strings.Contains(low, "token"):
 		return "Paste setup token…"
 	case strings.Contains(low, "api key") || strings.Contains(low, "key"):
@@ -468,61 +690,66 @@ func estimateWrappedLines(width int, texts ...string) int {
 	return total
 }
 
-// dialogFooter renders a left hint and right-aligned action buttons inside uiModal's footer slot.
-func dialogFooter(l Layout, th m.Theme, hint string, buttons ...m.Node) m.Node {
-	right := m.HStack(buttons...).Gap(l.GapInline).Style(m.NewStyle().Align(m.AlignCenter).BGColor(th.BG).Fixed())
-	if hint != "" {
-		return m.HStack(
-			m.Text(hint, m.NewStyle().FGColor(th.FGSecondary).BGColor(th.BG).Fixed().NoWrapText()),
-			right,
-		).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter).BGColor(th.BG))
-	}
-	return m.HStack(right).Style(m.NewStyle().WPct(100).Justify(m.JustifyEnd).Align(m.AlignCenter).BGColor(th.BG))
-}
-
 // provDetailWrap pads the provider detail column, reserving ScrollGap only when scrolling.
-// Wide 2-column method grids span the full pane width so paired cards stay roomy.
+// Wide 2-column method grids expand up to provTwoColMaxW columns so paired cards stay balanced and roomy.
 func provDetailWrap(l Layout, scrolls, fullWidth bool, children ...m.Node) m.Node {
+	topPad := l.PaneY
+	if l.PaneX >= 2 {
+		topPad = max(1, l.PaneY)
+	}
+	botPad := max(1, l.PaneY)
+	maxW := l.MaxFormW
 	if fullWidth {
-		if scrolls {
-			return l.paneWrap(children...)
-		}
-		return l.paneWrapStatic(children...)
+		maxW = provTwoColMaxW
 	}
+	padR := l.PaneX
 	if scrolls {
-		topPad := l.PaneY
-		if l.PaneX >= 2 {
-			topPad = max(1, l.PaneY)
-		}
-		botPad := max(1, l.PaneY)
-		return m.VStack(children...).Gap(l.GapBlock).Style(
-			m.NewStyle().WPct(100).MaxW(l.MaxFormW).PadTRBL(topPad, l.ScrollGap, botPad, l.PaneX),
-		)
+		padR = l.ScrollGap
 	}
-	return l.detailWrap(children...)
+	return m.VStack(children...).Gap(l.GapBlock).Style(
+		m.NewStyle().WPct(100).MaxW(maxW).PadTRBL(topPad, padR, botPad, l.PaneX),
+	)
 }
 
 // estimateMethodCardH estimates the rendered row height of one compact sign-in method card.
 func estimateMethodCardH(l Layout, cardW int, mt *providerv1.SignInMethod) int {
 	innerW := max(16, cardW-l.CardX*2-2)
 	rows := 1
-	if about := state.CleanText(mt.GetAbout()); about != "" {
+	if about := cleanLocalGuidance(mt.GetAbout()); about != "" {
 		rows += estimateWrappedLines(innerW, about)
 	}
 	if mt.GetOutside() && mt.GetElsewhere() != "" {
-		rows += estimateWrappedLines(innerW, state.CleanText(mt.GetElsewhere()))
+		rows += estimateWrappedLines(innerW, cleanLocalGuidance(mt.GetElsewhere()))
 	}
 	return rows + 2
 }
 
-// estimateMethodCardsH estimates the rendered row height of sign-in method cards in 1 or 2 columns.
-func estimateMethodCardsH(l Layout, areaW int, list []*providerv1.SignInMethod, twoCol bool) int {
+// estimateMethodCardsH estimates the rendered row height of sign-in method cards or compact narrow rows.
+func estimateMethodCardsH(l Layout, areaW int, list []*providerv1.SignInMethod, twoCol, compactRows bool) int {
 	if len(list) == 0 {
 		return 1
 	}
+	if compactRows {
+		total := 0
+		for i, mt := range list {
+			if i > 0 {
+				total++
+			}
+			rows := 1
+			if about := cleanLocalGuidance(mt.GetAbout()); about != "" {
+				rows += estimateWrappedLines(areaW, about)
+			}
+			if mt.GetOutside() && mt.GetElsewhere() != "" {
+				rows += estimateWrappedLines(areaW, cleanLocalGuidance(mt.GetElsewhere()))
+			}
+			total += rows
+		}
+		return total
+	}
 	rowGap := l.GapBlock
 	if twoCol && len(list) > 1 {
-		colW := max(24, (areaW-l.GapInline)/2)
+		gridW := min(provTwoColMaxW, areaW)
+		colW := max(24, (gridW-l.GapCol)/2)
 		total := 0
 		for i := 0; i < len(list); i += 2 {
 			if i > 0 {
@@ -546,13 +773,478 @@ func estimateMethodCardsH(l Layout, areaW int, list []*providerv1.SignInMethod, 
 	return total
 }
 
-// cloudProvidersComp renders the Cloud & Accounts provider and sign-in management view.
+type providersListProps struct {
+	id           string
+	items        []provEntry
+	selectedIdx  int
+	selectedKey  string
+	resetKey     string
+	layout       Layout
+	autoFocus    bool
+	listFocused  bool
+	narrowSingle bool
+	visH         int
+	onSelect     func(int, provEntry)
+	onActivate   func(int, provEntry)
+}
+
+var providersListComp = m.Component(func(c *m.Ctx, p providersListProps) m.Node {
+	th := m.UseTheme(c)
+	appHandle := m.UseApp(c)
+	focus := m.UseFocus(c, m.FocusOpts{ID: p.id})
+	measureRef, vpRect := m.UseMeasure(c)
+	L := p.layout
+
+	scrollTop, setScrollTop := m.UseState(c, 0)
+	revealSeq, setRevealSeq := m.UseUpdater(c, uint64(0))
+	prevSelIdxRef := m.UseRef(c, -1)
+	prevSelKeyRef := m.UseRef(c, "")
+	prevVisHRef := m.UseRef(c, -1)
+	prevRevealSeqRef := m.UseRef(c, uint64(0))
+	prevResetKeyRef := m.UseRef(c, p.resetKey)
+	barHover, setBarHover := m.UseState(c, false)
+	barGrabRef := m.UseRef(c, 0)
+
+	// Claim one-shot mount focus in UseLayoutEffect to avoid a 1-frame focus flash.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if p.autoFocus && !anyUIModalOpen() && !topBarFocused.Load() && !isNavRailFocused() && appHandle.SetFocus != nil {
+			appHandle.SetFocus(focus.ID)
+		}
+		return nil
+	}, m.OnMount)
+
+	isNonSel := func(e provEntry) bool { return e.IsHeader || e.IsSpacer }
+	firstSel := -1
+	lastSel := -1
+	for i, e := range p.items {
+		if isNonSel(e) {
+			continue
+		}
+		if firstSel < 0 {
+			firstSel = i
+		}
+		lastSel = i
+	}
+	selIdx := p.selectedIdx
+	if selIdx < 0 || selIdx >= len(p.items) || isNonSel(p.items[selIdx]) {
+		selIdx = firstSel
+	}
+	selKey := p.selectedKey
+	if selKey == "" && selIdx >= 0 && selIdx < len(p.items) {
+		selKey = p.items[selIdx].Key
+	}
+
+	visH := max(1, p.visH)
+	if vpRect.H > 0 {
+		visH = vpRect.H
+	}
+	maxScroll := max(0, len(p.items)-visH)
+	scrolls := maxScroll > 0
+	showBar := scrolls && visH >= 2
+
+	m.UseEffect(c, func() m.Cleanup {
+		if !showBar && barHover {
+			setBarHover(false)
+		}
+		return nil
+	}, showBar, barHover)
+
+	// Always reveal the group header directly above the selected item on mount, selection
+	// movement, filter/mode/profile reset, keyboard reveal, or viewport resize - never fighting OnWheel scrolling.
+	revealIdx := selIdx
+	if visH >= 2 && selIdx > 0 && p.items[selIdx-1].IsHeader {
+		revealIdx = selIdx - 1
+	}
+	resetChanged := p.resetKey != prevResetKeyRef.Current
+	shouldReveal := resetChanged ||
+		selIdx != prevSelIdxRef.Current ||
+		selKey != prevSelKeyRef.Current ||
+		visH != prevVisHRef.Current ||
+		revealSeq != prevRevealSeqRef.Current
+	effTop := min(max(0, scrollTop), maxScroll)
+	if resetChanged {
+		effTop = 0
+	}
+	if shouldReveal && selIdx >= 0 {
+		if revealIdx < effTop {
+			effTop = revealIdx
+		} else if selIdx >= effTop+visH {
+			effTop = min(maxScroll, selIdx-visH+1)
+		}
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		prevSelIdxRef.Current = selIdx
+		prevSelKeyRef.Current = selKey
+		prevVisHRef.Current = visH
+		prevRevealSeqRef.Current = revealSeq
+		prevResetKeyRef.Current = p.resetKey
+		if scrollTop != effTop {
+			setScrollTop(effTop)
+		}
+		return nil
+	}, selIdx, selKey, visH, maxScroll, effTop, revealSeq, p.resetKey)
+
+	selectRow := func(idx int) {
+		if idx < 0 || idx >= len(p.items) || isNonSel(p.items[idx]) {
+			return
+		}
+		if idx != selIdx && p.onSelect != nil {
+			p.onSelect(idx, p.items[idx])
+		}
+	}
+
+	stepSel := func(delta int) {
+		if selIdx < 0 {
+			return
+		}
+		step := 1
+		if delta < 0 {
+			step = -1
+		}
+		for j := selIdx + step; j >= 0 && j < len(p.items); j += step {
+			if !isNonSel(p.items[j]) {
+				selectRow(j)
+				return
+			}
+		}
+	}
+
+	jumpSel := func(target int) {
+		if len(p.items) == 0 {
+			return
+		}
+		target = min(max(0, target), len(p.items)-1)
+		if !isNonSel(p.items[target]) {
+			selectRow(target)
+			return
+		}
+		step := 1
+		if target < selIdx {
+			step = -1
+		}
+		for j := target + step; j >= 0 && j < len(p.items); j += step {
+			if !isNonSel(p.items[j]) {
+				selectRow(j)
+				return
+			}
+		}
+		for j := target - step; j >= 0 && j < len(p.items); j -= step {
+			if !isNonSel(p.items[j]) {
+				selectRow(j)
+				return
+			}
+		}
+	}
+
+	rowRightPad := max(0, L.PaneX-1)
+	if showBar {
+		rowRightPad = L.ScrollGap
+	}
+	focused := p.listFocused || focus.Focused
+	rowStyle := m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter)
+	selBG := unfocusedSelBG(th)
+
+	endIdx := min(len(p.items), effTop+visH)
+	visibleNodes := make([]m.Node, 0, max(0, endIdx-effTop))
+	for i := effTop; i < endIdx; i++ {
+		e := p.items[i]
+		if e.IsSpacer {
+			visibleNodes = append(visibleNodes, m.Box(m.Props{
+				Key:   e.Key,
+				Style: m.NewStyle().WPct(100).H(1).Fixed(),
+			}))
+			continue
+		}
+		if e.IsHeader {
+			visibleNodes = append(visibleNodes, m.Box(m.Props{
+				Key:   e.Key,
+				Style: m.NewStyle().WPct(100).H(1).Fixed().Clip(),
+			}, listGroupHeader(L, th, e.Header)))
+			continue
+		}
+
+		selected := i == selIdx
+		disclosureNode := func() m.Node {
+			chevSt := m.NewStyle().Fixed().FGColor(th.FGSecondary).NoWrapText()
+			if selected && focused {
+				chevSt = chevSt.FGColor(th.FGHighlight).BGColor(th.FGHighlightBG)
+			} else if selected {
+				chevSt = chevSt.FGColor(th.FGSecondaryHover).BGColor(selBG)
+			}
+			return m.Text("›", chevSt)
+		}
+
+		var rowContent m.Node
+		if e.Prov != nil {
+			mark, markColor := "!", th.Warning
+			if e.Prov.GetDisabled() {
+				mark, markColor = "◦", th.FGSecondary
+			} else if e.Prov.GetReady() {
+				mark, markColor = "●", th.Success
+			}
+			markStyle := m.NewStyle().W(2).Fixed().FGColor(markColor)
+			nameStyle := m.NewStyle().Grow(1).MinW(0).Truncate()
+			if selected && focused {
+				if e.Prov.GetDisabled() {
+					markStyle = markStyle.FGColor(th.FGHighlight)
+				} else {
+					markStyle = markStyle.FGColor(selectedAccentFG(th, markColor, true))
+				}
+				markStyle = markStyle.BGColor(th.FGHighlightBG)
+				nameStyle = nameStyle.FGColor(th.FGHighlightStrong).BGColor(th.FGHighlightBG).Bold()
+			} else if selected {
+				if e.Prov.GetDisabled() {
+					markStyle = markStyle.FGColor(th.FGSecondaryHover)
+				} else {
+					markStyle = markStyle.FGColor(selectedAccentFG(th, markColor, true))
+				}
+				markStyle = markStyle.BGColor(selBG)
+				nameStyle = nameStyle.FGColor(th.FGHighlight).BGColor(selBG)
+			}
+			name := cmp.Or(state.CleanText(e.Prov.GetDisplayName()), e.Prov.GetName())
+			leftPart := m.HStack(
+				m.Text(mark, markStyle),
+				m.Text(name, nameStyle),
+			).Gap(0).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
+			parts := []m.Node{leftPart}
+			if p.narrowSingle {
+				parts = append(parts, disclosureNode())
+			}
+			rowContent = listRowFocus(L, th, selected, focused, rowRightPad, m.HStack(parts...).Gap(L.GapInline).Style(rowStyle))
+		} else {
+			name := cmp.Or(state.CleanText(e.Spec.GetDisplayName()), e.Spec.GetName())
+			nameStyle := m.NewStyle().Grow(1).MinW(0).Truncate()
+			if selected && focused {
+				nameStyle = nameStyle.FGColor(th.FGHighlightStrong).BGColor(th.FGHighlightBG).Bold()
+			} else if selected {
+				nameStyle = nameStyle.FGColor(th.FGHighlight).BGColor(selBG)
+			}
+			parts := []m.Node{m.Text(name, nameStyle)}
+			if e.Spec.GetDetectedSource() != "" || e.Spec.GetSkipsCredentials() {
+				detStyle := m.NewStyle().Fixed().FGColor(th.Success).Bold().NoWrapText()
+				if selected && focused {
+					detStyle = detStyle.FGColor(m.Mix(th.Success, th.FGHighlightStrong, 0.35)).BGColor(th.FGHighlightBG)
+				} else if selected {
+					detStyle = detStyle.FGColor(selectedAccentFG(th, th.Success, true)).BGColor(selBG)
+				}
+				parts = append(parts, m.Text("●", detStyle))
+			}
+			if p.narrowSingle {
+				parts = append(parts, disclosureNode())
+			}
+			rowContent = listRowFocus(L, th, selected, focused, rowRightPad, m.HStack(parts...).Gap(L.GapInline).Style(rowStyle))
+		}
+
+		rowIdx := i
+		rowEntry := e
+		rowWrapSt := m.NewStyle().WPct(100).H(1).Fixed().Clip()
+		rowWrapSt.MouseShape = m.MouseShapePointer
+		visibleNodes = append(visibleNodes, m.Box(m.Props{
+			Key:   e.Key,
+			Style: rowWrapSt,
+			OnClick: func(ev *m.MouseEvent) {
+				ev.StopPropagation()
+				if focus.Focus != nil {
+					focus.Focus()
+				}
+				if p.onSelect != nil {
+					p.onSelect(rowIdx, rowEntry)
+				}
+				if p.onActivate != nil {
+					p.onActivate(rowIdx, rowEntry)
+				}
+			},
+		}, rowContent))
+	}
+
+	var barNode m.Node
+	if showBar {
+		thumbH := min(visH-1, max(1, (visH*visH+len(p.items)/2)/max(1, len(p.items))))
+		travel := visH - thumbH
+		thumbStart := 0
+		if maxScroll > 0 && travel > 0 {
+			thumbStart = max(0, min(travel, (effTop*travel+maxScroll/2)/maxScroll))
+			if travel >= 2 && effTop > 0 && effTop < maxScroll {
+				thumbStart = max(1, min(travel-1, thumbStart))
+			}
+		}
+		seek := func(y int) {
+			if travel <= 0 {
+				return
+			}
+			offset := max(0, min(travel, y-barGrabRef.Current))
+			next := max(0, min(maxScroll, (offset*maxScroll+travel/2)/travel))
+			if next != scrollTop {
+				setScrollTop(next)
+			}
+		}
+		colMarks := func(glyph string, rows int) string {
+			if rows <= 1 {
+				return glyph
+			}
+			return strings.Repeat(glyph+"\n", rows-1) + glyph
+		}
+		thumbGlyph := "▎"
+		if barHover {
+			thumbGlyph = "▌"
+		}
+		runSt := m.NewStyle().W(1).NoWrapText().IgnorePointer().Fixed()
+		barNode = m.Box(m.Props{
+			Style:        m.NewStyle().W(1).H(visH).Fixed().CursorShape(m.MouseShapeGrab).Clip(),
+			OnMouseEnter: func(*m.MouseEvent) { setBarHover(true) },
+			OnMouseLeave: func(*m.MouseEvent) { setBarHover(false) },
+			OnMouseDown: func(ev *m.MouseEvent) {
+				if ev.Button != m.MouseLeft {
+					return
+				}
+				ev.StopPropagation()
+				barGrabRef.Current = ev.LocalY - thumbStart
+				if barGrabRef.Current < 0 || barGrabRef.Current >= thumbH {
+					barGrabRef.Current = thumbH / 2
+					seek(ev.LocalY)
+				}
+			},
+			OnClick: func(ev *m.MouseEvent) { ev.StopPropagation() },
+			OnMouseMove: func(ev *m.MouseEvent) {
+				if ev.Action == m.MouseDrag {
+					ev.StopPropagation()
+					seek(ev.LocalY)
+				}
+			},
+		},
+			m.Text(colMarks("▎", visH), runSt.H(visH).FGColor(th.BorderDisabled)),
+			m.Text(colMarks(thumbGlyph, thumbH), runSt.H(thumbH).Absolute().TopOffset(thumbStart).LeftOffset(0).FGColor(th.Primary)),
+		)
+	}
+
+	listCol := m.VStack(visibleNodes...).Gap(0).Style(m.NewStyle().Grow(1).MinW(0).HPct(100).Clip())
+	children := []m.Node{listCol}
+	if barNode != nil {
+		children = append(children, barNode)
+	}
+
+	return m.Box(m.Props{
+		ID:        focus.ID,
+		Ref:       measureRef,
+		Focusable: true,
+		Style:     m.NewStyle().WPct(100).HPct(100).Row().Clip(),
+		OnKeyDown: func(ev *m.KeyEvent) {
+			if ev.Matches("shift+g") {
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setRevealSeq(func(n uint64) uint64 { return n + 1 })
+				if lastSel >= 0 {
+					selectRow(lastSel)
+				}
+				return
+			}
+			if ev.Mod != m.ModNone {
+				return
+			}
+			switch ev.Key {
+			case m.KeyDown:
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setRevealSeq(func(n uint64) uint64 { return n + 1 })
+				stepSel(1)
+			case m.KeyUp:
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setRevealSeq(func(n uint64) uint64 { return n + 1 })
+				stepSel(-1)
+			case m.KeyHome:
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setRevealSeq(func(n uint64) uint64 { return n + 1 })
+				if firstSel >= 0 {
+					selectRow(firstSel)
+				}
+			case m.KeyEnd:
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setRevealSeq(func(n uint64) uint64 { return n + 1 })
+				if lastSel >= 0 {
+					selectRow(lastSel)
+				}
+			case m.KeyPageDown:
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setRevealSeq(func(n uint64) uint64 { return n + 1 })
+				jumpSel(selIdx + max(1, visH/2))
+			case m.KeyPageUp:
+				ev.StopPropagation()
+				ev.PreventDefault()
+				setRevealSeq(func(n uint64) uint64 { return n + 1 })
+				jumpSel(selIdx - max(1, visH/2))
+			case m.KeyEnter, m.KeySpace:
+				if selIdx >= 0 && selIdx < len(p.items) && !isNonSel(p.items[selIdx]) {
+					ev.StopPropagation()
+					ev.PreventDefault()
+					if p.onActivate != nil {
+						p.onActivate(selIdx, p.items[selIdx])
+					}
+				}
+			case m.KeyRune:
+				switch ev.Rune {
+				case 'j':
+					ev.StopPropagation()
+					ev.PreventDefault()
+					setRevealSeq(func(n uint64) uint64 { return n + 1 })
+					stepSel(1)
+				case 'k':
+					ev.StopPropagation()
+					ev.PreventDefault()
+					setRevealSeq(func(n uint64) uint64 { return n + 1 })
+					stepSel(-1)
+				case 'g':
+					ev.StopPropagation()
+					ev.PreventDefault()
+					setRevealSeq(func(n uint64) uint64 { return n + 1 })
+					if firstSel >= 0 {
+						selectRow(firstSel)
+					}
+				case 'G':
+					ev.StopPropagation()
+					ev.PreventDefault()
+					setRevealSeq(func(n uint64) uint64 { return n + 1 })
+					if lastSel >= 0 {
+						selectRow(lastSel)
+					}
+				}
+			}
+		},
+		OnWheel: func(ev *m.MouseEvent) {
+			if !scrolls {
+				return
+			}
+			delta := 3
+			switch ev.Action {
+			case m.MouseWheelUp:
+				delta = -3
+			case m.MouseWheelDown:
+			default:
+				return
+			}
+			ev.StopPropagation()
+			ev.PreventDefault()
+			next := min(max(0, effTop+delta), maxScroll)
+			if next != scrollTop {
+				setScrollTop(next)
+			}
+		},
+	}, children...)
+})
+
+// cloudProvidersComp renders the Providers configuration and sign-in management view.
 var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
 	appHandle := m.UseApp(c)
 	clip := m.UseClipboard(c)
 	link := m.UseStore(c, p.app.Link)
+	connecting := link.Phase == state.PhaseConnecting && p.app.Client() == nil
+	offline := p.app.Client() == nil && link.Phase != state.PhaseConnecting
+	globalModalOpen := useAnyUIModalOpen(c)
 	L := p.layout
 	checkLocalEnv := link.Local || link.Server == ""
 
@@ -560,193 +1252,942 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	if winW <= 0 {
 		winW = 180
 	}
+	effW := p.paneW
+	if effW <= 0 {
+		effW = winW
+	}
 	winH := win.H
 	if winH <= 0 {
 		winH = 28
 	}
-	narrowSingle := winW < provNarrowBreakpoint
+	narrowSingle := effW < provNarrowBreakpoint
+	layoutMode := "wide"
+	if narrowSingle {
+		layoutMode = "narrow"
+	}
 
 	listMode, setListMode := m.UseState(c, "configured") // "configured" or "add"
 	narrowPane, setNarrowPane := m.UseState(c, "list")   // "list" or "detail"
-	provFilter, setProvFilter := m.UseState(c, "")
-	resp, setResp := m.UseState(c, (*providerv1.ListResponse)(nil))
-	specs, setSpecs := m.UseState(c, []*providerv1.Spec(nil))
-	loading, setLoading := m.UseState(c, p.app.Client() != nil || link.Phase == state.PhaseConnecting)
-	loadErr, setLoadErr := m.UseState(c, "")
+	provFilter, updateProvFilter := m.UseUpdater(c, "")
+	setProvFilter := func(v string) { updateProvFilter(func(string) string { return v }) }
+	listState, updateListState := m.UseUpdater(c, cloudListState{
+		profile:          p.profile,
+		profileSwitchSeq: link.ProfileSwitchSeq,
+		loading:          !offline,
+	})
+	resp := listState.resp
+	specs := listState.specs
+	loading := listState.loading
+	loadErr := listState.err
 
-	selectedKey, setSelectedKey := m.UseState(c, "")
+	selectedKey, updateSelectedKey := m.UseUpdater(c, "")
+	setSelectedKey := func(v string) { updateSelectedKey(func(string) string { return v }) }
 	selectedModel, setSelectedModel := m.UseState(c, "")
-	methods, setMethods := m.UseState(c, []*providerv1.SignInMethod(nil))
-	methodsLoading, setMethodsLoading := m.UseState(c, false)
-	methodsErr, setMethodsErr := m.UseState(c, "")
-	models, setModels := m.UseState(c, []string(nil))
+	detailState, updateDetailState := m.UseUpdater(c, cloudDetailState{})
+	modelsFilter, setModelsFilter := m.UseState(c, "")
+	modelsFilterEditing, setModelsFilterEditing := m.UseState(c, false)
 	baseURL, setBaseURL := m.UseState(c, "")
-	baseURLEdited, setBaseURLEdited := m.UseState(c, false)
-	accountTitle, setAccountTitle := m.UseState(c, "")
+	baseURLEdited, updateBaseURLEdited := m.UseUpdater(c, false)
+	setBaseURLEdited := func(v bool) { updateBaseURLEdited(func(bool) bool { return v }) }
+	accountTitle, updateAccountTitle := m.UseUpdater(c, "")
+	setAccountTitle := func(v string) { updateAccountTitle(func(string) string { return v }) }
 
-	addrEditProv, setAddrEditProv := m.UseState(c, "")
-	addrDraft, setAddrDraft := m.UseState(c, "")
-	addrKeyDraft, setAddrKeyDraft := m.UseState(c, "")
-	addrNeedsKey, setAddrNeedsKey := m.UseState(c, false)
-	addrErr, setAddrErr := m.UseState(c, "")
-	addrSaving, setAddrSaving := m.UseState(c, false)
+	addrState, updateAddrState := m.UseUpdater(c, cloudAddrState{})
+	addrEditProv := addrState.editProv
+	addrDraft := addrState.draft
+	addrKeyDraft := addrState.keyDraft
+	addrNeedsKey := addrState.needsKey
+	addrErr := addrState.err
+	addrSaving := addrState.saving
 
-	confirm, setConfirm := m.UseState(c, (*confirmAction)(nil))
-	methodPicker, setMethodPicker := m.UseState(c, (*methodPickerState)(nil))
-	renameAcct, setRenameAcct := m.UseState(c, (*renameAccountState)(nil))
+	confirm, updateConfirm := m.UseUpdater(c, (*confirmAction)(nil))
+	setConfirm := func(v *confirmAction) {
+		updateConfirm(func(*confirmAction) *confirmAction { return v })
+	}
+	methodPicker, updateMethodPicker := m.UseUpdater(c, (*methodPickerState)(nil))
+	setMethodPicker := func(v *methodPickerState) {
+		updateMethodPicker(func(*methodPickerState) *methodPickerState { return v })
+	}
+	renameState, updateRenameState := m.UseUpdater(c, cloudRenameState{})
+	renameAcct := renameState.acct
+	renameSaving := renameState.saving
+	renameErr := renameState.err
+	setRenameAcct := func(v *renameAccountState) {
+		updateRenameState(func(prev cloudRenameState) cloudRenameState {
+			prev.acct = v
+			prev.err = ""
+			return prev
+		})
+	}
+	setRenameSaving := func(v bool) {
+		updateRenameState(func(prev cloudRenameState) cloudRenameState {
+			prev.saving = v
+			return prev
+		})
+	}
 	renameDraft, setRenameDraft := m.UseState(c, "")
-	renameSaving, setRenameSaving := m.UseState(c, false)
-	primarySaving, setPrimarySaving := m.UseState(c, false)
-	reSignInLoadingKey, setReSignInLoadingKey := m.UseState(c, "")
+	confirmScrollFocused, setConfirmScrollFocused := m.UseState(c, false)
+	renameCancelFocused, setRenameCancelFocused := m.UseState(c, false)
+	renameScrollFocused, setRenameScrollFocused := m.UseState(c, false)
+	pickerCancelFocused, setPickerCancelFocused := m.UseState(c, false)
+	pickerScrollFocused, setPickerScrollFocused := m.UseState(c, false)
+	primaryBusy, updatePrimaryBusy := m.UseUpdater(c, primaryBusyState{})
+	primarySaving := primaryBusy.guardSeq != 0 || primaryBusy.saveSeq != 0
+	reSignInLoadingKey, updateReSignInLoadingKey := m.UseUpdater(c, "")
+	setReSignInLoadingKey := func(v string) {
+		updateReSignInLoadingKey(func(string) string { return v })
+	}
+	pendingReSignIn, updatePendingReSignIn := m.UseUpdater(c, (*pendingReSignInStart)(nil))
+	setPendingReSignIn := func(v *pendingReSignInStart) {
+		updatePendingReSignIn(func(*pendingReSignInStart) *pendingReSignInStart { return v })
+	}
+	pendingMethodPicker, updatePendingMethodPicker := m.UseUpdater(c, (*pendingMethodPickerOpen)(nil))
+	setPendingMethodPicker := func(v *pendingMethodPickerOpen) {
+		updatePendingMethodPicker(func(*pendingMethodPickerOpen) *pendingMethodPickerOpen { return v })
+	}
+	pendingPrimaryConfirm, updatePendingPrimaryConfirm := m.UseUpdater(c, (*pendingPrimaryConfirmOpen)(nil))
+	setPendingPrimaryConfirm := func(v *pendingPrimaryConfirmOpen) {
+		updatePendingPrimaryConfirm(func(*pendingPrimaryConfirmOpen) *pendingPrimaryConfirmOpen { return v })
+	}
+	pendingNarrowList, updatePendingNarrowList := m.UseUpdater(c, pendingNarrowListReq{})
+	setPendingNarrowList := func(v pendingNarrowListReq) {
+		updatePendingNarrowList(func(pendingNarrowListReq) pendingNarrowListReq { return v })
+	}
 	detailRefreshSeq, bumpDetailRefresh := m.UseUpdater(c, uint64(0))
+	focusTick, bumpFocusTick := m.UseUpdater(c, uint64(0))
+
+	busyActions, updateBusyActions := m.UseUpdater(c, map[string]bool{})
+	busyMuRef := m.UseRef(c, &sync.Mutex{})
+	busyRef := m.UseRef(c, map[string]bool{})
+	busyKeySeqRef := m.UseRef(c, map[string]*atomic.Uint64{})
+	rpcGenRef := m.UseRef(c, &atomic.Uint64{})
+	mountedRef := m.UseRef(c, &atomic.Bool{})
+	pendingSelectKeyRef := m.UseRef(c, "")
+	setPendingSelectKey := func(key string) {
+		busyMuRef.Current.Lock()
+		pendingSelectKeyRef.Current = key
+		busyMuRef.Current.Unlock()
+	}
+	peekPendingSelectKey := func() string {
+		busyMuRef.Current.Lock()
+		key := pendingSelectKeyRef.Current
+		busyMuRef.Current.Unlock()
+		return key
+	}
+	clearPendingSelectKeyIf := func(want string) bool {
+		busyMuRef.Current.Lock()
+		defer busyMuRef.Current.Unlock()
+		if pendingSelectKeyRef.Current != want {
+			return false
+		}
+		pendingSelectKeyRef.Current = ""
+		return true
+	}
+	setActionBusy := func(key string, tok busyToken) {
+		if !mountedRef.Current.Load() {
+			return
+		}
+		updateBusyActions(func(prev map[string]bool) map[string]bool {
+			if !mountedRef.Current.Load() || rpcGenRef.Current.Load() != tok.gen || !tok.keyCurrent() {
+				return prev
+			}
+			if prev[key] {
+				return prev
+			}
+			next := make(map[string]bool, len(prev)+1)
+			for k, v := range prev {
+				if v {
+					next[k] = true
+				}
+			}
+			next[key] = true
+			return next
+		})
+	}
+	tryAcquireBusy := func(key string) (busyToken, bool) {
+		busyMuRef.Current.Lock()
+		defer busyMuRef.Current.Unlock()
+		if busyRef.Current[key] {
+			return busyToken{}, false
+		}
+		busyRef.Current[key] = true
+		keyAtom := busyKeySeqRef.Current[key]
+		if keyAtom == nil {
+			keyAtom = &atomic.Uint64{}
+			busyKeySeqRef.Current[key] = keyAtom
+		}
+		return busyToken{
+			gen:     rpcGenRef.Current.Load(),
+			keySeq:  keyAtom.Add(1),
+			keyAtom: keyAtom,
+		}, true
+	}
+	releaseActionBusy := func(key string, tok busyToken) {
+		busyMuRef.Current.Lock()
+		stillCurrent := rpcGenRef.Current.Load() == tok.gen && tok.keyCurrent()
+		if stillCurrent {
+			delete(busyRef.Current, key)
+		}
+		busyMuRef.Current.Unlock()
+		if stillCurrent && mountedRef.Current.Load() {
+			updateBusyActions(func(prev map[string]bool) map[string]bool {
+				if !mountedRef.Current.Load() || rpcGenRef.Current.Load() != tok.gen || !tok.keyCurrent() {
+					return prev
+				}
+				if !prev[key] {
+					return prev
+				}
+				next := make(map[string]bool, len(prev))
+				for k, v := range prev {
+					if v && k != key {
+						next[k] = true
+					}
+				}
+				return next
+			})
+		}
+	}
+	isBusy := func(key string) bool { return busyActions[key] }
 
 	listSeqRef := m.UseRef(c, &atomic.Uint64{})
 	detailSeqRef := m.UseRef(c, &atomic.Uint64{})
 	detailCancelRef := m.UseRef(c, (context.CancelFunc)(nil))
-	forceModelsRefreshRef := m.UseRef(c, false)
+	forceModelsRefreshKeyRef := m.UseRef(c, &uiAtomicString{})
 	prevDetailKeyRef := m.UseRef(c, "")
 	prevProfileRef := m.UseRef(c, p.profile)
+	prevProfileSwitchSeqRef := m.UseRef(c, link.ProfileSwitchSeq)
+	prevLinkRevRef := m.UseRef(c, p.linkRev)
 	reSignInSeqRef := m.UseRef(c, &atomic.Uint64{})
 	reSignInMuRef := m.UseRef(c, &sync.Mutex{})
 	reSignInBusyKeyRef := m.UseRef(c, "")
 	addrGateRef := m.UseRef(c, &seqBusyGate{})
 	renameGateRef := m.UseRef(c, &seqBusyGate{})
-	primaryGateRef := m.UseRef(c, &seqBusyGate{})
-	provFilterFocusedRef := m.UseRef(c, false)
-	acctLabelFocusedRef := m.UseRef(c, false)
-	baseURLFocusedRef := m.UseRef(c, false)
-	modelsFocusedRef := m.UseRef(c, false)
-	listInitFocusedRef := m.UseRef(c, false)
-	userFocusMovedRef := m.UseRef(c, false)
-	pendingFocusIDRef := m.UseRef(c, "")
-	provListAutoFocus, setProvListAutoFocus := m.UseState(c, true)
+	primaryGuardSeqRef := m.UseRef(c, &atomic.Uint64{})
+	primaryGuardActiveSeqRef := m.UseRef(c, &atomic.Uint64{})
+	primarySaveGateRef := m.UseRef(c, &seqBusyGate{})
+	pendingNarrowListSeqRef := m.UseRef(c, &atomic.Uint64{})
+	provNavSeqRef := m.UseRef(c, &atomic.Uint64{})
+	anyModalOpenRef := m.UseRef(c, &atomic.Bool{})
+	provFilterFocusedRef := m.UseRef(c, &atomic.Bool{})
+	provModeCfgFocusedRef := m.UseRef(c, &atomic.Bool{})
+	provFilterClearFocusedRef := m.UseRef(c, &atomic.Bool{})
+	provListFocusedRef := m.UseRef(c, &atomic.Bool{})
+	detailScrollFocusedRef := m.UseRef(c, &atomic.Bool{})
+	detailScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	prevDetailScrollsRef := m.UseRef(c, false)
+	acctLabelFocusedRef := m.UseRef(c, &atomic.Bool{})
+	focusedBaseURLIDRef := m.UseRef(c, &uiAtomicString{})
+	focusedDetailCtrlRef := m.UseRef(c, &uiAtomicString{})
+	modelsFocusedRef := m.UseRef(c, &atomic.Bool{})
+	setPrimaryFocusedRef := m.UseRef(c, &atomic.Bool{})
+	initListFocused := &atomic.Bool{}
+	initListFocused.Store(p.embedded)
+	listInitFocusedRef := m.UseRef(c, initListFocused)
+	prevInitEmbeddedRef := m.UseRef(c, p.embedded)
+	narrowSingleRef := m.UseRef(c, &atomic.Bool{})
+	narrowSingleRef.Current.Store(narrowSingle)
+	prevLayoutModeRef := m.UseRef(c, layoutMode)
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	lastFocusSeqRef := m.UseRef(c, uint64(0))
+	userFocusMovedRef := m.UseRef(c, &atomic.Bool{})
+	pendingFocusRef := m.UseRef(c, &uiPendingFocus{})
+	postModalPendingRef := m.UseRef(c, false)
+	lastTopBarSeqRef := m.UseRef(c, &atomic.Uint64{})
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		return nil
+	}, m.OnMount)
+	curKeyRef := m.UseRef(c, &uiAtomicString{})
+	curProfileRef := m.UseRef(c, &uiAtomicString{})
+	curProfileRef.Current.Store(p.profile)
+	curProfileSwitchSeqRef := m.UseRef(c, &atomic.Uint64{})
+	curProfileSwitchSeqRef.Current.Store(link.ProfileSwitchSeq)
+	provListAutoFocus, setProvListAutoFocus := m.UseState(c, !p.embedded && !globalModalOpen && !anyUIModalOpen() && !topBarFocused.Load() && !isNavRailFocused())
+	markPaneFocus := func() {
+		topBarFocused.Store(false)
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		paneFocusedRef.Current.Store(true)
+	}
 	provListFocused, setProvListFocused := m.UseState(c, false)
+	provFilterFocused, setProvFilterFocused := m.UseState(c, false)
+	provToggleFocus, updateProvToggleFocus := m.UseUpdater(c, "")
+	setProvToggleFocus := func(id string) {
+		updateProvToggleFocus(func(string) string { return id })
+	}
+	clearProvToggleFocus := func(id string) {
+		updateProvToggleFocus(func(cur string) string {
+			if cur == id {
+				return ""
+			}
+			return cur
+		})
+	}
+	detailInputFocused, updateDetailInputFocused := m.UseUpdater(c, false)
+	modelsFocused, updateModelsFocused := m.UseUpdater(c, false)
+	syncDetailInputFocused := func() {
+		updateDetailInputFocused(func(bool) bool {
+			return acctLabelFocusedRef.Current.Load() || focusedBaseURLIDRef.Current.Load() != ""
+		})
+		updateModelsFocused(func(bool) bool {
+			return modelsFocusedRef.Current.Load()
+		})
+	}
+	clearModalPreservedFocusRefs := func() {
+		if modelsFocusedRef.Current.Swap(false) || modelsFocused {
+			updateModelsFocused(func(bool) bool { return false })
+		}
+		if modelsFilterEditing {
+			setModelsFilterEditing(false)
+		}
+		wasAcctLabel := acctLabelFocusedRef.Current.Swap(false)
+		wasBaseURL := focusedBaseURLIDRef.Current.Swap("") != ""
+		if wasAcctLabel || wasBaseURL || detailInputFocused {
+			updateDetailInputFocused(func(bool) bool { return false })
+		}
+		if provFilterFocusedRef.Current.Swap(false) || provFilterFocused {
+			setProvFilterFocused(false)
+		}
+		provModeCfgFocusedRef.Current.Store(false)
+		provFilterClearFocusedRef.Current.Store(false)
+		focusedDetailCtrlRef.Current.Store("")
+		setPrimaryFocusedRef.Current.Store(false)
+		detailScrollFocusedRef.Current.Store(false)
+		if provListFocusedRef.Current.Swap(false) || provListFocused {
+			setProvListFocused(false)
+		}
+	}
+	syncTopBarFocus := func(wasModalOpen bool) {
+		cur := topBarFocusSeq.Load()
+		navFocused := isNavRailFocused()
+		topFocused := topBarFocused.Load()
+		if topFocused || cur != lastTopBarSeqRef.Current.Load() || navFocused {
+			lastTopBarSeqRef.Current.Store(cur)
+			paneFocusedRef.Current.Store(false)
+			pendingFocusRef.Current.Clear()
+			listInitFocusedRef.Current.Store(true)
+			userFocusMovedRef.Current.Store(true)
+			setProvListAutoFocus(false)
+			if navFocused || (!wasModalOpen && topFocused) {
+				clearModalPreservedFocusRefs()
+			}
+		}
+	}
+	canQueueFocusFromAsync := func() bool {
+		return paneFocusedRef.Current.Load() &&
+			!topBarFocused.Load() &&
+			!isNavRailFocused() &&
+			topBarFocusSeq.Load() == lastTopBarSeqRef.Current.Load()
+	}
 
 	// Active server-driven Client.SignIn session state.
 	flow, updateFlowState := m.UseUpdater(c, signInFlowState{})
 	setFlow := func(next signInFlowState) { updateFlowState(func(signInFlowState) signInFlowState { return next }) }
 	flowInput, setFlowInput := m.UseState(c, "")
+	flowFocusKind, updateFlowFocusKind := m.UseUpdater(c, "")
+	setFlowFocusKind := func(kind string) {
+		updateFlowFocusKind(func(string) string { return kind })
+	}
+	clearFlowFocusKind := func(kind string) {
+		updateFlowFocusKind(func(cur string) string {
+			if cur == kind {
+				return ""
+			}
+			return cur
+		})
+	}
 	flowCancelRef := m.UseRef(c, (context.CancelFunc)(nil))
-	flowSeqRef := m.UseRef(c, uint64(0))
+	flowSeqRef := m.UseRef(c, &atomic.Uint64{})
 	flowPromptSeqRef := m.UseRef(c, &atomic.Uint64{})
-	flowActivePromptSeqRef := m.UseRef(c, uint64(0))
+	flowActivePromptSeqRef := m.UseRef(c, &atomic.Uint64{})
+	flowPromptsRef := m.UseRef(c, ([]*signInAskPrompt)(nil))
 	flowMuRef := m.UseRef(c, &sync.Mutex{})
 
-	modalOpen := flow.Active || flow.DoneMsg != "" || flow.ErrorMsg != "" || confirm != nil || methodPicker != nil || renameAcct != nil
-	m.UseKey(c, func(ev *m.KeyEvent) {
-		if anyUIModalOpen() || modalOpen || ev.DefaultPrevented() || ev.PropagationStopped() {
-			return
+	updateFlowIf := func(check func() bool, fn func(*signInFlowState)) bool {
+		if check != nil && !check() {
+			return false
 		}
-		if narrowSingle && narrowPane == "detail" && addrEditProv == "" && ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
-			ev.StopPropagation()
-			ev.PreventDefault()
-			pendingFocusIDRef.Current = "providers-list"
-			setNarrowPane("list")
-			return
-		}
-		if provFilterFocusedRef.Current || acctLabelFocusedRef.Current || baseURLFocusedRef.Current || modelsFocusedRef.Current {
-			return
-		}
-		if ev.Matches("/") {
-			ev.StopPropagation()
-			ev.PreventDefault()
-			if narrowSingle && narrowPane == "detail" {
-				pendingFocusIDRef.Current = "prov-filter"
-				setNarrowPane("list")
-				return
+		updateFlowState(func(prev signInFlowState) signInFlowState {
+			if check != nil && !check() {
+				return prev
 			}
-			appHandle.SetFocus("prov-filter")
+			next := prev
+			next.KeyEnvs = append([]string(nil), prev.KeyEnvs...)
+			next.Lines = append([]string(nil), prev.Lines...)
+			next.Advice = append([]string(nil), prev.Advice...)
+			next.Prompts = append([]*signInAskPrompt(nil), prev.Prompts...)
+			fn(&next)
+			return next
+		})
+		return check == nil || check()
+	}
+	updateFlowFor := func(seq uint64, fn func(*signInFlowState)) bool {
+		if seq == 0 {
+			return updateFlowIf(nil, fn)
 		}
-	})
+		return updateFlowIf(func() bool {
+			return flowSeqRef.Current.Load() == seq && mountedRef.Current.Load()
+		}, fn)
+	}
 
-	reload := func() {
-		cli := p.app.Client()
-		if cli == nil {
+	cancelPendingReSignInLookup := func() {
+		reSignInMuRef.Current.Lock()
+		reSignInSeqRef.Current.Add(1)
+		reSignInBusyKeyRef.Current = ""
+		reSignInMuRef.Current.Unlock()
+		setReSignInLoadingKey("")
+		setPendingReSignIn(nil)
+		setPendingMethodPicker(nil)
+	}
+
+	readPrimaryBusy := func() primaryBusyState {
+		return primaryBusyState{
+			guardSeq: primaryGuardActiveSeqRef.Current.Load(),
+			saveSeq:  primarySaveGateRef.Current.activeSeqValue(),
+		}
+	}
+	syncPrimarySaving := func() {
+		if !mountedRef.Current.Load() {
 			return
+		}
+		updatePrimaryBusy(func(primaryBusyState) primaryBusyState {
+			return readPrimaryBusy()
+		})
+	}
+	tryStartPrimaryGuard := func() (uint64, uint64, bool) {
+		reSignInMuRef.Current.Lock()
+		defer reSignInMuRef.Current.Unlock()
+		if primaryGuardActiveSeqRef.Current.Load() != 0 || primarySaveGateRef.Current.isActive() {
+			return 0, 0, false
+		}
+		seq := primaryGuardSeqRef.Current.Add(1)
+		primaryGuardActiveSeqRef.Current.Store(seq)
+		return seq, rpcGenRef.Current.Load(), true
+	}
+
+	cancelPendingPrimaryModel := func() {
+		reSignInMuRef.Current.Lock()
+		primaryGuardSeqRef.Current.Add(1)
+		primaryGuardActiveSeqRef.Current.Store(0)
+		reSignInMuRef.Current.Unlock()
+		setPendingPrimaryConfirm(nil)
+		syncPrimarySaving()
+	}
+
+	invalidatePendingReSignIn := func() {
+		cancelPendingReSignInLookup()
+		setMethodPicker(nil)
+	}
+
+	cancelSignInPrompts := func(prompts []*signInAskPrompt) {
+		for _, pr := range prompts {
+			if pr != nil {
+				select {
+				case pr.ReplyCh <- signInReply{Err: context.Canceled}:
+				default:
+				}
+			}
+		}
+	}
+
+	cancelSignIn := func() {
+		invalidatePendingReSignIn()
+		flowMuRef.Current.Lock()
+		flowSeqRef.Current.Add(1)
+		flowActivePromptSeqRef.Current.Swap(0)
+		cancel := flowCancelRef.Current
+		flowCancelRef.Current = nil
+		prompts := flowPromptsRef.Current
+		flowPromptsRef.Current = nil
+		flowMuRef.Current.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		cancelSignInPrompts(prompts)
+		updateFlowFor(0, func(f *signInFlowState) {
+			f.Prompts = nil
+			f.Active = false
+		})
+	}
+
+	updateAddrIfCurrent := func(gen, seq uint64, reqProfile string, reqSwitchSeq, startRollbackSeq uint64, fn func(*cloudAddrState)) {
+		if !mountedRef.Current.Load() ||
+			rpcGenRef.Current.Load() != gen ||
+			!addrGateRef.Current.isCurrent(seq) ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
+		updateAddrState(func(prev cloudAddrState) cloudAddrState {
+			if !mountedRef.Current.Load() ||
+				rpcGenRef.Current.Load() != gen ||
+				!addrGateRef.Current.isCurrent(seq) ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	finishAddrIfCurrent := func(gen, seq uint64, reqProfile string, reqSwitchSeq, startRollbackSeq uint64, fn func(*cloudAddrState)) {
+		sameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				rpcGenRef.Current.Load() == gen &&
+				addrGateRef.Current.isCurrent(seq) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !sameScope() {
+			return
+		}
+		updateAddrState(func(prev cloudAddrState) cloudAddrState {
+			if !sameScope() {
+				return prev
+			}
+			if !p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				prev.saving = false
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	updateListIfCurrent := func(seq uint64, fn func(*cloudListState)) {
+		if listSeqRef.Current.Load() != seq || !mountedRef.Current.Load() {
+			return
+		}
+		updateListState(func(prev cloudListState) cloudListState {
+			if listSeqRef.Current.Load() != seq || !mountedRef.Current.Load() {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	updateDetailIfCurrent := func(seq uint64, fn func(*cloudDetailState)) {
+		if detailSeqRef.Current.Load() != seq || !mountedRef.Current.Load() {
+			return
+		}
+		updateDetailState(func(prev cloudDetailState) cloudDetailState {
+			if detailSeqRef.Current.Load() != seq || !mountedRef.Current.Load() {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	markListResync := func(expectedGen uint64, reqProfile string, reqSwitchSeq uint64) {
+		same := func() bool {
+			return mountedRef.Current.Load() &&
+				(expectedGen == 0 || rpcGenRef.Current.Load() == expectedGen) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !same() {
+			return
+		}
+		updateListState(func(prev cloudListState) cloudListState {
+			if !same() || prev.resync {
+				return prev
+			}
+			prev.resync = true
+			return prev
+		})
+	}
+
+	reloadIfGen := func(expectedGen uint64) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		cli := p.app.Client()
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || tokSeq != reqSwitchSeq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			if cli != nil {
+				markListResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
+			return
+		}
+		busyMuRef.Current.Lock()
+		tokSeq, startRollbackSeq, ok = p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			(expectedGen != 0 && rpcGenRef.Current.Load() != expectedGen) ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			busyMuRef.Current.Unlock()
+			return
+		}
+		if !ok || tokSeq != reqSwitchSeq {
+			busyMuRef.Current.Unlock()
+			if cli != nil {
+				markListResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
+			return
+		}
+		if cli == nil {
+			pendingSelectKeyRef.Current = ""
 		}
 		seq := listSeqRef.Current.Add(1)
-		setLoading(true)
-		setLoadErr("")
+		busyMuRef.Current.Unlock()
+		listSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				listSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		listStillCurrent := func() bool {
+			return listSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		clearListLoading := func(markResync bool) {
+			if !listSameScope() {
+				return
+			}
+			updateListIfCurrent(seq, func(st *cloudListState) {
+				if !listSameScope() {
+					return
+				}
+				st.loading = false
+				if markResync {
+					st.resync = true
+				}
+			})
+		}
+		if cli == nil {
+			if !listStillCurrent() {
+				clearListLoading(false)
+				return
+			}
+			updateListIfCurrent(seq, func(st *cloudListState) {
+				if !listStillCurrent() {
+					if listSameScope() {
+						st.loading = false
+					}
+					return
+				}
+				st.profile = reqProfile
+				st.profileSwitchSeq = reqSwitchSeq
+				st.loading = false
+				st.resync = false
+			})
+			return
+		}
+		if !listStillCurrent() {
+			clearListLoading(true)
+			return
+		}
+		updateListIfCurrent(seq, func(st *cloudListState) {
+			if !listStillCurrent() {
+				if listSameScope() {
+					st.loading = false
+					st.resync = true
+				}
+				return
+			}
+			st.profile = reqProfile
+			st.profileSwitchSeq = reqSwitchSeq
+			st.loading = true
+			st.err = ""
+			st.resync = false
+		})
 		go func() {
+			committed := false
 			defer func() {
-				if listSeqRef.Current.Load() == seq {
-					setLoading(false)
+				if !committed && listSameScope() {
+					updateListIfCurrent(seq, func(st *cloudListState) {
+						if !listSameScope() {
+							return
+						}
+						st.loading = false
+						st.resync = true
+					})
 				}
 			}()
+			if !listStillCurrent() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			svc := providerv1connect.NewProviderServiceClient(cli.Conn())
-			r, err := svc.List(ctx, &providerv1.ListRequest{})
-			if listSeqRef.Current.Load() != seq {
+			var (
+				wg   sync.WaitGroup
+				r    *providerv1.ListResponse
+				err  error
+				sr   *providerv1.SpecsResponse
+				serr error
+			)
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				r, err = svc.List(ctx, &providerv1.ListRequest{})
+			}()
+			go func() {
+				defer wg.Done()
+				sr, serr = svc.Specs(ctx, &providerv1.SpecsRequest{})
+			}()
+			wg.Wait()
+
+			if !listStillCurrent() {
 				return
 			}
+			var errMsg string
 			if err != nil {
-				setLoadErr(state.ErrorMessage(err))
-			} else if r != nil {
-				setResp(r)
-				if len(r.GetProviders()) == 0 {
-					setListMode("add")
-				}
+				errMsg = cleanLocalGuidance(state.ErrorMessage(err))
+			} else if serr != nil {
+				errMsg = cleanLocalGuidance(state.ErrorMessage(serr))
 			}
-			sr, serr := svc.Specs(ctx, &providerv1.SpecsRequest{})
-			if listSeqRef.Current.Load() != seq {
+			var nextSpecs []*providerv1.Spec
+			hasSpecs := serr == nil && sr != nil
+			if hasSpecs {
+				nextSpecs = sr.GetSpecs()
+			}
+			if !listStillCurrent() {
 				return
 			}
-			if serr != nil {
-				if err == nil {
-					setLoadErr(state.ErrorMessage(serr))
+			committed = true
+			updateListIfCurrent(seq, func(st *cloudListState) {
+				if !listStillCurrent() {
+					if listSameScope() {
+						st.loading = false
+						st.resync = true
+					}
+					return
 				}
-			} else if sr != nil {
-				setSpecs(sr.GetSpecs())
-			}
-			bumpDetailRefresh(func(n uint64) uint64 { return n + 1 })
+				st.profile = reqProfile
+				st.profileSwitchSeq = reqSwitchSeq
+				st.loaded = true
+				st.loading = false
+				st.err = errMsg
+				st.resync = false
+				st.detailRefresh++
+				if err == nil && r != nil {
+					st.resp = r
+				}
+				if hasSpecs {
+					st.specs = nextSpecs
+				}
+			})
 		}()
 	}
+	reload := func() {
+		reloadIfGen(0)
+	}
 
+	// Track component mount state and cancel in-flight requests on unmount.
+	// Declared before the link/profile reload effect so mountedRef is true before initial reload runs.
 	m.UseEffect(c, func() m.Cleanup {
-		if prevProfileRef.Current != p.profile {
-			prevProfileRef.Current = p.profile
-			setResp(nil)
-			setSpecs(nil)
-			setSelectedKey("")
-			setMethods(nil)
-			setModels(nil)
-			setRenameAcct(nil)
-			setConfirm(nil)
-			setMethodPicker(nil)
-		}
-		renameGateRef.Current.invalidate()
-		setRenameSaving(false)
-		reload()
-		return nil
-	}, p.linkRev, p.profile)
-
-	// Cancel any in-flight sign-in or detail request if the component unmounts.
-	m.UseEffect(c, func() m.Cleanup {
+		mountedRef.Current.Store(true)
 		return func() {
+			mountedRef.Current.Store(false)
+			focusedBaseURLIDRef.Current.Store("")
+			focusedDetailCtrlRef.Current.Store("")
+			provModeCfgFocusedRef.Current.Store(false)
+			provFilterClearFocusedRef.Current.Store(false)
+			busyMuRef.Current.Lock()
+			rpcGenRef.Current.Add(1)
 			listSeqRef.Current.Add(1)
+			clear(busyRef.Current)
+			pendingSelectKeyRef.Current = ""
+			busyMuRef.Current.Unlock()
 			reSignInMuRef.Current.Lock()
 			reSignInSeqRef.Current.Add(1)
 			reSignInBusyKeyRef.Current = ""
+			primaryGuardSeqRef.Current.Add(1)
+			primaryGuardActiveSeqRef.Current.Store(0)
+			primarySaveGateRef.Current.invalidate()
 			reSignInMuRef.Current.Unlock()
 			addrGateRef.Current.invalidate()
 			renameGateRef.Current.invalidate()
-			primaryGateRef.Current.invalidate()
+			detailSeqRef.Current.Add(1)
 			if detailCancelRef.Current != nil {
 				detailCancelRef.Current()
 				detailCancelRef.Current = nil
 			}
 			flowMuRef.Current.Lock()
-			flowSeqRef.Current++
-			flowActivePromptSeqRef.Current = 0
+			flowSeqRef.Current.Add(1)
+			flowActivePromptSeqRef.Current.Swap(0)
 			cancel := flowCancelRef.Current
 			flowCancelRef.Current = nil
+			prompts := flowPromptsRef.Current
+			flowPromptsRef.Current = nil
 			flowMuRef.Current.Unlock()
 			if cancel != nil {
 				cancel()
 			}
+			cancelSignInPrompts(prompts)
 		}
 	}, m.OnMount)
+
+	flowModalOpen := flow.Active || flow.DoneMsg != "" || flow.ErrorMsg != ""
+	localModalCount := int32(0)
+	if flowModalOpen {
+		localModalCount++
+	}
+	if confirm != nil {
+		localModalCount++
+	}
+	if methodPicker != nil {
+		localModalCount++
+	}
+	if renameAcct != nil {
+		localModalCount++
+	}
+	modalOpen := localModalCount > 0
+	anyModalOpen := modalOpen || globalModalOpen || anyUIModalOpen()
+	anyModalOpenRef.Current.Store(anyModalOpen)
+	otherModalOpen := flowModalOpen || methodPicker != nil || renameAcct != nil || globalModalOpen || uiModalCount() > localModalCount
+
+	// Cancel any in-flight account re-sign-in lookup or primary-model Guard check when a modal opens.
+	m.UseEffect(c, func() m.Cleanup {
+		if anyModalOpen {
+			cancelPendingReSignInLookup()
+			cancelPendingPrimaryModel()
+		}
+		return nil
+	}, anyModalOpen, otherModalOpen)
+
+	m.UseEffect(c, func() m.Cleanup {
+		busyMuRef.Current.Lock()
+		rpcGenRef.Current.Add(1)
+		listSeqRef.Current.Add(1)
+		clear(busyRef.Current)
+		busyMuRef.Current.Unlock()
+		addrGateRef.Current.invalidate()
+		renameGateRef.Current.invalidate()
+		updateBusyActions(func(map[string]bool) map[string]bool { return map[string]bool{} })
+		linkChanged := prevLinkRevRef.Current != p.linkRev
+		prevLinkRevRef.Current = p.linkRev
+		profileSwitched := prevProfileSwitchSeqRef.Current != link.ProfileSwitchSeq
+		prevProfileSwitchSeqRef.Current = link.ProfileSwitchSeq
+		profileChanged := prevProfileRef.Current != p.profile || profileSwitched
+		if profileChanged {
+			prevProfileRef.Current = p.profile
+			provNavSeqRef.Current.Add(1)
+			forceModelsRefreshKeyRef.Current.Store("")
+			setPendingSelectKey("")
+			setPendingNarrowList(pendingNarrowListReq{})
+			pendingFocusRef.Current.Clear()
+			setProvToggleFocus("")
+			updateListState(func(cloudListState) cloudListState {
+				return cloudListState{
+					profile:          p.profile,
+					profileSwitchSeq: link.ProfileSwitchSeq,
+				}
+			})
+			setListMode("configured")
+			setSelectedKey("")
+			setProvFilter("")
+			updateDetailState(func(cloudDetailState) cloudDetailState { return cloudDetailState{} })
+			setModelsFilter("")
+			updateAddrState(func(cloudAddrState) cloudAddrState { return cloudAddrState{} })
+			setAccountTitle("")
+			setSelectedModel("")
+			setBaseURL("")
+			setBaseURLEdited(false)
+			prevDetailKeyRef.Current = ""
+			externalModalOpen := uiModalCount() > localModalCount || (localModalCount == 0 && globalModalOpen)
+			clearModalPreservedFocusRefs()
+			syncTopBarFocus(anyModalOpen || anyUIModalOpen())
+			if paneFocusedRef.Current.Load() {
+				if externalModalOpen {
+					pendingFocusRef.Current.Set("providers-list", "", "")
+				} else {
+					parkID := "prov-refresh"
+					if narrowSingle {
+						setNarrowPane("list")
+						parkID = "prov-pane-list"
+					}
+					pendingFocusRef.Current.Set("providers-list", "", parkID)
+					if !anyModalOpen && !anyUIModalOpen() && appHandle.SetFocus != nil {
+						appHandle.SetFocus(parkID)
+					}
+					bumpFocusTick(func(n uint64) uint64 { return n + 1 })
+				}
+			}
+		} else {
+			updateListState(func(prev cloudListState) cloudListState {
+				prev.profile = p.profile
+				prev.profileSwitchSeq = link.ProfileSwitchSeq
+				if linkChanged {
+					prev.loaded = false
+				}
+				prev.loading = false
+				prev.resync = false
+				return prev
+			})
+			if linkChanged {
+				updateDetailState(func(prev cloudDetailState) cloudDetailState {
+					prev.resync = false
+					return prev
+				})
+			}
+		}
+		if profileChanged || linkChanged {
+			cancelSignIn()
+			setFlow(signInFlowState{})
+			setFlowInput("")
+			setRenameAcct(nil)
+			setConfirm(nil)
+			setPendingPrimaryConfirm(nil)
+			setMethodPicker(nil)
+		}
+		reSignInMuRef.Current.Lock()
+		primaryGuardSeqRef.Current.Add(1)
+		primaryGuardActiveSeqRef.Current.Store(0)
+		primarySaveGateRef.Current.invalidate()
+		reSignInMuRef.Current.Unlock()
+		syncPrimarySaving()
+		setRenameSaving(false)
+		reload()
+		return nil
+	}, p.linkRev, p.profile, link.ProfileSwitchSeq)
+
+	pendingSelectAppliedRef := m.UseRef(c, "")
+	m.UseEffect(c, func() m.Cleanup {
+		if resp == nil {
+			if !loading {
+				if pendingKey := peekPendingSelectKey(); pendingKey != "" {
+					clearPendingSelectKeyIf(pendingKey)
+				}
+			}
+			return nil
+		}
+		if pendingKey := peekPendingSelectKey(); pendingKey != "" {
+			matched := false
+			if provName, ok := strings.CutPrefix(pendingKey, "p:"); ok {
+				for _, pr := range resp.GetProviders() {
+					if pr.GetName() == provName {
+						matched = true
+						if clearPendingSelectKeyIf(pendingKey) {
+							provNavSeqRef.Current.Add(1)
+							pendingSelectAppliedRef.Current = pendingKey
+							setProvFilter("")
+							setListMode("configured")
+							setSelectedKey(pendingKey)
+						}
+						break
+					}
+				}
+			}
+			if !matched && !loading {
+				clearPendingSelectKeyIf(pendingKey)
+			}
+		}
+		return nil
+	}, resp, loading)
 
 	configured := m.UseMemo(c, func() []provEntry {
 		if resp == nil {
@@ -766,6 +2207,7 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 		return out
 	}, specs)
+	noProvidersLoaded := len(configured) == 0 && len(addable) == 0
 
 	filterQuery := strings.ToLower(strings.TrimSpace(provFilter))
 
@@ -836,6 +2278,12 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	if len(configured) == 0 {
 		effectiveMode = "add"
 	}
+	m.UseEffect(c, func() m.Cleanup {
+		if resp != nil && !loading && listMode == "configured" && len(configured) == 0 {
+			setListMode("add")
+		}
+		return nil
+	}, resp, loading, listMode)
 	activeRows := configuredRows
 	if effectiveMode == "add" {
 		activeRows = addableRows
@@ -861,62 +2309,621 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		pIdx = firstSelectable
 		cur = &activeRows[firstSelectable]
 	}
-	selectEntryAt := func(idx int) {
-		if idx < 0 || idx >= len(activeRows) {
-			return
-		}
-		if !activeRows[idx].IsHeader && !activeRows[idx].IsSpacer {
-			setSelectedKey(activeRows[idx].Key)
-			return
-		}
-		// Skip non-selectable group headers and spacer rows in the direction of movement.
-		step := 1
-		if idx < pIdx {
-			step = -1
-		}
-		for j := idx + step; j >= 0 && j < len(activeRows); j += step {
-			if !activeRows[j].IsHeader && !activeRows[j].IsSpacer {
-				setSelectedKey(activeRows[j].Key)
-				return
-			}
-		}
-		for j := idx - step; j >= 0 && j < len(activeRows); j -= step {
-			if !activeRows[j].IsHeader && !activeRows[j].IsSpacer {
-				setSelectedKey(activeRows[j].Key)
-				return
-			}
-		}
-	}
-
 	curKey := ""
 	if cur != nil {
 		curKey = cur.Key
 	}
+	curKeyRef.Current.Store(curKey)
+	var (
+		methods        []*providerv1.SignInMethod
+		methodsLoading bool
+		methodsErr     string
+		models         []string
+		modelsErr      string
+	)
+	if curKey != "" {
+		if detailState.forKey == curKey {
+			methods = detailState.methods
+			methodsLoading = detailState.methodsLoading
+			methodsErr = detailState.methodsErr
+			models = detailState.models
+			modelsErr = detailState.modelsErr
+		} else {
+			if p.app.Client() != nil {
+				methodsLoading = true
+			}
+			if cur != nil && cur.Prov != nil {
+				models = cur.Prov.GetModels()
+			}
+		}
+	}
 
-	// Ensure the providers master list receives active focus once populated, including after an
-	// empty configured list auto-switches to All, unless the user explicitly focused elsewhere.
-	hasRows := len(activeRows) > 0
+	resetPending := prevLinkRevRef.Current != p.linkRev ||
+		prevProfileRef.Current != p.profile ||
+		prevProfileSwitchSeqRef.Current != link.ProfileSwitchSeq
+	lastRollbackSeqRef := m.UseRef(c, link.SwitchRollbackSeq)
 	m.UseEffect(c, func() m.Cleanup {
-		if !hasRows {
-			setProvListFocused(false)
+		if resetPending {
+			lastRollbackSeqRef.Current = link.SwitchRollbackSeq
 			return nil
 		}
-		if modalOpen || userFocusMovedRef.Current || (narrowSingle && narrowPane == "detail") {
+		rollbackChanged := link.SwitchRollbackSeq != lastRollbackSeqRef.Current
+		anyResync := listState.resync || detailState.resync
+		if (!rollbackChanged && !anyResync) ||
+			!p.app.CheckProfileSeq(link.ProfileSwitchSeq) ||
+			(p.app.Link != nil && p.app.Link.Get().ProfileSwitchSeq != link.ProfileSwitchSeq) {
 			return nil
 		}
-		if !listInitFocusedRef.Current && appHandle.SetFocus != nil {
-			listInitFocusedRef.Current = true
-			appHandle.SetFocus("providers-list")
+		lastRollbackSeqRef.Current = link.SwitchRollbackSeq
+		if p.app.Client() == nil {
+			return nil
+		}
+		provLoaded := listState.loaded && listState.profile == p.profile && listState.profileSwitchSeq == link.ProfileSwitchSeq
+		if (rollbackChanged && !provLoaded) || listState.resync {
+			if listState.resync {
+				updateListState(func(prev cloudListState) cloudListState {
+					if !prev.resync {
+						return prev
+					}
+					prev.resync = false
+					return prev
+				})
+			}
+			if detailState.resync {
+				updateDetailState(func(prev cloudDetailState) cloudDetailState {
+					if !prev.resync {
+						return prev
+					}
+					prev.resync = false
+					return prev
+				})
+			}
+			reload()
+		} else if curKey != "" && (detailState.resync || (rollbackChanged && (detailState.forKey != curKey || !detailState.methodsLoaded || (cur != nil && cur.Prov != nil && !detailState.modelsLoaded)))) {
+			if detailState.resync {
+				updateDetailState(func(prev cloudDetailState) cloudDetailState {
+					if !prev.resync {
+						return prev
+					}
+					prev.resync = false
+					return prev
+				})
+			}
+			bumpDetailRefresh(func(n uint64) uint64 { return n + 1 })
+		} else if detailState.resync {
+			updateDetailState(func(prev cloudDetailState) cloudDetailState {
+				if !prev.resync {
+					return prev
+				}
+				prev.resync = false
+				return prev
+			})
 		}
 		return nil
-	}, hasRows, effectiveMode, modalOpen, narrowSingle, narrowPane)
+	}, link.SwitchRollbackSeq, listState.resync, detailState.resync)
 
-	// Resolve deferred pane focus after narrow switcher transitions mount the target widget.
+	selectEntryAt := func(idx int) {
+		if idx < 0 || idx >= len(activeRows) {
+			return
+		}
+		if activeRows[idx].IsHeader || activeRows[idx].IsSpacer {
+			return
+		}
+		key := activeRows[idx].Key
+		if key != selectedKey || key != curKey {
+			provNavSeqRef.Current.Add(1)
+			pendingFocusRef.Current.Clear()
+			setPendingSelectKey("")
+		}
+		setSelectedKey(key)
+	}
+
+	detailVisible := !narrowSingle || narrowPane == "detail"
+	addrEditorVisible := addrEditProv != "" && cur != nil && cur.Prov != nil && cur.Prov.GetOwn() && cur.Prov.GetName() == addrEditProv && detailVisible
+	acctLabelVisible := detailVisible && cur != nil && cur.Prov != nil
+	specBaseURLVisible := detailVisible && cur != nil && cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal())
+	isBaseURLIDPresent := func(id string) bool {
+		if !detailVisible || id == "" {
+			return false
+		}
+		switch {
+		case specBaseURLVisible && id == "spec-baseurl":
+			return true
+		case addrEditorVisible && id == "prov-addr-input-"+cur.Prov.GetName():
+			return true
+		case addrEditorVisible && addrNeedsKey && id == "prov-addr-key-"+cur.Prov.GetName():
+			return true
+		default:
+			return false
+		}
+	}
+	focusedBaseURLID := focusedBaseURLIDRef.Current.Load()
+	focusedBaseURLPresent := isBaseURLIDPresent(focusedBaseURLID)
+	focusedTogglePresent := false
+	if provToggleFocus != "" && cur != nil && cur.Prov != nil && (!narrowSingle || narrowPane == "detail") {
+		provName := cur.Prov.GetName()
+		if provToggleFocus == "prov-en-"+provName || provToggleFocus == "prov-off-"+provName {
+			focusedTogglePresent = true
+		} else {
+			for _, ac := range cur.Prov.GetAccounts() {
+				rotKey := "acct-rot-" + provName + "-" + ac.GetName()
+				if provToggleFocus != rotKey {
+					continue
+				}
+				for _, act := range ac.GetActions() {
+					if act == providerv1.AccountAction_ACCOUNT_ACTION_ROTATION {
+						focusedTogglePresent = true
+						break
+					}
+				}
+				if focusedTogglePresent {
+					break
+				}
+			}
+		}
+	}
+	provToggleFocused := provToggleFocus != "" && focusedTogglePresent
+	mIdx := -1
+	selModelID := ""
+	modelsDisplayCount := 0
+	if cur != nil && cur.Prov != nil && len(models) > 0 {
+		matchedSelected := false
+		for i, mid := range models {
+			if modelsFilter != "" {
+				if _, _, ok := m.FuzzyMatch(modelsFilter, mid); !ok {
+					continue
+				}
+			}
+			modelsDisplayCount++
+			if mIdx < 0 {
+				mIdx = i
+				selModelID = mid
+			}
+			if !matchedSelected && mid == selectedModel {
+				mIdx = i
+				selModelID = mid
+				matchedSelected = true
+			}
+		}
+	}
+	selIsPrimary := cur != nil && cur.Prov != nil && resp != nil &&
+		resp.GetPrimaryProvider() == cur.Prov.GetName() &&
+		resp.GetPrimaryModel() == selModelID && selModelID != ""
+	modelsActive := modelsFocused && cur != nil && cur.Prov != nil && len(models) > 0 && (!narrowSingle || narrowPane == "detail")
+
+	onSubContextRef := m.UseRef(c, p.onSubContext)
+	onSubContextRef.Current = p.onSubContext
+	cloudSubCtx := "cloud:list"
+	if addrEditorVisible {
+		cloudSubCtx = "cloud:addr"
+	} else if provFilterFocused || detailInputFocused || (modelsActive && modelsFilterEditing) {
+		cloudSubCtx = "cloud:filter"
+	} else if modelsActive {
+		canSetPrimary := selModelID != "" && !selIsPrimary
+		switch {
+		case narrowSingle && narrowPane == "detail" && modelsFilter != "":
+			if canSetPrimary {
+				cloudSubCtx = "cloud:detail:models:filtered"
+			} else {
+				cloudSubCtx = "cloud:detail:models:filtered:primary"
+			}
+		case narrowSingle && narrowPane == "detail":
+			if canSetPrimary {
+				cloudSubCtx = "cloud:detail:models"
+			} else {
+				cloudSubCtx = "cloud:detail:models:primary"
+			}
+		case modelsFilter != "":
+			if canSetPrimary {
+				cloudSubCtx = "cloud:models:filtered"
+			} else {
+				cloudSubCtx = "cloud:models:filtered:primary"
+			}
+		default:
+			if canSetPrimary {
+				cloudSubCtx = "cloud:models"
+			} else {
+				cloudSubCtx = "cloud:models:primary"
+			}
+		}
+	} else if narrowSingle && narrowPane == "detail" {
+		if provToggleFocused {
+			cloudSubCtx = "cloud:detail:toggle"
+		} else {
+			cloudSubCtx = "cloud:detail"
+		}
+	} else if narrowSingle && narrowPane != "detail" && provListFocused && len(activeRows) > 0 {
+		cloudSubCtx = "cloud:narrow:list"
+	} else if !narrowSingle && provToggleFocused {
+		cloudSubCtx = "cloud:toggle"
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if onSubContextRef.Current != nil {
+			onSubContextRef.Current(cloudSubCtx)
+		}
+		return nil
+	}, cloudSubCtx, p.onSubContext != nil)
+
+	prevAddrEditProvRef := m.UseRef(c, addrEditProv)
+	// Clear stale input, toggle, and list focus state when narrow panes, address editor, removed toggles, or empty models unmount controls.
 	m.UseEffect(c, func() m.Cleanup {
-		target := pendingFocusIDRef.Current
-		if target == "" || modalOpen || appHandle.SetFocus == nil {
+		if narrowSingle && narrowPane == "detail" {
+			if !anyModalOpen && !anyUIModalOpen() {
+				provFilterFocusedRef.Current.Store(false)
+				provListFocusedRef.Current.Store(false)
+				provModeCfgFocusedRef.Current.Store(false)
+				provFilterClearFocusedRef.Current.Store(false)
+			}
+			setProvFilterFocused(false)
+			setProvListFocused(false)
+		}
+		if narrowSingle && narrowPane != "detail" {
+			if !anyModalOpen && !anyUIModalOpen() {
+				acctLabelFocusedRef.Current.Store(false)
+				focusedBaseURLIDRef.Current.Store("")
+				modelsFocusedRef.Current.Store(false)
+				setPrimaryFocusedRef.Current.Store(false)
+				focusedDetailCtrlRef.Current.Store("")
+			}
+			setModelsFilterEditing(false)
+			setProvToggleFocus("")
+		}
+		if provToggleFocus != "" && !focusedTogglePresent {
+			setProvToggleFocus("")
+		}
+		if len(models) == 0 && !anyModalOpen && !anyUIModalOpen() {
+			modelsFocusedRef.Current.Store(false)
+			setPrimaryFocusedRef.Current.Store(false)
+			setModelsFilterEditing(false)
+		}
+		if prevAddrEditProvRef.Current != "" && addrEditProv == "" && !anyModalOpen && !anyUIModalOpen() {
+			focusedBaseURLIDRef.Current.Store("")
+		}
+		prevAddrEditProvRef.Current = addrEditProv
+		if !anyModalOpen && !anyUIModalOpen() {
+			if !acctLabelVisible {
+				acctLabelFocusedRef.Current.Store(false)
+			}
+			if !isBaseURLIDPresent(focusedBaseURLIDRef.Current.Load()) {
+				focusedBaseURLIDRef.Current.Store("")
+			}
+			syncDetailInputFocused()
+		} else if narrowSingle && narrowPane != "detail" {
+			updateDetailInputFocused(func(bool) bool { return false })
+			updateModelsFocused(func(bool) bool { return false })
+		}
+		return nil
+	}, narrowSingle, narrowPane, addrEditProv, addrEditorVisible, acctLabelVisible, focusedBaseURLPresent, len(models) == 0, anyModalOpen, provToggleFocus != "" && !focusedTogglePresent)
+
+	clearUnrelatedPendingFocus := func(ev *m.FocusEvent) {
+		if ev == nil || ev.Target == nil || ev.RelatedTarget == nil || anyModalOpen || anyUIModalOpen() || postModalPendingRef.Current {
+			return
+		}
+		pf := pendingFocusRef.Current.Load()
+		if pf == nil || pf.target == "" {
+			return
+		}
+		id := ev.Target.ID()
+		if id == "" || pf.allows(id) ||
+			id == "prov-pane-list" || id == "prov-pane-detail" {
+			return
+		}
+		pendingFocusRef.Current.Clear()
+	}
+	closeAddrEditor := func(refocus bool, source string) {
+		if addrSaving || addrGateRef.Current.isActive() {
+			return
+		}
+		addrGateRef.Current.invalidate()
+		prov := addrEditProv
+		if refocus && prov != "" {
+			pendingFocusRef.Current.Set("prov-edit-addr-"+prov, source, "")
+		}
+		focusedBaseURLIDRef.Current.Store("")
+		syncDetailInputFocused()
+		updateAddrState(func(prev cloudAddrState) cloudAddrState {
+			prev.editProv = ""
+			prev.draft = ""
+			prev.needsKey = false
+			prev.keyDraft = ""
+			prev.saving = false
+			prev.err = ""
+			return prev
+		})
+	}
+	m.UseKey(c, func(ev *m.KeyEvent) {
+		if anyModalOpen || anyUIModalOpen() || ev.DefaultPrevented() || ev.PropagationStopped() {
+			return
+		}
+		syncTopBarFocus(false)
+		if addrEditorVisible && ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+			ev.StopPropagation()
+			ev.PreventDefault()
+			closeAddrEditor(paneFocusedRef.Current.Load(), "")
+			return
+		}
+		if paneFocusedRef.Current.Load() && narrowSingle && narrowPane == "detail" && !addrEditorVisible &&
+			!acctLabelFocusedRef.Current.Load() && focusedBaseURLIDRef.Current.Load() == "" && !modelsFocusedRef.Current.Load() &&
+			ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+			ev.StopPropagation()
+			ev.PreventDefault()
+			provNavSeqRef.Current.Add(1)
+			pendingFocusRef.Current.Set("providers-list", "", "prov-pane-list")
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("prov-pane-list")
+			}
+			setNarrowPane("list")
+			return
+		}
+		if addrEditorVisible || provFilterFocusedRef.Current.Load() || acctLabelFocusedRef.Current.Load() || focusedBaseURLIDRef.Current.Load() != "" || modelsFocusedRef.Current.Load() {
+			return
+		}
+		if ev.Matches("/") {
+			ev.StopPropagation()
+			ev.PreventDefault()
+			if narrowSingle && narrowPane == "detail" {
+				provNavSeqRef.Current.Add(1)
+				pendingFocusRef.Current.Set("prov-filter", "", "prov-pane-list")
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus("prov-pane-list")
+				}
+				setNarrowPane("list")
+				return
+			}
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("prov-filter")
+			}
+		}
+	})
+
+	hasRows := len(activeRows) > 0
+
+	detailEntryFocusID := func(entry *provEntry) string {
+		switch {
+		case entry != nil && entry.Prov != nil:
+			if addrEditProv != "" && entry.Prov.GetName() == addrEditProv && entry.Prov.GetOwn() {
+				if addrNeedsKey {
+					return "prov-addr-key-" + addrEditProv
+				}
+				return "prov-addr-input-" + addrEditProv
+			}
+			return "prov-en-" + entry.Prov.GetName()
+		case entry != nil && entry.Spec != nil && entry.Spec.GetSkipsCredentials():
+			return "spec-add-" + entry.Spec.GetName()
+		case entry != nil && entry.Spec != nil && (methodsLoading || (methodsErr == "" && len(methods) > 0) || entry.Key != curKey):
+			return "signin-meth-0"
+		case entry != nil && entry.Spec != nil && (entry.Spec.GetOwn() || entry.Spec.GetNeedsAddress() || entry.Spec.GetLocal()):
+			return "spec-baseurl"
+		default:
+			return "prov-refresh"
+		}
+	}
+
+	// Synchronously resolve breakpoint layout transitions, empty-list handoffs, and mounted
+	// pending focus targets before focus.repair() so focus never bounces to the top bar.
+	layoutFocusClaimed := false
+	listVisible := !narrowSingle || narrowPane != "detail"
+	provModeCfgHandoff := listVisible && len(configured) == 0 && provModeCfgFocusedRef.Current.Load()
+	provFilterClearHandoff := listVisible && provFilter == "" && provFilterClearFocusedRef.Current.Load()
+	prevAnyModalOpenRef := m.UseRef(c, anyModalOpen)
+	curProvOwnsAddr := cur != nil && cur.Prov != nil && cur.Prov.GetOwn()
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevAnyModalOpenRef.Current
+		prevAnyModalOpenRef.Current = modalNow
+		if modalNow {
+			postModalPendingRef.Current = false
 			return nil
 		}
+		layoutChanged := layoutMode != prevLayoutModeRef.Current
+		prevLayoutModeRef.Current = layoutMode
+		if isNavRailFocused() {
+			postModalPendingRef.Current = false
+			syncTopBarFocus(wasModalOpen)
+			return nil
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		preservePostModal := (wasModalOpen || postModalPendingRef.Current) && !isNavRailFocused() && (pendingFocusRef.Current.Target() != "" || (layoutChanged && paneFocusedRef.Current.Load()))
+		if !preservePostModal {
+			syncTopBarFocus(wasModalOpen)
+			if !wasModalOpen && topBarFocused.Load() {
+				return nil
+			}
+		}
+		if appHandle.SetFocus == nil {
+			return nil
+		}
+		if !listVisible {
+			provModeCfgFocusedRef.Current.Store(false)
+			provFilterClearFocusedRef.Current.Store(false)
+		}
+		if layoutChanged && paneFocusedRef.Current.Load() && pendingFocusRef.Current.Target() == "" {
+			provModeCfgFocusedRef.Current.Store(false)
+			provFilterClearFocusedRef.Current.Store(false)
+			if narrowSingle && narrowPane == "detail" && cur == nil {
+				listInitFocusedRef.Current.Store(true)
+				userFocusMovedRef.Current.Store(true)
+				if provListAutoFocus {
+					setProvListAutoFocus(false)
+				}
+				layoutFocusClaimed = true
+				if wasModalOpen {
+					pendingFocusRef.Current.Set("prov-refresh", "", "")
+					postModalPendingRef.Current = true
+					markPaneFocus()
+					return nil
+				}
+				appHandle.SetFocus("prov-refresh")
+				return nil
+			}
+			if narrowPane == "detail" && cur != nil {
+				target := detailEntryFocusID(cur)
+				if addrEditorVisible {
+					if curBaseID := focusedBaseURLIDRef.Current.Load(); isBaseURLIDPresent(curBaseID) {
+						target = curBaseID
+					}
+				} else if addrEditProv == "" {
+					if cur.Prov != nil && acctLabelFocusedRef.Current.Load() {
+						target = "prov-account-label"
+					} else if cur.Prov != nil && modelsFocusedRef.Current.Load() && len(models) > 0 {
+						// VirtualList remounts across narrowSingle with filter editing reset to false,
+						// so focus prov-models-<prov> directly to keep focus in-pane with modelsFilter intact.
+						target = "prov-models-" + cur.Prov.GetName()
+						if modelsFilterEditing {
+							setModelsFilterEditing(false)
+						}
+					} else if specBaseURLVisible && focusedBaseURLIDRef.Current.Load() == "spec-baseurl" {
+						target = "spec-baseurl"
+					}
+				}
+				if target == "signin-meth-0" {
+					if methodsLoading || prevDetailKeyRef.Current != curKey {
+						parkID := "prov-refresh"
+						if narrowSingle {
+							parkID = "prov-pane-detail"
+						}
+						pendingFocusRef.Current.Set(target, "", parkID)
+						layoutFocusClaimed = true
+						if wasModalOpen {
+							postModalPendingRef.Current = true
+							markPaneFocus()
+							return nil
+						}
+						appHandle.SetFocus(parkID)
+						return nil
+					}
+					if methodsErr != "" || len(methods) == 0 {
+						if cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()) {
+							target = "spec-baseurl"
+						} else {
+							target = "prov-refresh"
+						}
+					}
+				}
+				listInitFocusedRef.Current.Store(true)
+				userFocusMovedRef.Current.Store(true)
+				if provListAutoFocus {
+					setProvListAutoFocus(false)
+				}
+				layoutFocusClaimed = true
+				if wasModalOpen {
+					pendingFocusRef.Current.Set(target, "", "")
+					postModalPendingRef.Current = true
+					markPaneFocus()
+					return nil
+				}
+				appHandle.SetFocus(target)
+				return nil
+			}
+			if provFilterFocusedRef.Current.Load() {
+				listInitFocusedRef.Current.Store(true)
+				userFocusMovedRef.Current.Store(true)
+				if provListAutoFocus {
+					setProvListAutoFocus(false)
+				}
+				layoutFocusClaimed = true
+				if wasModalOpen {
+					pendingFocusRef.Current.Set("prov-filter", "", "")
+					postModalPendingRef.Current = true
+					markPaneFocus()
+					return nil
+				}
+				appHandle.SetFocus("prov-filter")
+				return nil
+			}
+			if hasRows {
+				listInitFocusedRef.Current.Store(true)
+				if provListAutoFocus {
+					setProvListAutoFocus(false)
+				}
+				layoutFocusClaimed = true
+				if wasModalOpen {
+					pendingFocusRef.Current.Set("providers-list", "", "")
+					postModalPendingRef.Current = true
+					markPaneFocus()
+					return nil
+				}
+				appHandle.SetFocus("providers-list")
+				return nil
+			}
+			if loading || (connecting && noProvidersLoaded) {
+				parkID := "prov-refresh"
+				if narrowSingle {
+					parkID = "prov-pane-list"
+				}
+				pendingFocusRef.Current.Set("providers-list", "", parkID)
+				layoutFocusClaimed = true
+				if wasModalOpen {
+					postModalPendingRef.Current = true
+					markPaneFocus()
+					return nil
+				}
+				appHandle.SetFocus(parkID)
+				return nil
+			}
+			listInitFocusedRef.Current.Store(true)
+			if provListAutoFocus {
+				setProvListAutoFocus(false)
+			}
+			layoutFocusClaimed = true
+			if wasModalOpen {
+				pendingFocusRef.Current.Set("prov-filter", "", "")
+				postModalPendingRef.Current = true
+				markPaneFocus()
+				return nil
+			}
+			appHandle.SetFocus("prov-filter")
+			return nil
+		}
+		if !hasRows && (provListFocused || provListFocusedRef.Current.Load()) && (!narrowSingle || narrowPane != "detail") &&
+			(!topBarFocused.Load() || wasModalOpen) && pendingFocusRef.Current.Target() == "" {
+			provListFocusedRef.Current.Store(false)
+			setProvListFocused(false)
+			if wasModalOpen {
+				markPaneFocus()
+			}
+			layoutFocusClaimed = true
+			appHandle.SetFocus("prov-filter")
+			return nil
+		}
+		if provModeCfgHandoff {
+			provModeCfgFocusedRef.Current.Store(false)
+			if (!topBarFocused.Load() || wasModalOpen) && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				layoutFocusClaimed = true
+				appHandle.SetFocus("prov-mode-add")
+				return nil
+			}
+		}
+		if provFilterClearHandoff {
+			provFilterClearFocusedRef.Current.Store(false)
+			if (!topBarFocused.Load() || wasModalOpen) && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				layoutFocusClaimed = true
+				appHandle.SetFocus("prov-filter")
+				return nil
+			}
+		}
+		// On modal-close commits, focus.repair() pops the trap return target after UseLayoutEffect,
+		// so keep pendingFocusRef for passive UseEffect to apply after focus.repair().
+		if wasModalOpen || postModalPendingRef.Current {
+			if preservePostModal && pendingFocusRef.Current.Target() != "" && topBarFocused.Load() {
+				topBarFocused.Store(false)
+				lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+			}
+			return nil
+		}
+		pf := pendingFocusRef.Current.Load()
+		if pf == nil || pf.target == "" {
+			return nil
+		}
+		target := pf.target
 		if narrowSingle {
 			if (target == "providers-list" || target == "prov-filter") && narrowPane != "list" {
 				return nil
@@ -925,30 +2932,538 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				return nil
 			}
 		}
-		if target == "signin-meth-0" && methodsLoading {
+		origTarget := target
+		switch {
+		case target == "providers-list":
+			if (loading || (connecting && noProvidersLoaded)) && !hasRows {
+				return nil
+			}
+			if !hasRows {
+				target = "prov-filter"
+			}
+		case target == "prov-filter":
+		case target == "signin-meth-0":
+			if methodsLoading || prevDetailKeyRef.Current != curKey {
+				return nil
+			}
+			if methodsErr != "" || len(methods) == 0 {
+				if cur != nil && cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()) {
+					target = "spec-baseurl"
+				} else {
+					target = "prov-refresh"
+				}
+			}
+		case strings.HasPrefix(target, "prov-addr-input-"):
+			provName, _ := strings.CutPrefix(target, "prov-addr-input-")
+			if addrEditProv != provName || curKey != "p:"+provName || !curProvOwnsAddr {
+				return nil
+			}
+		case strings.HasPrefix(target, "prov-addr-key-"):
+			provName, _ := strings.CutPrefix(target, "prov-addr-key-")
+			if addrEditProv != provName || !addrNeedsKey || curKey != "p:"+provName || !curProvOwnsAddr {
+				return nil
+			}
+		case strings.HasPrefix(target, "prov-edit-addr-"):
+			provName, _ := strings.CutPrefix(target, "prov-edit-addr-")
+			if addrEditProv != "" || curKey != "p:"+provName || !curProvOwnsAddr {
+				return nil
+			}
+		case strings.HasPrefix(target, "prov-en-"):
+			provName, _ := strings.CutPrefix(target, "prov-en-")
+			if curKey != "p:"+provName {
+				return nil
+			}
+		case target == "prov-account-label":
+			if cur == nil || cur.Prov == nil {
+				return nil
+			}
+		case strings.HasPrefix(target, "prov-models-"):
+			provName, _ := strings.CutPrefix(target, "prov-models-")
+			if curKey != "p:"+provName || len(models) == 0 {
+				return nil
+			}
+		case strings.HasPrefix(target, "acct-rename-"):
+			provName, hasProv := strings.CutPrefix(pf.park, "prov-en-")
+			if !hasProv && cur != nil && cur.Prov != nil {
+				provName = cur.Prov.GetName()
+			}
+			foundRenameBtn := false
+			if provName != "" && cur != nil && cur.Prov != nil && cur.Prov.GetName() == provName {
+				if wantAcct, ok := strings.CutPrefix(target, "acct-rename-"+provName+"-"); ok && wantAcct != "" {
+					for _, ac := range cur.Prov.GetAccounts() {
+						if ac.GetName() == wantAcct && slices.Contains(ac.GetActions(), providerv1.AccountAction_ACCOUNT_ACTION_RENAME) {
+							foundRenameBtn = true
+							break
+						}
+					}
+				}
+			}
+			if !foundRenameBtn {
+				if loading {
+					return nil
+				}
+				if provName != "" && cur != nil && cur.Prov != nil && cur.Prov.GetName() == provName {
+					target = "prov-en-" + provName
+				} else {
+					target = detailEntryFocusID(cur)
+					if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+						target = "prov-refresh"
+					}
+				}
+			}
+		case strings.HasPrefix(target, "spec-add-"):
+			specName, _ := strings.CutPrefix(target, "spec-add-")
+			if cur == nil || cur.Spec == nil || cur.Spec.GetName() != specName || !cur.Spec.GetSkipsCredentials() {
+				return nil
+			}
+		case target == "spec-baseurl":
+			if cur == nil || cur.Spec == nil || !(cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()) {
+				return nil
+			}
+		case target == "prov-refresh":
+		default:
 			return nil
 		}
-		pendingFocusIDRef.Current = ""
-		if target == "signin-meth-0" && (methodsErr != "" || len(methods) == 0) {
+		pendingFocusRef.Current.ClearIf(origTarget)
+		layoutFocusClaimed = true
+		appHandle.SetFocus(target)
+		return nil
+	}, layoutMode, narrowSingle, narrowPane, anyModalOpen, curKey, curProvOwnsAddr, hasRows, len(configured) == 0, provFilter == "", provModeCfgHandoff, provFilterClearHandoff, loading, connecting, noProvidersLoaded, methodsLoading, methodsErr != "", len(methods), len(models), addrEditProv, addrNeedsKey, resp, focusTick, provListFocused, p.focusSeq)
+
+	// Return narrow view to the provider list on the UI thread after removing the selected provider.
+	// Declared before the post-modal focus recovery effect so a same-batch confirm-close and reload
+	// clears any momentary top-bar bounce before syncTopBarFocus() runs there.
+	prevNarrowModalOpenRef := m.UseRef(c, anyModalOpen)
+	m.UseEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevNarrowModalOpenRef.Current
+		prevNarrowModalOpenRef.Current = modalNow
+		req := pendingNarrowList
+		if req.seq == 0 {
 			return nil
+		}
+		setPendingNarrowList(pendingNarrowListReq{})
+		if !mountedRef.Current.Load() ||
+			rpcGenRef.Current.Load() != req.gen ||
+			provNavSeqRef.Current.Load() != req.navSeq ||
+			p.profile != req.profile ||
+			link.ProfileSwitchSeq != req.switchSeq ||
+			!p.app.CheckProfileStable(req.switchSeq, req.rollbackSeq) ||
+			p.app.Link.Get().ProfileSwitchSeq != req.switchSeq {
+			return nil
+		}
+		preservePostModal := wasModalOpen && !modalNow && req.claimFocus && !isNavRailFocused()
+		canClaimFocus := req.claimFocus && (preservePostModal || canQueueFocusFromAsync())
+		if narrowSingle {
+			if canClaimFocus {
+				if !modalNow {
+					if preservePostModal {
+						markPaneFocus()
+					}
+					pendingFocusRef.Current.Set("providers-list", "", "prov-pane-list")
+					if narrowPane == "detail" {
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus("prov-pane-list")
+						}
+					} else {
+						bumpFocusTick(func(n uint64) uint64 { return n + 1 })
+					}
+				} else {
+					pendingFocusRef.Current.Set("providers-list", "", "")
+				}
+			}
+			setNarrowPane("list")
+			return nil
+		}
+		setNarrowPane("list")
+		if canClaimFocus {
+			if preservePostModal {
+				markPaneFocus()
+			}
+			pendingFocusRef.Current.Set("providers-list", "", "")
+			if !modalNow {
+				bumpFocusTick(func(n uint64) uint64 { return n + 1 })
+			}
+		}
+		return nil
+	}, pendingNarrowList, narrowSingle, narrowPane, anyModalOpen)
+
+	// Resolve post-modal deferred focus (after focus.repair() pops trap return targets)
+	// and handle live focus activation from the workspace navigation rail or drawer.
+	// Declared before the initial-focus effect so post-modal focus recovery clears any
+	// momentary top-bar bounce before syncTopBarFocus() runs there.
+	prevUseEffectModalOpenRef := m.UseRef(c, anyModalOpen)
+	m.UseEffect(c, func() m.Cleanup {
+		justSelectedKey := pendingSelectAppliedRef.Current
+		pendingSelectAppliedRef.Current = ""
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevUseEffectModalOpenRef.Current
+		prevUseEffectModalOpenRef.Current = modalNow
+		if modalNow {
+			postModalPendingRef.Current = false
+			return nil
+		}
+		wasPostModalPending := postModalPendingRef.Current
+		postModalPendingRef.Current = false
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			lastFocusSeqRef.Current = p.focusSeq
+			clearModalPreservedFocusRefs()
+			topBarFocused.Store(false)
+			lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+			listInitFocusedRef.Current.Store(true)
+			userFocusMovedRef.Current.Store(true)
+			if provListAutoFocus {
+				setProvListAutoFocus(false)
+			}
+			pendingFocusRef.Current.Clear()
+			if narrowSingle && narrowPane == "detail" {
+				target := detailEntryFocusID(cur)
+				if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+					pendingFocusRef.Current.Set(target, "", "prov-pane-detail")
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus("prov-pane-detail")
+					}
+					return nil
+				}
+				if target == "signin-meth-0" && (methodsErr != "" || len(methods) == 0) {
+					if cur != nil && cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()) {
+						target = "spec-baseurl"
+					} else {
+						target = "prov-refresh"
+					}
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(target)
+				}
+				return nil
+			}
+			if len(activeRows) > 0 {
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus("providers-list")
+				}
+				return nil
+			}
+			if loading || (connecting && noProvidersLoaded) {
+				parkID := "prov-refresh"
+				if narrowSingle {
+					parkID = "prov-pane-list"
+				}
+				pendingFocusRef.Current.Set("providers-list", "", parkID)
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(parkID)
+				}
+				return nil
+			}
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("prov-filter")
+			}
+			return nil
+		}
+		preservePostModal := (wasModalOpen || wasPostModalPending) && pendingFocusRef.Current.Target() != "" && !isNavRailFocused()
+		if !preservePostModal {
+			syncTopBarFocus(wasModalOpen)
+		}
+		pf := pendingFocusRef.Current.Load()
+		if pf == nil || pf.target == "" || appHandle.SetFocus == nil {
+			return nil
+		}
+		parkPostModalWait := func() {
+			if !preservePostModal {
+				return
+			}
+			parkID := "prov-refresh"
+			if narrowSingle {
+				if narrowPane == "detail" {
+					parkID = "prov-pane-detail"
+				} else {
+					parkID = "prov-pane-list"
+				}
+			} else if cur != nil && cur.Prov != nil && pf.park == "prov-en-"+cur.Prov.GetName() {
+				parkID = pf.park
+			}
+			pendingFocusRef.Current.Set(pf.target, pf.source, parkID)
+			markPaneFocus()
+			appHandle.SetFocus(parkID)
+		}
+		isValidDetailPending := func(t string) bool {
+			switch {
+			case t == "prov-refresh":
+				return true
+			case t == "signin-meth-0":
+				return cur != nil && cur.Spec != nil
+			case t == "spec-baseurl":
+				return cur != nil && cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal())
+			case strings.HasPrefix(t, "spec-add-"):
+				specName, _ := strings.CutPrefix(t, "spec-add-")
+				return cur != nil && cur.Spec != nil && cur.Spec.GetName() == specName && cur.Spec.GetSkipsCredentials()
+			case strings.HasPrefix(t, "prov-en-"):
+				provName, _ := strings.CutPrefix(t, "prov-en-")
+				return curKey == "p:"+provName || peekPendingSelectKey() == "p:"+provName || justSelectedKey == "p:"+provName || loading
+			case strings.HasPrefix(t, "acct-rename-"):
+				return loading || cur != nil
+			case t == "prov-account-label":
+				return cur != nil && cur.Prov != nil
+			case strings.HasPrefix(t, "prov-models-"):
+				provName, _ := strings.CutPrefix(t, "prov-models-")
+				return curKey == "p:"+provName && len(models) > 0
+			case strings.HasPrefix(t, "prov-edit-addr-"):
+				provName, _ := strings.CutPrefix(t, "prov-edit-addr-")
+				return addrEditProv == "" && curKey == "p:"+provName && curProvOwnsAddr
+			case strings.HasPrefix(t, "prov-addr-input-"):
+				provName, _ := strings.CutPrefix(t, "prov-addr-input-")
+				return addrEditProv == provName && curKey == "p:"+provName && curProvOwnsAddr
+			case strings.HasPrefix(t, "prov-addr-key-"):
+				provName, _ := strings.CutPrefix(t, "prov-addr-key-")
+				return addrEditProv == provName && addrNeedsKey && curKey == "p:"+provName && curProvOwnsAddr
+			default:
+				return false
+			}
+		}
+		target := pf.target
+		if narrowSingle {
+			if (target == "providers-list" || target == "prov-filter") && narrowPane != "list" {
+				if preservePostModal {
+					pendingFocusRef.Current.Set(target, pf.source, "prov-pane-list")
+					markPaneFocus()
+					appHandle.SetFocus("prov-pane-list")
+					setNarrowPane("list")
+				}
+				return nil
+			}
+			if target != "providers-list" && target != "prov-filter" && narrowPane != "detail" {
+				if preservePostModal {
+					if isValidDetailPending(target) {
+						pendingFocusRef.Current.Set(target, pf.source, "prov-pane-detail")
+						markPaneFocus()
+						appHandle.SetFocus("prov-pane-detail")
+						setNarrowPane("detail")
+					} else {
+						pendingFocusRef.Current.ClearIf(target)
+						markPaneFocus()
+						if len(activeRows) > 0 {
+							appHandle.SetFocus("providers-list")
+						} else if loading || (connecting && noProvidersLoaded) {
+							pendingFocusRef.Current.Set("providers-list", "", "prov-pane-list")
+							appHandle.SetFocus("prov-pane-list")
+						} else {
+							appHandle.SetFocus("prov-filter")
+						}
+					}
+				}
+				return nil
+			}
+		}
+		if target == "providers-list" && (loading || (connecting && noProvidersLoaded)) && len(activeRows) == 0 {
+			parkPostModalWait()
+			return nil
+		}
+		if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+			parkPostModalWait()
+			return nil
+		}
+		origTarget := target
+		if provName, ok := strings.CutPrefix(target, "prov-edit-addr-"); ok && (addrEditProv != "" || curKey != "p:"+provName || !curProvOwnsAddr) {
+			if loading {
+				parkPostModalWait()
+				return nil
+			}
+			target = detailEntryFocusID(cur)
+			if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+				target = "prov-refresh"
+			}
+		} else if provName, ok := strings.CutPrefix(target, "prov-addr-input-"); ok && (addrEditProv != provName || curKey != "p:"+provName || !curProvOwnsAddr) {
+			if loading {
+				parkPostModalWait()
+				return nil
+			}
+			target = detailEntryFocusID(cur)
+			if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+				target = "prov-refresh"
+			}
+		} else if provName, ok := strings.CutPrefix(target, "prov-addr-key-"); ok && (addrEditProv != provName || !addrNeedsKey || curKey != "p:"+provName || !curProvOwnsAddr) {
+			if loading {
+				parkPostModalWait()
+				return nil
+			}
+			target = detailEntryFocusID(cur)
+			if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+				target = "prov-refresh"
+			}
+		} else if provName, ok := strings.CutPrefix(target, "prov-en-"); ok && curKey != "p:"+provName {
+			if loading || justSelectedKey == "p:"+provName || peekPendingSelectKey() == "p:"+provName {
+				parkPostModalWait()
+				return nil
+			}
+			target = detailEntryFocusID(cur)
+			if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+				target = "prov-refresh"
+			}
+		} else if target == "prov-account-label" && (cur == nil || cur.Prov == nil) {
+			if loading {
+				parkPostModalWait()
+				return nil
+			}
+			target = detailEntryFocusID(cur)
+			if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+				target = "prov-refresh"
+			}
+		} else if provName, ok := strings.CutPrefix(target, "prov-models-"); ok && (curKey != "p:"+provName || len(models) == 0) {
+			if loading {
+				parkPostModalWait()
+				return nil
+			}
+			if curKey == "p:"+provName {
+				target = "prov-en-" + provName
+			} else {
+				target = detailEntryFocusID(cur)
+				if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+					target = "prov-refresh"
+				}
+			}
+		}
+		if strings.HasPrefix(target, "acct-rename-") {
+			provName, hasProv := strings.CutPrefix(pf.park, "prov-en-")
+			if !hasProv && cur != nil && cur.Prov != nil {
+				provName = cur.Prov.GetName()
+			}
+			foundRenameBtn := false
+			if provName != "" && cur != nil && cur.Prov != nil && cur.Prov.GetName() == provName {
+				if wantAcct, ok := strings.CutPrefix(target, "acct-rename-"+provName+"-"); ok && wantAcct != "" {
+					for _, ac := range cur.Prov.GetAccounts() {
+						if ac.GetName() == wantAcct && slices.Contains(ac.GetActions(), providerv1.AccountAction_ACCOUNT_ACTION_RENAME) {
+							foundRenameBtn = true
+							break
+						}
+					}
+				}
+			}
+			if !foundRenameBtn {
+				if loading {
+					parkPostModalWait()
+					return nil
+				}
+				if provName != "" && cur != nil && cur.Prov != nil && cur.Prov.GetName() == provName {
+					target = "prov-en-" + provName
+				} else {
+					target = detailEntryFocusID(cur)
+					if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+						target = "prov-refresh"
+					}
+				}
+			}
+		}
+		if target == "providers-list" && len(activeRows) == 0 {
+			target = "prov-filter"
+		}
+		if specName, ok := strings.CutPrefix(target, "spec-add-"); ok {
+			if cur == nil || cur.Spec == nil || cur.Spec.GetName() != specName || !cur.Spec.GetSkipsCredentials() {
+				if loading {
+					parkPostModalWait()
+					return nil
+				}
+				target = detailEntryFocusID(cur)
+				if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+					target = "prov-refresh"
+				}
+			}
+		}
+		if target == "spec-baseurl" {
+			if cur == nil || cur.Spec == nil || !(cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()) {
+				if loading {
+					parkPostModalWait()
+					return nil
+				}
+				target = detailEntryFocusID(cur)
+				if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+					target = "prov-refresh"
+				}
+			}
+		}
+		if target == "signin-meth-0" && (methodsErr != "" || len(methods) == 0) {
+			if cur != nil && cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()) {
+				target = "spec-baseurl"
+			} else {
+				target = "prov-refresh"
+			}
+		}
+		pendingFocusRef.Current.ClearIf(origTarget)
+		if preservePostModal {
+			listInitFocusedRef.Current.Store(true)
+			markPaneFocus()
 		}
 		appHandle.SetFocus(target)
 		return nil
-	}, narrowSingle, narrowPane, modalOpen, curKey, methodsLoading, len(methods))
+	}, narrowSingle, narrowPane, anyModalOpen, curKey, curProvOwnsAddr, loading, connecting, methodsLoading, methodsErr != "", len(methods), len(models), len(activeRows), addrEditProv, addrNeedsKey, resp, focusTick, p.embedded, p.focusSeq)
+
+	// Ensure the providers master list receives active focus once populated, unless the user
+	// explicitly focused elsewhere or opened the detail pane.
+	prevInitModalOpenRef := m.UseRef(c, anyModalOpen)
+	m.UseEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevInitModalOpenRef.Current
+		prevInitModalOpenRef.Current = modalNow
+		if modalNow {
+			if provListAutoFocus {
+				setProvListAutoFocus(false)
+			}
+			return nil
+		}
+		syncTopBarFocus(wasModalOpen)
+		enteredEmbedded := p.embedded && !prevInitEmbeddedRef.Current
+		prevInitEmbeddedRef.Current = p.embedded
+		if enteredEmbedded {
+			listInitFocusedRef.Current.Store(true)
+			if provListAutoFocus {
+				setProvListAutoFocus(false)
+			}
+			return nil
+		}
+		if !hasRows {
+			setProvListFocused(false)
+			return nil
+		}
+		if pendingFocusRef.Current.Target() != "" {
+			return nil
+		}
+		if narrowSingle && narrowPane == "detail" {
+			return nil
+		}
+		if provFilterFocusedRef.Current.Load() {
+			return nil
+		}
+		if userFocusMovedRef.Current.Load() {
+			return nil
+		}
+		if !listInitFocusedRef.Current.Load() && appHandle.SetFocus != nil {
+			listInitFocusedRef.Current.Store(true)
+			if provListAutoFocus {
+				setProvListAutoFocus(false)
+			}
+			appHandle.SetFocus("providers-list")
+		}
+		return nil
+	}, hasRows, effectiveMode, anyModalOpen, narrowSingle, narrowPane, p.embedded)
+
+	// Reset detail ScrollView offset whenever the selected provider or profile changes.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if h := detailScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		return nil
+	}, curKey, p.profile, link.ProfileSwitchSeq)
 
 	// Invalidate pending primary-model, re-sign-in, and address requests when selection or profile changes.
 	m.UseEffect(c, func() m.Cleanup {
-		primaryGateRef.Current.invalidate()
-		setPrimarySaving(false)
+		cancelPendingPrimaryModel()
+		setConfirm(nil)
 		addrGateRef.Current.invalidate()
-		setAddrSaving(false)
-		reSignInMuRef.Current.Lock()
-		reSignInSeqRef.Current.Add(1)
-		reSignInBusyKeyRef.Current = ""
-		reSignInMuRef.Current.Unlock()
-		setReSignInLoadingKey("")
+		updateAddrState(func(prev cloudAddrState) cloudAddrState {
+			prev.saving = false
+			return prev
+		})
+		invalidatePendingReSignIn()
 		return nil
-	}, curKey, p.profile, p.linkRev)
+	}, curKey, p.profile, link.ProfileSwitchSeq, p.linkRev)
 
 	// Fetch SignInMethods and Models whenever selection or refresh changes, cancelling stale requests.
 	m.UseEffect(c, func() m.Cleanup {
@@ -957,86 +3472,357 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			detailCancelRef.Current = nil
 		}
 		seq := detailSeqRef.Current.Add(1)
-		if prevDetailKeyRef.Current != curKey {
+		forceKey := forceModelsRefreshKeyRef.Current.Swap("")
+		if listState.profile != p.profile || listState.profileSwitchSeq != link.ProfileSwitchSeq {
+			prevDetailKeyRef.Current = ""
+			return nil
+		}
+		keyChanged := prevDetailKeyRef.Current != curKey
+		if keyChanged {
 			prevDetailKeyRef.Current = curKey
-			acctLabelFocusedRef.Current = false
-			baseURLFocusedRef.Current = false
-			modelsFocusedRef.Current = false
-			setMethods(nil)
+			if !anyModalOpen && !anyUIModalOpen() {
+				acctLabelFocusedRef.Current.Store(false)
+				if !isBaseURLIDPresent(focusedBaseURLIDRef.Current.Load()) {
+					focusedBaseURLIDRef.Current.Store("")
+				}
+				modelsFocusedRef.Current.Store(false)
+				setPrimaryFocusedRef.Current.Store(false)
+				setModelsFilterEditing(false)
+				syncDetailInputFocused()
+			}
+			setModelsFilter("")
+			setProvToggleFocus("")
 			setAccountTitle("")
 			setSelectedModel("")
-			setBaseURLEdited(false)
-			setAddrEditProv("")
-			setAddrNeedsKey(false)
-			setAddrKeyDraft("")
-			setAddrErr("")
-			setAddrSaving(false)
-		}
-		setMethodsErr("")
-		if cur == nil {
-			setMethodsLoading(false)
-			setModels(nil)
 			setBaseURL("")
+			setBaseURLEdited(false)
+			updateAddrState(func(cloudAddrState) cloudAddrState { return cloudAddrState{} })
+		}
+		if cur == nil {
+			if !anyModalOpen && !anyUIModalOpen() {
+				acctLabelFocusedRef.Current.Store(false)
+				focusedBaseURLIDRef.Current.Store("")
+				focusedDetailCtrlRef.Current.Store("")
+				modelsFocusedRef.Current.Store(false)
+				setPrimaryFocusedRef.Current.Store(false)
+				setModelsFilterEditing(false)
+				syncDetailInputFocused()
+			}
+			setModelsFilter("")
+			setProvToggleFocus("")
+			setBaseURL("")
+			updateDetailState(func(cloudDetailState) cloudDetailState { return cloudDetailState{} })
+			return nil
+		}
+		targetKey := curKey
+		var provModels []string
+		if cur.Prov != nil {
+			provModels = cur.Prov.GetModels()
+		}
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		detailSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				detailSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		detailStillCurrent := func() bool {
+			return detailSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		if !detailSameScope() {
 			return nil
 		}
 		cli := p.app.Client()
 		if cli == nil {
-			setMethodsLoading(false)
+			updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+				if !detailSameScope() {
+					return
+				}
+				if keyChanged || st.forKey != targetKey {
+					*st = cloudDetailState{
+						forKey:         targetKey,
+						methodsLoading: false,
+						models:         provModels,
+					}
+					return
+				}
+				st.forKey = targetKey
+				st.methodsLoaded = false
+				st.methodsLoading = false
+				st.methodsErr = ""
+				st.modelsLoaded = false
+				st.modelsErr = ""
+				st.resync = false
+				if cur.Prov != nil {
+					if len(st.models) == 0 && len(provModels) > 0 {
+						st.models = provModels
+					}
+				} else {
+					st.models = nil
+				}
+			})
+			if pendingFocusRef.Current.Target() == "signin-meth-0" {
+				bumpFocusTick(func(n uint64) uint64 { return n + 1 })
+			}
 			return nil
 		}
-		forceRefresh := forceModelsRefreshRef.Current
-		forceModelsRefreshRef.Current = false
+		forceRefresh := forceKey != "" && forceKey == curKey
 		var req *providerv1.SignInMethodsRequest
 		var provName string
+		var provDisplay string
 		if cur.Prov != nil {
 			provName = cur.Prov.GetName()
+			provDisplay = cmp.Or(state.CleanText(cur.Prov.GetDisplayName()), provName)
 			setBaseURL(cur.Prov.GetBaseUrl())
 			setBaseURLEdited(false)
-			setModels(cur.Prov.GetModels())
 			req = &providerv1.SignInMethodsRequest{Provider: provName}
 		} else {
-			setBaseURL("")
-			setBaseURLEdited(false)
-			setModels(nil)
 			req = &providerv1.SignInMethodsRequest{Spec: cur.Spec.GetName()}
 		}
-		ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
+		ctx, cancel := context.WithCancel(p.app.Context())
 		detailCancelRef.Current = cancel
-		setMethodsLoading(true)
+		updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+			if !detailSameScope() {
+				return
+			}
+			if keyChanged || st.forKey != targetKey {
+				*st = cloudDetailState{
+					forKey:         targetKey,
+					methodsLoading: true,
+					models:         provModels,
+				}
+				return
+			}
+			st.forKey = targetKey
+			st.methodsLoaded = false
+			st.methodsLoading = true
+			st.methodsErr = ""
+			st.modelsLoaded = false
+			st.modelsErr = ""
+			st.resync = false
+			if cur.Prov != nil {
+				if len(st.models) == 0 && len(provModels) > 0 {
+					st.models = provModels
+				}
+			} else {
+				st.models = nil
+			}
+		})
 		go func() {
+			defer cancel()
+			methodsStarted := false
 			defer func() {
-				cancel()
-				if detailSeqRef.Current.Load() == seq {
-					setMethodsLoading(false)
+				if !methodsStarted && ctx.Err() == nil && detailSameScope() {
+					updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+						if !detailSameScope() {
+							return
+						}
+						st.methodsLoading = false
+						st.resync = true
+					})
 				}
 			}()
-			svc := providerv1connect.NewProviderServiceClient(cli.Conn())
-			if mr, err := svc.SignInMethods(ctx, req); detailSeqRef.Current.Load() != seq {
+			for detailSameScope() && !detailStillCurrent() {
+				t := time.NewTimer(100 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return
+				case <-t.C:
+				}
+			}
+			tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+			if !ok || tokSeq != reqSwitchSeq || !detailSameScope() {
 				return
-			} else if err != nil {
-				if !errors.Is(ctx.Err(), context.Canceled) {
-					setMethodsErr(state.ErrorMessage(err))
-				}
-			} else if mr != nil {
-				setMethods(mr.GetMethods())
 			}
-			if provName != "" {
-				modelsReq := &providerv1.ModelsRequest{Provider: provName, Cached: true}
-				if forceRefresh {
-					modelsReq = &providerv1.ModelsRequest{Provider: provName, Refresh: true}
-				}
-				if ml, err := svc.Models(ctx, modelsReq); detailSeqRef.Current.Load() == seq && err == nil && ml != nil {
-					if forceRefresh || len(ml.GetModels()) > 0 {
-						setModels(ml.GetModels())
+			detailStable := func() bool {
+				return detailSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+			}
+			rpcCtx, rpcCancel := context.WithTimeout(ctx, 12*time.Second)
+			defer rpcCancel()
+			svc := providerv1connect.NewProviderServiceClient(cli.Conn())
+			var wg sync.WaitGroup
+			methodsStarted = true
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				committed := false
+				defer func() {
+					if !committed && ctx.Err() == nil && detailSameScope() {
+						updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+							if !detailSameScope() {
+								return
+							}
+							st.methodsLoading = false
+							st.resync = true
+						})
 					}
+				}()
+				if !detailStable() {
+					return
 				}
+				mr, err := svc.SignInMethods(rpcCtx, req)
+				if !detailStable() {
+					return
+				}
+				if err != nil {
+					if errors.Is(rpcCtx.Err(), context.Canceled) {
+						return
+					}
+					errMsg := cleanLocalGuidance(state.ErrorMessage(err))
+					if !detailStable() {
+						return
+					}
+					committed = true
+					updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+						if !detailStable() {
+							if detailSameScope() {
+								st.methodsLoading = false
+								st.resync = true
+							}
+							return
+						}
+						st.methodsLoaded = true
+						st.methodsLoading = false
+						st.methodsErr = errMsg
+						st.resync = false
+					})
+					return
+				}
+				var nextMethods []*providerv1.SignInMethod
+				hasMethods := mr != nil
+				if hasMethods {
+					nextMethods = mr.GetMethods()
+				}
+				if !detailStable() {
+					return
+				}
+				committed = true
+				updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+					if !detailStable() {
+						if detailSameScope() {
+							st.methodsLoading = false
+							st.resync = true
+						}
+						return
+					}
+					st.methodsLoaded = true
+					st.methodsLoading = false
+					st.methodsErr = ""
+					st.resync = false
+					if hasMethods {
+						st.methods = nextMethods
+					}
+				})
+			}()
+			if provName != "" {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					committed := false
+					defer func() {
+						if !committed && ctx.Err() == nil && detailSameScope() {
+							updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+								if !detailSameScope() {
+									return
+								}
+								st.resync = true
+							})
+						}
+					}()
+					if !detailStable() {
+						return
+					}
+					modelsReq := &providerv1.ModelsRequest{Provider: provName, Cached: true}
+					if forceRefresh {
+						modelsReq = &providerv1.ModelsRequest{Provider: provName, Refresh: true}
+					}
+					ml, err := svc.Models(rpcCtx, modelsReq)
+					if !detailStable() {
+						return
+					}
+					if err != nil {
+						if errors.Is(rpcCtx.Err(), context.Canceled) {
+							return
+						}
+						clearModels := connect.CodeOf(err) == connect.CodeFailedPrecondition
+						errMsg := cleanLocalGuidance(state.ErrorMessage(err))
+						if !detailStable() {
+							return
+						}
+						committed = true
+						updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+							if !detailStable() {
+								if detailSameScope() {
+									st.resync = true
+								}
+								return
+							}
+							st.modelsLoaded = true
+							if clearModels {
+								st.models = nil
+							}
+							st.modelsErr = errMsg
+							st.resync = false
+						})
+						if forceRefresh && detailStable() {
+							p.app.Notify("error", provDisplay, errMsg)
+						}
+						return
+					}
+					if ml != nil {
+						nextModels := ml.GetModels()
+						unlisted := cleanLocalGuidance(ml.GetUnlisted())
+						replaceModels := forceRefresh || len(nextModels) > 0 || !ml.GetFallback() || unlisted != ""
+						if !detailStable() {
+							return
+						}
+						committed = true
+						updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+							if !detailStable() {
+								if detailSameScope() {
+									st.resync = true
+								}
+								return
+							}
+							st.modelsLoaded = true
+							if replaceModels {
+								st.models = nextModels
+							}
+							st.modelsErr = unlisted
+							st.resync = false
+						})
+						if unlisted != "" && forceRefresh && detailStable() {
+							level := "error"
+							if len(nextModels) > 0 {
+								level = "warning"
+							}
+							p.app.Notify(level, provDisplay, unlisted)
+						}
+						return
+					}
+					committed = true
+					updateDetailIfCurrent(seq, func(st *cloudDetailState) {
+						if !detailStable() {
+							if detailSameScope() {
+								st.resync = true
+							}
+							return
+						}
+						st.modelsLoaded = true
+						st.resync = false
+					})
+				}()
 			}
+			wg.Wait()
 		}()
 		return func() {
-			cancel()
 			detailSeqRef.Current.CompareAndSwap(seq, seq+1)
+			cancel()
 		}
-	}, curKey, p.profile, p.linkRev, detailRefreshSeq)
+	}, curKey, p.profile, link.ProfileSwitchSeq, listState.profile, listState.profileSwitchSeq, p.linkRev, listState.detailRefresh, detailRefreshSeq)
 
 	var curPrompt *signInAskPrompt
 	if len(flow.Prompts) > 0 {
@@ -1047,111 +3833,206 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		curPromptSeq = curPrompt.Seq
 	}
 	m.UseEffect(c, func() m.Cleanup {
-		if flowActivePromptSeqRef.Current != curPromptSeq {
-			flowActivePromptSeqRef.Current = curPromptSeq
+		if flowActivePromptSeqRef.Current.Load() != curPromptSeq {
+			flowActivePromptSeqRef.Current.Store(curPromptSeq)
 			setFlowInput("")
+			setFlowFocusKind("")
 		}
 		return nil
 	}, curPromptSeq)
 
-	updateFlowFor := func(seq uint64, fn func(*signInFlowState)) {
-		flowMuRef.Current.Lock()
-		defer flowMuRef.Current.Unlock()
-		if seq != 0 && flowSeqRef.Current != seq {
-			return
+	signInOpen := flow.Active || flow.DoneMsg != "" || flow.ErrorMsg != ""
+	m.UseEffect(c, func() m.Cleanup {
+		if !signInOpen || flow.DoneMsg != "" || flow.ErrorMsg != "" {
+			setFlowFocusKind("")
 		}
-		updateFlowState(func(prev signInFlowState) signInFlowState {
-			next := prev
-			next.Lines = append([]string(nil), prev.Lines...)
-			next.Advice = append([]string(nil), prev.Advice...)
-			next.Prompts = append([]*signInAskPrompt(nil), prev.Prompts...)
-			fn(&next)
-			return next
-		})
-	}
+		return nil
+	}, signInOpen, flow.DoneMsg != "", flow.ErrorMsg != "")
 
-	cancelSignIn := func() {
-		flowMuRef.Current.Lock()
-		flowSeqRef.Current++
-		flowActivePromptSeqRef.Current = 0
-		cancel := flowCancelRef.Current
-		flowCancelRef.Current = nil
-		flowMuRef.Current.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		updateFlowFor(0, func(f *signInFlowState) {
-			for _, pr := range f.Prompts {
-				if pr != nil {
-					select {
-					case pr.ReplyCh <- signInReply{Err: context.Canceled}:
-					default:
-					}
-				}
-			}
-			f.Prompts = nil
-			f.Active = false
-		})
-	}
+	m.UseEffect(c, func() m.Cleanup {
+		setConfirmScrollFocused(false)
+		return nil
+	}, confirm != nil)
+	m.UseEffect(c, func() m.Cleanup {
+		setRenameCancelFocused(false)
+		setRenameScrollFocused(false)
+		return nil
+	}, renameAcct != nil)
+	m.UseEffect(c, func() m.Cleanup {
+		setPickerCancelFocused(false)
+		setPickerScrollFocused(false)
+		return nil
+	}, methodPicker != nil)
 
 	// startSignIn launches the server-driven icebath.Client.SignIn flow.
 	startSignIn := func(provName, displayName, specName, accountName string, method *providerv1.SignInMethod) {
-		cli := p.app.Client()
-		if cli == nil || method == nil {
+		if method == nil {
 			return
 		}
-		title := cmp.Or(state.CleanText(displayName), provName, specName)
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
+		title := cmp.Or(state.CleanText(displayName), provName, specName, "Providers")
+		cli := p.app.Client()
+		if cli == nil {
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", title, "Not connected to server.")
+			}
+			return
+		}
 		mTitle := cmp.Or(state.CleanText(method.GetTitle()), method.GetName(), "Sign in")
 		if method.GetOutside() {
-			p.app.Notify("info", title, cmp.Or(state.CleanText(method.GetElsewhere()), "This sign-in method runs outside icebath."))
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("info", title, cmp.Or(cleanLocalGuidance(method.GetElsewhere()), "This sign-in method runs outside icebath."))
+			}
 			return
 		}
 
+		startKey := curKey
+		startGen := rpcGenRef.Current.Load()
 		flowMuRef.Current.Lock()
+		if !mountedRef.Current.Load() ||
+			rpcGenRef.Current.Load() != startGen ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			flowMuRef.Current.Unlock()
+			return
+		}
 		prevCancel := flowCancelRef.Current
-		flowSeqRef.Current++
-		mySeq := flowSeqRef.Current
-		flowActivePromptSeqRef.Current = 0
+		prevPrompts := flowPromptsRef.Current
+		flowPromptsRef.Current = nil
+		mySeq := flowSeqRef.Current.Add(1)
+		flowActivePromptSeqRef.Current.Swap(0)
 		sctx, cancel := context.WithCancel(p.app.Context())
 		flowCancelRef.Current = cancel
 		flowMuRef.Current.Unlock()
+		signInSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				flowSeqRef.Current.Load() == mySeq &&
+				rpcGenRef.Current.Load() == startGen &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		signInStillCurrent := func() bool {
+			return signInSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		signInStable := func() bool {
+			return signInSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		abortSignInStart := func() {
+			cancel()
+			flowMuRef.Current.Lock()
+			if flowSeqRef.Current.Load() == mySeq {
+				flowCancelRef.Current = nil
+				flowPromptsRef.Current = nil
+			}
+			flowMuRef.Current.Unlock()
+		}
 		if prevCancel != nil {
 			prevCancel()
 		}
+		cancelSignInPrompts(prevPrompts)
+		if !signInStable() {
+			abortSignInStart()
+			return
+		}
+		invalidatePendingReSignIn()
+		cancelPendingPrimaryModel()
+		setConfirm(nil)
+		setRenameAcct(nil)
 
+		targetSpec := specName
+		if targetSpec == "" && provName != "" {
+			for _, pr := range resp.GetProviders() {
+				if pr.GetName() == provName {
+					targetSpec = pr.GetSpec()
+					break
+				}
+			}
+		}
+		var keyEnvs []string
+		if targetSpec != "" {
+			for _, sp := range specs {
+				if sp.GetName() == targetSpec {
+					keyEnvs = append([]string(nil), sp.GetKeyEnv()...)
+					break
+				}
+			}
+		}
+
+		if !signInStable() {
+			abortSignInStart()
+			return
+		}
 		setFlowInput("")
-		setFlow(signInFlowState{
+		nextFlow := signInFlowState{
 			Active:       true,
 			Title:        fmt.Sprintf("%s · %s", title, mTitle),
 			ProviderName: title,
 			MethodTitle:  mTitle,
+			KeyEnvs:      keyEnvs,
 			Stage:        "Starting sign-in…",
-		})
+		}
+		if !updateFlowIf(signInStable, func(f *signInFlowState) {
+			*f = nextFlow
+		}) {
+			updateFlowFor(mySeq, func(f *signInFlowState) {
+				*f = signInFlowState{}
+			})
+			abortSignInStart()
+			return
+		}
 
 		settings := map[string]string{}
 		if trimmedURL := strings.TrimSpace(baseURL); trimmedURL != "" && (provName == "" || baseURLEdited) {
 			settings["base_url"] = trimmedURL
 		}
-		acctTitle := strings.TrimSpace(accountTitle)
+		acctTitle := ""
+		if accountName == "" {
+			acctTitle = strings.TrimSpace(accountTitle)
+		}
 
 		go func() {
+			signInCommitted := false
 			defer func() {
 				cancel()
 				flowMuRef.Current.Lock()
-				if flowSeqRef.Current == mySeq {
+				if flowSeqRef.Current.Load() == mySeq {
 					flowCancelRef.Current = nil
+					flowPromptsRef.Current = nil
 				}
 				flowMuRef.Current.Unlock()
+				if !signInCommitted && signInSameScope() {
+					updateFlowIf(signInSameScope, func(f *signInFlowState) {
+						wasActive := f.Active
+						f.Active = false
+						f.Prompts = nil
+						f.Stage = ""
+						if wasActive && f.DoneMsg == "" && f.ErrorMsg == "" {
+							f.ErrorMsg = "Sign-in interrupted by a profile switch. Try again."
+							f.Advice = nil
+						}
+					})
+				}
 			}()
 			askUser := func(qctx context.Context, kind, text string, secret, isFile bool, refused string) (string, error) {
 				ch := make(chan signInReply, 1)
 				flowMuRef.Current.Lock()
-				if flowSeqRef.Current != mySeq {
+				if !signInStable() {
 					flowMuRef.Current.Unlock()
 					return "", context.Canceled
 				}
 				promptSeq := flowPromptSeqRef.Current.Add(1)
-				flowMuRef.Current.Unlock()
 				entry := &signInAskPrompt{
 					Seq:     promptSeq,
 					Kind:    kind,
@@ -1161,11 +4042,25 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					Refused: refused,
 					ReplyCh: ch,
 				}
-				updateFlowFor(mySeq, func(f *signInFlowState) {
-					f.Prompts = append(f.Prompts, entry)
-				})
+				flowPromptsRef.Current = append(flowPromptsRef.Current, entry)
+				flowMuRef.Current.Unlock()
 				defer func() {
-					updateFlowFor(mySeq, func(f *signInFlowState) {
+					flowMuRef.Current.Lock()
+					if len(flowPromptsRef.Current) > 0 {
+						out := make([]*signInAskPrompt, 0, len(flowPromptsRef.Current)-1)
+						for _, existing := range flowPromptsRef.Current {
+							if existing != nil && existing.Seq != promptSeq {
+								out = append(out, existing)
+							}
+						}
+						if len(out) == 0 {
+							flowPromptsRef.Current = nil
+						} else {
+							flowPromptsRef.Current = out
+						}
+					}
+					flowMuRef.Current.Unlock()
+					updateFlowIf(signInSameScope, func(f *signInFlowState) {
 						out := f.Prompts[:0]
 						for _, existing := range f.Prompts {
 							if existing != nil && existing.Seq != promptSeq {
@@ -1179,14 +4074,23 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						}
 					})
 				}()
+				if !updateFlowIf(signInStable, func(f *signInFlowState) {
+					f.Prompts = append(f.Prompts, entry)
+				}) || !signInStable() {
+					return "", context.Canceled
+				}
 				select {
 				case <-qctx.Done():
 					return "", qctx.Err()
 				case ans := <-ch:
+					if !signInStable() {
+						return "", context.Canceled
+					}
 					return ans.Value, ans.Err
 				}
 			}
 			opts := icebath.SignInOptions{
+				Profile:  reqProfile,
 				Provider: provName,
 				Spec:     specName,
 				Method:   cmp.Or(method.GetName(), method.GetType(), method.GetTitle()),
@@ -1194,11 +4098,11 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				Title:    acctTitle,
 				Settings: settings,
 				Say: func(line string) {
-					clean := state.CleanText(line)
+					clean := cleanLocalGuidance(line)
 					if clean == "" {
 						return
 					}
-					updateFlowFor(mySeq, func(f *signInFlowState) {
+					updateFlowIf(signInStable, func(f *signInFlowState) {
 						f.Lines = append(f.Lines, clean)
 						if len(f.Lines) > 12 {
 							f.Lines = f.Lines[len(f.Lines)-12:]
@@ -1206,7 +4110,7 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					})
 				},
 				Show: func(linkURL, code string) {
-					updateFlowFor(mySeq, func(f *signInFlowState) {
+					updateFlowIf(signInStable, func(f *signInFlowState) {
 						if linkURL != "" {
 							f.Link = linkURL
 						}
@@ -1217,6 +4121,7 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				},
 				Progress: func(pr icebath.SignInProgress) {
 					msg := ""
+					recordLine := false
 					switch pr.Stage {
 					case icebath.SignInStarted:
 						msg = "Waiting for sign-in details…"
@@ -1224,42 +4129,46 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						msg = "Opened sign-in link in your browser."
 					case icebath.SignInOpenFailed:
 						msg = "Could not open browser automatically. Open the link below manually."
+						recordLine = true
 					case icebath.SignInListening:
 						msg = "Waiting for browser return on " + pr.Redirect + "…"
 					case icebath.SignInListenFailed:
 						msg = "Could not listen locally. Paste the final browser URL below."
+						recordLine = true
 					case icebath.SignInListenEnded:
 						msg = "Local callback listener stopped waiting. Paste the final browser URL below."
-						updateFlowFor(mySeq, func(f *signInFlowState) {
+						recordLine = true
+					case icebath.SignInReturned:
+						if pr.Accepted {
+							msg = "Browser callback accepted. Completing sign-in…"
+						} else {
+							recordLine = true
+							if pr.Err != nil {
+								msg = "Browser callback was not accepted: " + cleanLocalGuidance(state.ErrorMessage(pr.Err))
+							} else {
+								msg = "Browser callback was not accepted. Complete sign-in in your browser or paste the final URL below."
+							}
+						}
+					case icebath.SignInPasted:
+						msg = "Submitted pasted address. Completing sign-in…"
+					}
+					if msg != "" {
+						updateFlowIf(signInStable, func(f *signInFlowState) {
 							f.Stage = msg
-							if len(f.Lines) == 0 || f.Lines[len(f.Lines)-1] != msg {
+							if recordLine && (len(f.Lines) == 0 || f.Lines[len(f.Lines)-1] != msg) {
 								f.Lines = append(f.Lines, msg)
 								if len(f.Lines) > 12 {
 									f.Lines = f.Lines[len(f.Lines)-12:]
 								}
 							}
 						})
-						return
-					case icebath.SignInReturned:
-						if pr.Accepted {
-							msg = "Browser callback accepted. Completing sign-in…"
-						} else if pr.Err != nil {
-							msg = "Browser callback was not accepted: " + state.ErrorMessage(pr.Err)
-						} else {
-							msg = "Browser callback was not accepted. Complete sign-in in your browser or paste the final URL below."
-						}
-					case icebath.SignInPasted:
-						msg = "Submitted pasted address. Completing sign-in…"
-					}
-					if msg != "" {
-						updateFlowFor(mySeq, func(f *signInFlowState) { f.Stage = msg })
 					}
 				},
 				Ask: func(qctx context.Context, q icebath.SignInQuestion) (string, error) {
-					return askUser(qctx, "ask", state.CleanText(q.Text), q.Secret, q.File, "")
+					return askUser(qctx, "ask", cleanLocalGuidance(q.Text), q.Secret, q.File, "")
 				},
 				File: func(fctx context.Context, q icebath.SignInQuestion) (string, error) {
-					promptText := cmp.Or(state.CleanText(q.Text), "Enter the path to the credential file:")
+					promptText := cmp.Or(cleanLocalGuidance(q.Text), "Enter the path to the credential file:")
 					val, err := askUser(fctx, "file", promptText, false, true, "")
 					if err != nil {
 						return "", err
@@ -1274,6 +4183,9 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 						}
 					}
+					if !signInStable() {
+						return "", context.Canceled
+					}
 					return path, nil
 				},
 				Paste: func(pctx context.Context, ps icebath.SignInPaste) (string, error) {
@@ -1281,64 +4193,203 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					if ps.Redirect != "" {
 						promptText = fmt.Sprintf("Paste the final URL (redirect: %s):", ps.Redirect)
 					}
-					return askUser(pctx, "paste", promptText, false, false, state.CleanText(ps.Refused))
+					return askUser(pctx, "paste", promptText, false, false, cleanLocalGuidance(ps.Refused))
 				},
 			}
 
-			signed, err := cli.SignIn(sctx, opts)
-			flowMuRef.Current.Lock()
-			stale := flowSeqRef.Current != mySeq
-			flowMuRef.Current.Unlock()
-			if stale {
+			if !signInStable() {
 				return
 			}
+			signed, err := cli.SignIn(sctx, opts)
+			flowMuRef.Current.Lock()
+			sameScope := signInSameScope()
+			stable := signInStable()
+			flowMuRef.Current.Unlock()
 			if err != nil {
-				reason := state.ErrorMessage(err)
+				if !stable {
+					return
+				}
+				reason := cleanLocalGuidance(state.ErrorMessage(err))
 				var advice []string
 				var se *icebath.SignInError
 				if errors.As(err, &se) && se != nil {
-					if se.Reason != "" {
-						reason = state.CleanText(se.Reason)
+					if cleaned := cleanLocalGuidance(se.Reason); cleaned != "" {
+						reason = cleaned
 					}
 					for _, a := range se.Advice {
-						advice = append(advice, state.CleanText(a))
+						if cleaned := cleanLocalGuidance(a); cleaned != "" {
+							advice = append(advice, cleaned)
+						}
 					}
 				}
-				updateFlowFor(mySeq, func(f *signInFlowState) {
+				if !signInStable() {
+					return
+				}
+				signInCommitted = true
+				updateFlowIf(signInSameScope, func(f *signInFlowState) {
+					wasActive := f.Active
+					f.Active = false
 					f.Prompts = nil
 					f.Stage = ""
+					if !signInStable() {
+						if wasActive && f.DoneMsg == "" && f.ErrorMsg == "" {
+							f.ErrorMsg = "Sign-in interrupted by a profile switch. Try again."
+							f.Advice = nil
+						}
+						return
+					}
+					if f.Title == "" {
+						f.Title = nextFlow.Title
+						f.ProviderName = nextFlow.ProviderName
+						f.MethodTitle = nextFlow.MethodTitle
+					}
 					f.ErrorMsg = reason
 					f.Advice = advice
 				})
 				return
 			}
+			if !sameScope {
+				markListResync(startGen, reqProfile, reqSwitchSeq)
+				return
+			}
 			who := "Account saved."
+			var signedProvName string
 			if signed != nil {
 				if signed.Identity != "" {
 					who = "Signed in as " + state.CleanText(signed.Identity) + "."
 				} else if signed.Account != nil && signed.Account.GetTitle() != "" {
 					who = "Connected " + state.CleanText(signed.Account.GetTitle()) + "."
 				}
-				if signed.Provider != nil && signed.Provider.GetName() != "" {
-					setListMode("configured")
-					setSelectedKey("p:" + signed.Provider.GetName())
+				if signed.Provider != nil {
+					signedProvName = signed.Provider.GetName()
 				}
 			}
-			setAccountTitle("")
-			updateFlowFor(mySeq, func(f *signInFlowState) {
+			if !signInSameScope() {
+				markListResync(startGen, reqProfile, reqSwitchSeq)
+				return
+			}
+			signInCommitted = true
+			if !updateFlowIf(signInSameScope, func(f *signInFlowState) {
+				f.Active = false
 				f.Prompts = nil
 				f.Stage = ""
+				f.ErrorMsg = ""
+				f.Advice = nil
+				if f.Title == "" {
+					f.Title = nextFlow.Title
+					f.ProviderName = nextFlow.ProviderName
+					f.MethodTitle = nextFlow.MethodTitle
+				}
 				f.DoneMsg = who
-			})
+			}) {
+				markListResync(startGen, reqProfile, reqSwitchSeq)
+				return
+			}
+			postCommitSameScope := func() bool {
+				return mountedRef.Current.Load() &&
+					rpcGenRef.Current.Load() == startGen &&
+					curProfileRef.Current.Load() == reqProfile &&
+					curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+					(p.app.Link == nil || p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq)
+			}
+			waitPostCommitReload := func() {
+				for postCommitSameScope() && !p.app.CheckProfileSeq(reqSwitchSeq) {
+					t := time.NewTimer(100 * time.Millisecond)
+					select {
+					case <-p.app.Context().Done():
+						t.Stop()
+						return
+					case <-t.C:
+					}
+				}
+				if postCommitSameScope() && p.app.CheckProfileSeq(reqSwitchSeq) {
+					reloadIfGen(startGen)
+				}
+			}
+			clearSignedSelect := func() {
+				if signedProvName == "" {
+					return
+				}
+				key := "p:" + signedProvName
+				busyMuRef.Current.Lock()
+				if pendingSelectKeyRef.Current == key {
+					pendingSelectKeyRef.Current = ""
+				}
+				busyMuRef.Current.Unlock()
+				pendingFocusRef.Current.ClearIf("prov-en-" + signedProvName)
+			}
+			if !signInStable() {
+				waitPostCommitReload()
+				return
+			}
+			if signedProvName != "" {
+				busyMuRef.Current.Lock()
+				selectOK := signInStable()
+				if selectOK {
+					pendingSelectKeyRef.Current = "p:" + signedProvName
+				}
+				busyMuRef.Current.Unlock()
+				if !selectOK {
+					waitPostCommitReload()
+					return
+				}
+				if !signInStable() {
+					clearSignedSelect()
+					waitPostCommitReload()
+					return
+				}
+				focusID := "prov-en-" + signedProvName
+				pendingFocusRef.Current.Set(focusID, "", "")
+				if !signInStable() {
+					clearSignedSelect()
+					waitPostCommitReload()
+					return
+				}
+			}
+			if accountName == "" && signInStable() {
+				updateAccountTitle(func(prev string) string {
+					if !signInStable() || curKeyRef.Current.Load() != startKey {
+						return prev
+					}
+					return ""
+				})
+			}
+			if !signInStable() {
+				clearSignedSelect()
+				waitPostCommitReload()
+				return
+			}
 			p.app.Notify("success", title, who)
-			reload()
+			if !signInStillCurrent() {
+				waitPostCommitReload()
+				return
+			}
+			prevListSeq := listSeqRef.Current.Load()
+			reloadIfGen(startGen)
+			if listSeqRef.Current.Load() == prevListSeq && postCommitSameScope() {
+				waitPostCommitReload()
+			}
 		}()
 	}
 
 	// openAccountReSignIn fetches methods valid for a specific account instead of blindly calling methods[0].
 	openAccountReSignIn := func(provName, provDisplay, acctName, acctAuth string) {
+		if anyModalOpen || anyUIModalOpen() {
+			return
+		}
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
 		cli := p.app.Client()
 		if cli == nil {
+			p.app.Notify("error", cmp.Or(provDisplay, provName, "Providers"), "Not connected to server.")
 			return
 		}
 		key := provName + ":" + acctName
@@ -1347,10 +4398,44 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			reSignInMuRef.Current.Unlock()
 			return
 		}
+		gen := rpcGenRef.Current.Load()
 		seq := reSignInSeqRef.Current.Add(1)
 		reSignInBusyKeyRef.Current = key
 		reSignInMuRef.Current.Unlock()
-		setReSignInLoadingKey(key)
+		reSignInStillCurrent := func() bool {
+			return mountedRef.Current.Load() &&
+				rpcGenRef.Current.Load() == gen &&
+				reSignInSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !reSignInStillCurrent() {
+			reSignInMuRef.Current.Lock()
+			stillCurrent := reSignInSeqRef.Current.Load() == seq
+			if stillCurrent && reSignInBusyKeyRef.Current == key {
+				reSignInBusyKeyRef.Current = ""
+			}
+			reSignInMuRef.Current.Unlock()
+			if stillCurrent && mountedRef.Current.Load() {
+				updateReSignInLoadingKey(func(prev string) string {
+					if reSignInSeqRef.Current.Load() != seq || !mountedRef.Current.Load() {
+						return prev
+					}
+					return ""
+				})
+			}
+			return
+		}
+		setPendingReSignIn(nil)
+		setPendingMethodPicker(nil)
+		updateReSignInLoadingKey(func(prev string) string {
+			if !reSignInStillCurrent() {
+				return prev
+			}
+			return key
+		})
 		go func() {
 			defer func() {
 				reSignInMuRef.Current.Lock()
@@ -1359,69 +4444,318 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					reSignInBusyKeyRef.Current = ""
 				}
 				reSignInMuRef.Current.Unlock()
-				if stillCurrent {
-					setReSignInLoadingKey("")
+				if stillCurrent && mountedRef.Current.Load() {
+					updateReSignInLoadingKey(func(prev string) string {
+						if reSignInSeqRef.Current.Load() != seq || !mountedRef.Current.Load() {
+							return prev
+						}
+						return ""
+					})
 				}
 			}()
+			if !reSignInStillCurrent() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 12*time.Second)
 			defer cancel()
 			svc := providerv1connect.NewProviderServiceClient(cli.Conn())
+			if !reSignInStillCurrent() {
+				return
+			}
 			mr, err := svc.SignInMethods(ctx, &providerv1.SignInMethodsRequest{
 				Provider: provName,
 				Account:  acctName,
 			})
-			if reSignInSeqRef.Current.Load() != seq {
+			if !reSignInStillCurrent() {
 				return
 			}
 			if err != nil {
-				p.app.Notify("error", provDisplay, state.ErrorMessage(err))
+				p.app.Notify("error", provDisplay, cleanLocalGuidance(state.ErrorMessage(err)))
 				return
 			}
 			list := mr.GetMethods()
 			switch len(list) {
 			case 0:
+				if !reSignInStillCurrent() {
+					return
+				}
 				p.app.Notify("warning", provDisplay, "No sign-in methods available for this account.")
 			case 1:
-				startSignIn(provName, provDisplay, "", acctName, list[0])
+				if reSignInStillCurrent() && curKeyRef.Current.Load() == "p:"+provName && !anyModalOpenRef.Current.Load() && !anyUIModalOpen() {
+					pending := &pendingReSignInStart{
+						seq:         seq,
+						gen:         gen,
+						profile:     reqProfile,
+						switchSeq:   reqSwitchSeq,
+						rollbackSeq: startRollbackSeq,
+						provName:    provName,
+						provDisplay: provDisplay,
+						acctName:    acctName,
+						method:      list[0],
+					}
+					updatePendingReSignIn(func(prev *pendingReSignInStart) *pendingReSignInStart {
+						if !reSignInStillCurrent() || curKeyRef.Current.Load() != "p:"+provName || anyModalOpenRef.Current.Load() || anyUIModalOpen() {
+							return prev
+						}
+						return pending
+					})
+				}
 			default:
-				setMethodPicker(&methodPickerState{
-					ProvName:    provName,
-					ProvDisplay: provDisplay,
-					AcctName:    acctName,
-					AcctAuth:    acctAuth,
-					Methods:     list,
-				})
+				if reSignInStillCurrent() && curKeyRef.Current.Load() == "p:"+provName && !anyModalOpenRef.Current.Load() && !anyUIModalOpen() {
+					pending := &pendingMethodPickerOpen{
+						seq:         seq,
+						gen:         gen,
+						profile:     reqProfile,
+						switchSeq:   reqSwitchSeq,
+						rollbackSeq: startRollbackSeq,
+						picker: &methodPickerState{
+							ProvName:    provName,
+							ProvDisplay: provDisplay,
+							AcctName:    acctName,
+							AcctAuth:    acctAuth,
+							Methods:     list,
+						},
+					}
+					updatePendingMethodPicker(func(prev *pendingMethodPickerOpen) *pendingMethodPickerOpen {
+						if !reSignInStillCurrent() || curKeyRef.Current.Load() != "p:"+provName || anyModalOpenRef.Current.Load() || anyUIModalOpen() {
+							return prev
+						}
+						return pending
+					})
+				}
 			}
 		}()
 	}
 
-	// runProvRPC executes a provider RPC, notifies on error or success, and refreshes lists.
-	runProvRPC := func(title, okMsg string, fn func(context.Context, providerv1connect.ProviderServiceClient) error) {
-		cli := p.app.Client()
-		if cli == nil {
+	// Launch single-method account re-sign-in on the UI thread after SignInMethods completes.
+	m.UseEffect(c, func() m.Cleanup {
+		pending := pendingReSignIn
+		if pending == nil {
+			return nil
+		}
+		setPendingReSignIn(nil)
+		reSignInMuRef.Current.Lock()
+		ok := mountedRef.Current.Load() &&
+			rpcGenRef.Current.Load() == pending.gen &&
+			reSignInSeqRef.Current.Load() == pending.seq &&
+			p.profile == pending.profile &&
+			link.ProfileSwitchSeq == pending.switchSeq &&
+			p.app.CheckProfileStable(pending.switchSeq, pending.rollbackSeq) &&
+			p.app.Link.Get().ProfileSwitchSeq == pending.switchSeq &&
+			curKey == "p:"+pending.provName &&
+			!anyModalOpen && !anyUIModalOpen()
+		if ok {
+			primaryGuardSeqRef.Current.Add(1)
+			primaryGuardActiveSeqRef.Current.Store(0)
+		}
+		reSignInMuRef.Current.Unlock()
+		if !ok {
+			return nil
+		}
+		setPendingPrimaryConfirm(nil)
+		syncPrimarySaving()
+		setConfirm(nil)
+		startSignIn(pending.provName, pending.provDisplay, "", pending.acctName, pending.method)
+		return nil
+	}, pendingReSignIn, anyModalOpen, curKey)
+
+	// Open multi-method account re-sign-in picker on the UI thread after SignInMethods completes.
+	m.UseEffect(c, func() m.Cleanup {
+		pending := pendingMethodPicker
+		if pending == nil {
+			return nil
+		}
+		setPendingMethodPicker(nil)
+		reSignInMuRef.Current.Lock()
+		ok := mountedRef.Current.Load() &&
+			rpcGenRef.Current.Load() == pending.gen &&
+			reSignInSeqRef.Current.Load() == pending.seq &&
+			p.profile == pending.profile &&
+			link.ProfileSwitchSeq == pending.switchSeq &&
+			p.app.CheckProfileStable(pending.switchSeq, pending.rollbackSeq) &&
+			p.app.Link.Get().ProfileSwitchSeq == pending.switchSeq &&
+			pending.picker != nil &&
+			curKey == "p:"+pending.picker.ProvName &&
+			!anyModalOpen && !anyUIModalOpen()
+		if ok {
+			primaryGuardSeqRef.Current.Add(1)
+			primaryGuardActiveSeqRef.Current.Store(0)
+		}
+		reSignInMuRef.Current.Unlock()
+		if !ok {
+			return nil
+		}
+		setPendingPrimaryConfirm(nil)
+		syncPrimarySaving()
+		setConfirm(nil)
+		setMethodPicker(pending.picker)
+		return nil
+	}, pendingMethodPicker, anyModalOpen, curKey)
+
+	// Open primary-model Guard warning confirmation on the UI thread after Guard completes.
+	m.UseEffect(c, func() m.Cleanup {
+		pending := pendingPrimaryConfirm
+		if pending == nil {
+			return nil
+		}
+		setPendingPrimaryConfirm(nil)
+		reSignInMuRef.Current.Lock()
+		ok := mountedRef.Current.Load() &&
+			rpcGenRef.Current.Load() == pending.gen &&
+			primaryGuardSeqRef.Current.Load() == pending.seq &&
+			p.profile == pending.profile &&
+			link.ProfileSwitchSeq == pending.switchSeq &&
+			p.app.CheckProfileStable(pending.switchSeq, pending.rollbackSeq) &&
+			p.app.Link.Get().ProfileSwitchSeq == pending.switchSeq &&
+			pending.confirm != nil &&
+			curKey == "p:"+pending.provName &&
+			!anyModalOpen && !anyUIModalOpen()
+		if ok {
+			reSignInSeqRef.Current.Add(1)
+			reSignInBusyKeyRef.Current = ""
+		}
+		reSignInMuRef.Current.Unlock()
+		if !ok {
+			return nil
+		}
+		setReSignInLoadingKey("")
+		setPendingReSignIn(nil)
+		setPendingMethodPicker(nil)
+		setMethodPicker(nil)
+		setConfirm(pending.confirm)
+		return nil
+	}, pendingPrimaryConfirm, anyModalOpen, curKey)
+
+	// runProvRPC executes a provider RPC with single-flight per-key locking, notifies on error or success, and refreshes lists.
+	runProvRPC := func(actionKey, title, okMsg string, fn func(context.Context, providerv1connect.ProviderServiceClient) error, onSuccess ...func(uint64, uint64)) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
 			return
 		}
-		go func() {
-			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
-			defer cancel()
-			if err := fn(ctx, providerv1connect.NewProviderServiceClient(cli.Conn())); err != nil {
-				p.app.Notify("error", title, state.ErrorMessage(err))
+		cli := p.app.Client()
+		if cli == nil {
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", cmp.Or(title, "Providers"), "Not connected to server.")
+			}
+			return
+		}
+		var (
+			gen uint64
+			tok busyToken
+		)
+		if actionKey != "" {
+			var ok bool
+			tok, ok = tryAcquireBusy(actionKey)
+			if !ok {
 				return
 			}
-			if okMsg != "" {
+			gen = tok.gen
+		} else {
+			gen = rpcGenRef.Current.Load()
+		}
+		rpcSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				rpcGenRef.Current.Load() == gen &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		rpcStillCurrent := func() bool {
+			return rpcSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		rpcStable := func() bool {
+			return rpcSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		if !rpcStable() {
+			if actionKey != "" {
+				releaseActionBusy(actionKey, tok)
+			}
+			return
+		}
+		if actionKey != "" {
+			setActionBusy(actionKey, tok)
+		}
+		go func() {
+			defer func() {
+				if actionKey != "" {
+					releaseActionBusy(actionKey, tok)
+				}
+			}()
+			if !rpcStable() {
+				return
+			}
+			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
+			defer cancel()
+			svc := providerv1connect.NewProviderServiceClient(cli.Conn())
+			if !rpcStable() {
+				return
+			}
+			if err := fn(ctx, svc); err != nil {
+				if rpcStable() {
+					p.app.Notify("error", title, cleanLocalGuidance(state.ErrorMessage(err)))
+				}
+				return
+			}
+			if !rpcStable() {
+				if rpcStillCurrent() {
+					reloadIfGen(gen)
+				} else if rpcSameScope() {
+					markListResync(gen, reqProfile, reqSwitchSeq)
+				}
+				return
+			}
+			for _, cb := range onSuccess {
+				if cb != nil {
+					if !rpcStable() {
+						if rpcStillCurrent() {
+							reloadIfGen(gen)
+						} else if rpcSameScope() {
+							markListResync(gen, reqProfile, reqSwitchSeq)
+						}
+						return
+					}
+					cb(gen, startRollbackSeq)
+				}
+			}
+			if rpcStable() && okMsg != "" {
 				p.app.Notify("success", title, okMsg)
 			}
-			reload()
+			if rpcStillCurrent() {
+				reloadIfGen(gen)
+			} else if rpcSameScope() {
+				markListResync(gen, reqProfile, reqSwitchSeq)
+			}
 		}()
 	}
 
 	// Left master column header tabs. Only effectiveMode is ever highlighted as active.
 	modeTabs := m.HStack(
-		flushTabBtn("prov-mode-configured", fmt.Sprintf("Active (%d)", len(configured)), effectiveMode == "configured", len(configured) == 0, func() {
+		m.Box(m.Props{
+			Style:          m.NewStyle().Fixed(),
+			OnFocusCapture: func(*m.FocusEvent) { provModeCfgFocusedRef.Current.Store(true) },
+			OnBlurCapture: func(*m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				provModeCfgFocusedRef.Current.Store(false)
+			},
+		}, flushTabBtn("prov-mode-configured", fmt.Sprintf("Active (%d)", len(configured)), effectiveMode == "configured", len(configured) == 0, func() {
+			provNavSeqRef.Current.Add(1)
+			pendingFocusRef.Current.Clear()
+			setPendingSelectKey("")
 			setListMode("configured")
 			setSelectedKey("")
-		}),
+		})),
 		flushTabBtn("prov-mode-add", fmt.Sprintf("All (%d)", len(addable)), effectiveMode == "add", false, func() {
+			provNavSeqRef.Current.Add(1)
+			pendingFocusRef.Current.Clear()
+			setPendingSelectKey("")
 			setListMode("add")
 			setSelectedKey("")
 		}),
@@ -1431,19 +4765,32 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		m.Box(m.Props{
 			Style: m.NewStyle().Grow(1).MinW(0),
 			OnFocusCapture: func(*m.FocusEvent) {
-				provFilterFocusedRef.Current = true
-				userFocusMovedRef.Current = true
+				provFilterFocusedRef.Current.Store(true)
+				setProvFilterFocused(true)
+				userFocusMovedRef.Current.Store(true)
+				pendingFocusRef.Current.Clear()
 				if provListAutoFocus {
 					setProvListAutoFocus(false)
 				}
 			},
-			OnBlurCapture: func(*m.FocusEvent) { provFilterFocusedRef.Current = false },
+			OnBlurCapture: func(*m.FocusEvent) {
+				setProvFilterFocused(false)
+				if anyUIModalOpen() {
+					return
+				}
+				provFilterFocusedRef.Current.Store(false)
+			},
 		}, m.Input(m.InputProps{
 			ID:          "prov-filter",
 			Value:       &provFilter,
 			Placeholder: "Filter providers…",
 			Rounded:     m.RadiusNone,
-			OnChange:    setProvFilter,
+			OnChange: func(v string) {
+				if v != provFilter {
+					provNavSeqRef.Current.Add(1)
+				}
+				setProvFilter(v)
+			},
 			OnSubmit: func(string) {
 				if len(activeRows) > 0 && appHandle.SetFocus != nil {
 					appHandle.SetFocus("providers-list")
@@ -1461,11 +4808,12 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					ev.StopPropagation()
 					ev.PreventDefault()
 					if provFilter != "" {
+						provNavSeqRef.Current.Add(1)
 						setProvFilter("")
 					} else if len(activeRows) > 0 && appHandle.SetFocus != nil {
 						appHandle.SetFocus("providers-list")
-					} else if appHandle.Blur != nil {
-						appHandle.Blur()
+					} else if appHandle.SetFocus != nil {
+						appHandle.SetFocus("prov-mode-add")
 					}
 				}
 			},
@@ -1473,14 +4821,30 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		})),
 	}
 	if provFilter != "" {
-		filterControls = append(filterControls, uiBtn(
+		filterControls = append(filterControls, m.Box(m.Props{
+			Style:          m.NewStyle().Fixed(),
+			OnFocusCapture: func(*m.FocusEvent) { provFilterClearFocusedRef.Current.Store(true) },
+			OnBlurCapture: func(*m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				provFilterClearFocusedRef.Current.Store(false)
+			},
+		}, uiBtn(
 			"prov-filter-clear",
 			"Clear",
 			m.ButtonText,
 			m.RoleDefault,
 			false,
-			func() { setProvFilter("") },
-		))
+			func() {
+				provFilterClearFocusedRef.Current.Store(false)
+				provNavSeqRef.Current.Add(1)
+				setProvFilter("")
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus("prov-filter")
+				}
+			},
+		)))
 	}
 
 	leftTopPad := L.PaneY
@@ -1488,23 +4852,90 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		leftTopPad = max(1, L.PaneY)
 	}
 	leftBotPad := max(1, L.PaneY)
-	// Account for top bar (2), sub-nav (2), pane header (2), and footer bar (2).
-	availDetailH := max(6, winH-8)
+	// Account for top bar (2), pane header (2), and footer bar (2).
+	availDetailH := max(6, winH-6)
+	if narrowSingle && cur != nil {
+		// Narrow detail pins a 2-row non-scrolling provider header above the ScrollView.
+		availDetailH = max(4, availDetailH-2)
+	}
 	// Filter input takes leftTopPad top pad, 1 input row, and 1 bottom pad; leftBody adds leftBotPad bottom pad.
-	leftListAvailH := max(1, availDetailH-2-leftTopPad-leftBotPad)
+	// Narrow list view also pins a 2-row Active/All sub-tab strip with hairline divider above the filter input.
+	narrowListChrome := 0
+	if narrowSingle {
+		narrowListChrome = 2
+	}
+	leftListAvailH := max(1, max(6, winH-6)-narrowListChrome-2-leftTopPad-leftBotPad)
 	leftListScrolls := len(activeRows) > leftListAvailH
-	leftRowRightPad := max(0, L.PaneX-1)
-	filterRightPad := max(0, L.PaneX-1)
+	leftBodyRightPad := 1
+	if narrowSingle {
+		leftBodyRightPad = 0
+	}
+	filterRightPad := max(0, L.PaneX-1) + leftBodyRightPad
 	if leftListScrolls {
-		leftRowRightPad = L.ScrollGap
-		filterRightPad = L.ScrollGap + 1
+		filterRightPad = L.ScrollGap + 1 + leftBodyRightPad
+	}
+
+	openNarrowDetail := func(entry *provEntry, source string) {
+		markPaneFocus()
+		setProvListAutoFocus(false)
+		if narrowPane != "detail" {
+			provNavSeqRef.Current.Add(1)
+		}
+		target := detailEntryFocusID(entry)
+		if narrowPane == "detail" && appHandle.SetFocus != nil {
+			if target == "signin-meth-0" && (methodsLoading || prevDetailKeyRef.Current != curKey) {
+				pendingFocusRef.Current.Set(target, source, "")
+				return
+			}
+			if target == "signin-meth-0" && (methodsErr != "" || len(methods) == 0) {
+				if entry != nil && entry.Spec != nil && (entry.Spec.GetOwn() || entry.Spec.GetNeedsAddress() || entry.Spec.GetLocal()) {
+					target = "spec-baseurl"
+				} else {
+					target = "prov-refresh"
+				}
+			}
+			pendingFocusRef.Current.Clear()
+			appHandle.SetFocus(target)
+			return
+		}
+		pendingFocusRef.Current.Set(target, source, "prov-pane-detail")
+		if appHandle.SetFocus != nil {
+			appHandle.SetFocus("prov-pane-detail")
+		}
+		setNarrowPane("detail")
+	}
+	openNarrowList := func(source string) {
+		markPaneFocus()
+		provNavSeqRef.Current.Add(1)
+		target := "providers-list"
+		if len(activeRows) == 0 {
+			target = "prov-filter"
+		}
+		if narrowPane != "detail" && appHandle.SetFocus != nil {
+			pendingFocusRef.Current.Clear()
+			appHandle.SetFocus(target)
+			return
+		}
+		pendingFocusRef.Current.Set(target, source, "prov-pane-list")
+		if appHandle.SetFocus != nil {
+			appHandle.SetFocus("prov-pane-list")
+		}
+		setNarrowPane("list")
 	}
 
 	detailScrolls := false
 	var leftBody m.Node
-	if !loading && len(activeRows) == 0 {
+	if connecting && noProvidersLoaded && len(activeRows) == 0 {
+		var connNode m.Node = m.Text("Connecting…", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))
+		if narrowSingle {
+			connNode = m.Spinner(m.SpinnerProps{Label: "Connecting to server…"})
+		}
+		leftBody = m.Box(m.Props{Style: m.NewStyle().WPct(100).Grow(1).PadTRBL(0, L.PaneX, leftBotPad, L.PaneX)}, connNode)
+	} else if (!loading || offline) && len(activeRows) == 0 {
 		emptyMsg := "No providers found."
-		if loadErr != "" {
+		if offline && noProvidersLoaded {
+			emptyMsg = "Not connected to server."
+		} else if loadErr != "" {
 			emptyMsg = "Failed to load providers."
 		} else if filterQuery != "" {
 			emptyMsg = fmt.Sprintf("No providers match %q.", strings.TrimSpace(provFilter))
@@ -1513,14 +4944,25 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			m.Text(emptyMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
 		)
 	} else {
-		rowStyle := m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter)
-		selBG := unfocusedSelBG(th)
 		leftBody = m.Box(m.Props{
-			Style:          m.NewStyle().WPct(100).Grow(1).MinH(0).PadTRBL(0, 0, leftBotPad, 0),
-			OnFocusCapture: func(*m.FocusEvent) { setProvListFocused(true) },
-			OnBlurCapture:  func(*m.FocusEvent) { setProvListFocused(false) },
+			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).PadTRBL(0, leftBodyRightPad, leftBotPad, 0),
+			OnFocusCapture: func(*m.FocusEvent) {
+				provListFocusedRef.Current.Store(true)
+				setProvListFocused(true)
+				listInitFocusedRef.Current.Store(true)
+				if provListAutoFocus {
+					setProvListAutoFocus(false)
+				}
+			},
+			OnBlurCapture: func(*m.FocusEvent) {
+				setProvListFocused(false)
+				if anyUIModalOpen() {
+					return
+				}
+				provListFocusedRef.Current.Store(false)
+			},
 			OnKeyDownCapture: func(ev *m.KeyEvent) {
-				if ev.Key != m.KeyEnter || ev.Mod != m.ModNone || !provListFocused || provFilterFocusedRef.Current || modalOpen {
+				if ev.Key != m.KeyEnter || ev.Mod != m.ModNone || !provListFocused || provFilterFocusedRef.Current.Load() || anyModalOpen || anyUIModalOpen() {
 					return
 				}
 				if cur == nil || cur.IsHeader || cur.IsSpacer {
@@ -1529,22 +4971,7 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				ev.StopPropagation()
 				ev.PreventDefault()
 				if narrowSingle {
-					setProvListAutoFocus(false)
-					switch {
-					case cur.Prov != nil:
-						pendingFocusIDRef.Current = "prov-en-" + cur.Prov.GetName()
-					case cur.Spec != nil && cur.Spec.GetSkipsCredentials():
-						pendingFocusIDRef.Current = "spec-add-" + cur.Spec.GetName()
-					case methodsLoading && cur.Spec != nil:
-						pendingFocusIDRef.Current = "signin-meth-0"
-					case methodsErr == "" && len(methods) > 0:
-						pendingFocusIDRef.Current = "signin-meth-0"
-					case cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()):
-						pendingFocusIDRef.Current = "spec-baseurl"
-					default:
-						pendingFocusIDRef.Current = "providers-detail-scroll"
-					}
-					setNarrowPane("detail")
+					openNarrowDetail(cur, "providers-list")
 					return
 				}
 				if appHandle.SetFocus == nil {
@@ -1556,8 +4983,9 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					target = "prov-en-" + cur.Prov.GetName()
 				case cur.Spec != nil && cur.Spec.GetSkipsCredentials():
 					target = "spec-add-" + cur.Spec.GetName()
-				case methodsLoading && cur.Spec != nil:
+				case cur.Spec != nil && (methodsLoading || prevDetailKeyRef.Current != curKey):
 					// Wait for sign-in methods to finish loading instead of jumping to Refresh.
+					pendingFocusRef.Current.Set("signin-meth-0", "providers-list", "")
 					return
 				case methodsErr == "" && len(methods) > 0:
 					target = "signin-meth-0"
@@ -1566,75 +4994,32 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				case methodsErr == "" && detailScrolls:
 					target = "providers-detail-scroll"
 				}
+				if target == "providers-detail-scroll" {
+					detailScrollFocusedRef.Current.Store(true)
+				}
 				appHandle.SetFocus(target)
 			},
-		}, m.VirtualList(m.VirtualListProps[provEntry]{
-			ID:         "providers-list",
-			AutoFocus:  provListAutoFocus,
-			Items:      activeRows,
-			Selected:   &pIdx,
-			ItemHeight: 1,
-			ItemKey:    func(e provEntry) string { return e.Key },
-			Style:      m.NewStyle().WPct(100).HPct(100),
-			OnSelect:   func(i int, _ provEntry) { selectEntryAt(i) },
-			OnActivate: func(i int, e provEntry) {
+		}, providersListComp(providersListProps{
+			id:           "providers-list",
+			items:        activeRows,
+			selectedIdx:  pIdx,
+			selectedKey:  curKey,
+			resetKey:     fmt.Sprintf("%s\x00%d\x00%s\x00%s", p.profile, link.ProfileSwitchSeq, effectiveMode, filterQuery),
+			layout:       L,
+			autoFocus:    provListAutoFocus,
+			listFocused:  provListFocused,
+			narrowSingle: narrowSingle,
+			visH:         leftListAvailH,
+			onSelect:     func(i int, _ provEntry) { selectEntryAt(i) },
+			onActivate: func(i int, e provEntry) {
 				if e.IsHeader || e.IsSpacer {
 					return
 				}
 				selectEntryAt(i)
 				if narrowSingle {
-					setProvListAutoFocus(false)
-					setNarrowPane("detail")
+					entry := e
+					openNarrowDetail(&entry, "providers-list")
 				}
-			},
-			RenderItem: func(e provEntry, _ int, selected, vlFocused bool) m.Node {
-				focused := provListFocused || vlFocused
-				if e.IsSpacer {
-					return m.Box(m.Props{Style: m.NewStyle().WPct(100).H(1).Fixed()})
-				}
-				if e.IsHeader {
-					return listGroupHeader(L, th, e.Header)
-				}
-				if e.Prov != nil {
-					mark, markColor := "!", th.Warning
-					if e.Prov.GetDisabled() {
-						mark, markColor = "◦", th.FGSecondary
-					} else if e.Prov.GetReady() {
-						mark, markColor = "●", th.Success
-					}
-					markStyle := m.NewStyle().W(2).Fixed().FGColor(markColor)
-					nameStyle := m.NewStyle().Grow(1).MinW(0).Truncate()
-					if selected && focused {
-						markStyle = markStyle.BGColor(th.FGHighlightBG)
-						nameStyle = nameStyle.FGColor(th.FGHighlightStrong).BGColor(th.FGHighlightBG).Bold()
-					} else if selected {
-						markStyle = markStyle.BGColor(selBG)
-						nameStyle = nameStyle.FGColor(th.FGHighlight).BGColor(selBG)
-					}
-					name := cmp.Or(state.CleanText(e.Prov.GetDisplayName()), e.Prov.GetName())
-					return listRowFocus(L, th, selected, focused, leftRowRightPad, m.HStack(
-						m.Text(mark, markStyle),
-						m.Text(name, nameStyle),
-					).Style(rowStyle))
-				}
-				name := cmp.Or(state.CleanText(e.Spec.GetDisplayName()), e.Spec.GetName())
-				nameStyle := m.NewStyle().Grow(1).MinW(0).Truncate()
-				if selected && focused {
-					nameStyle = nameStyle.FGColor(th.FGHighlightStrong).BGColor(th.FGHighlightBG).Bold()
-				} else if selected {
-					nameStyle = nameStyle.FGColor(th.FGHighlight).BGColor(selBG)
-				}
-				parts := []m.Node{m.Text(name, nameStyle)}
-				if e.Spec.GetDetectedSource() != "" || e.Spec.GetSkipsCredentials() {
-					detStyle := m.NewStyle().Fixed().FGColor(th.Success).Bold().NoWrapText()
-					if selected && focused {
-						detStyle = detStyle.FGColor(m.Mix(th.Success, th.FGHighlightStrong, 0.35)).BGColor(th.FGHighlightBG)
-					} else if selected {
-						detStyle = detStyle.BGColor(selBG)
-					}
-					parts = append(parts, m.Text("●", detStyle))
-				}
-				return listRowFocus(L, th, selected, focused, leftRowRightPad, m.HStack(parts...).Gap(L.GapInline).Style(rowStyle))
 			},
 		}))
 	}
@@ -1642,7 +5027,29 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	provFilterRow := m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadTRBL(leftTopPad, filterRightPad, 1, max(0, L.PaneX-1))},
 		m.HStack(filterControls...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
 	)
-	leftCol := m.Box(m.Props{Style: L.listColStyle(th)},
+	leftCol := m.Box(m.Props{
+		Style: L.listColStyle(th),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			clearUnrelatedPendingFocus(ev)
+			if modelsFocusedRef.Current.Swap(false) || modelsFocused {
+				updateModelsFocused(func(bool) bool { return false })
+			}
+			if modelsFilterEditing {
+				setModelsFilterEditing(false)
+			}
+			wasAcctLabel := acctLabelFocusedRef.Current.Swap(false)
+			wasBaseURL := focusedBaseURLIDRef.Current.Swap("") != ""
+			if wasAcctLabel || wasBaseURL || detailInputFocused {
+				updateDetailInputFocused(func(bool) bool { return false })
+			}
+			focusedDetailCtrlRef.Current.Store("")
+			setPrimaryFocusedRef.Current.Store(false)
+			detailScrollFocusedRef.Current.Store(false)
+			if provToggleFocus != "" {
+				setProvToggleFocus("")
+			}
+		},
+	},
 		paneHeader(L, th, modeTabs, nil),
 		provFilterRow,
 		leftBody,
@@ -1675,45 +5082,82 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			m.Text(specDisplay, m.NewStyle().FGColor(th.FGHighlightStrong).Bold().MinW(0).Truncate()),
 			m.Text("· "+specGroupLabel(sp), m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
 		).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
+	} else if connecting && noProvidersLoaded {
+		detailHdrLeft = m.HStack(
+			m.Text("Providers", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText().Fixed()),
+			statusDot(th, "◦", "Connecting", th.FGSecondary, th.FGSecondary, m.Color{}),
+		).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
+	} else if offline && noProvidersLoaded {
+		detailHdrLeft = m.HStack(
+			m.Text("Providers", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText().Fixed()),
+			statusDot(th, "◦", "Disconnected", th.FGSecondary, th.FGSecondary, m.Color{}),
+		).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
 	} else {
 		detailHdrLeft = m.Text("Providers", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText())
 	}
 
-	// Right detail geometry: use 2-column method grid when terminal width >= 150,
-	// expanding past MaxFormW only for multi-method unconfigured specs so configured providers stay bounded.
-	wideMethods := winW >= provTwoColBreakpoint
-	fullWidthDetail := wideMethods && len(methods) > 1 && cur != nil && cur.Spec != nil
-	paneW := max(24, winW-L.ListColW)
+	// Right detail geometry: use a 2-column method grid when pane width >= 150
+	// for unconfigured specs, while configured providers stack cards at full MaxFormW width.
+	wideMethods := effW >= provTwoColBreakpoint
+	twoColMethods := wideMethods && cur != nil && cur.Spec != nil
+	compactMethods := narrowSingle && winH <= 28
+	fullWidthDetail := twoColMethods && len(methods) > 1
+	detailPaneW := max(24, effW-L.ListColW)
 	if narrowSingle {
-		paneW = winW
+		detailPaneW = effW
 	}
-	detailFormW := paneW
-	if !fullWidthDetail {
-		detailFormW = min(L.MaxFormW, paneW)
+	detailFormW := min(L.MaxFormW, detailPaneW)
+	if fullWidthDetail {
+		detailFormW = min(provTwoColMaxW, detailPaneW)
 	}
 	detailTextW := max(20, detailFormW-L.PaneX*2)
 	detailTopPad := L.PaneY
 	if L.PaneX >= 2 {
 		detailTopPad = max(1, L.PaneY)
 	}
-	estDetailH := detailTopPad + max(1, L.PaneY)
+	detailBotPad := max(1, L.PaneY)
+	if compactMethods {
+		detailTopPad = 1
+		detailBotPad = 1
+	}
+	estDetailH := detailTopPad + detailBotPad
 	var detailNodes []m.Node
-	if narrowSingle && cur != nil {
-		detailNodes = append(detailNodes, detailHdrLeft)
+	if connecting && noProvidersLoaded && len(activeRows) == 0 {
+		detailNodes = append(detailNodes, m.Spinner(m.SpinnerProps{Label: "Connecting to server…"}).Key("prov-detail-spin"))
+		estDetailH++
+	} else if !offline && loading && len(activeRows) == 0 {
+		detailNodes = append(detailNodes, m.Spinner(m.SpinnerProps{Label: "Loading providers…"}).Key("prov-detail-spin"))
 		estDetailH++
 	}
-	if loading && len(activeRows) == 0 {
-		detailNodes = append(detailNodes, m.Spinner(m.SpinnerProps{Label: "Loading providers…"}))
-		estDetailH++
-	}
-	if loadErr != "" {
+	if loadErr != "" && !((offline || connecting) && noProvidersLoaded) {
 		msg := "Failed to load providers: " + loadErr
-		detailNodes = append(detailNodes, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+		detailNodes = append(detailNodes, m.Text(msg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("prov-detail-err"))
 		estDetailH += estimateWrappedLines(detailTextW, msg)
 	}
 
-	// Renders sign-in method cards with a single frosted-ice primary CTA and flat secondary actions.
-	renderMethodCards := func(provName, displayName, specName, acctName, preferAuth, idPrefix string, list []*providerv1.SignInMethod, twoCol bool, onPicked func()) m.Node {
+	detailCtrlPresent := make(map[string]bool)
+	markDetailCtrlPresent := func(id string, focusable bool) {
+		if detailVisible && focusable && id != "" {
+			detailCtrlPresent[id] = true
+		}
+	}
+	trackDetailCtrl := func(id string, focusable bool, child m.Node) m.Node {
+		markDetailCtrlPresent(id, focusable)
+		return m.Box(m.Props{
+			Style:          m.NewStyle().Fixed(),
+			OnFocusCapture: func(*m.FocusEvent) { focusedDetailCtrlRef.Current.Store(id) },
+			OnBlurCapture: func(*m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				focusedDetailCtrlRef.Current.ClearIf(id)
+			},
+		}, child)
+	}
+
+	// Renders sign-in method cards (or compact 2-line borderless rows on narrow short screens)
+	// with a single frosted-ice primary CTA and flat secondary actions.
+	renderMethodCards := func(provName, displayName, specName, acctName, preferAuth, idPrefix string, list []*providerv1.SignInMethod, twoCol, compactRows, autoFocusFirst bool, onPicked func()) m.Node {
 		cardBodies := make([][]m.Node, 0, len(list))
 		keys := make([]string, 0, len(list))
 		primaryIdx := primaryMethodIndex(list, preferAuth)
@@ -1737,33 +5181,53 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					m.Text(tag, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed()),
 				)
 			}
-			actionBtn := uiBtn(
-				fmt.Sprintf("%s-%d", idPrefix, i),
-				btnLabel,
-				btnVariant,
-				btnRole,
-				false,
-				func() {
-					if onPicked != nil {
-						onPicked()
+			btnID := fmt.Sprintf("%s-%d", idPrefix, i)
+			btnClick := func() {
+				if onPicked == nil {
+					if anyModalOpen || anyUIModalOpen() {
+						return
 					}
-					startSignIn(provName, displayName, specName, acctName, mt)
-				},
-			)
+				} else {
+					if flowModalOpen || confirm != nil || renameAcct != nil || uiModalCount() > localModalCount {
+						return
+					}
+					onPicked()
+				}
+				startSignIn(provName, displayName, specName, acctName, mt)
+			}
+			var actionBtn m.Node
+			if autoFocusFirst && i == 0 {
+				actionBtn = uiBtnAutoFocus(btnID, btnLabel, btnVariant, btnRole, false, btnClick)
+			} else {
+				actionBtn = uiBtn(btnID, btnLabel, btnVariant, btnRole, false, btnClick)
+			}
+			if idPrefix == "signin-meth" {
+				actionBtn = trackDetailCtrl(btnID, true, actionBtn)
+			}
 			bodyLines := []m.Node{
 				m.HStack(
 					m.HStack(headerNodes...).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
 					actionBtn,
 				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
 			}
-			if about := state.CleanText(mt.GetAbout()); about != "" {
+			if about := cleanLocalGuidance(mt.GetAbout()); about != "" {
 				bodyLines = append(bodyLines, m.Text(about, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
 			}
 			if mt.GetOutside() && mt.GetElsewhere() != "" {
-				bodyLines = append(bodyLines, m.Text(state.CleanText(mt.GetElsewhere()), m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
+				bodyLines = append(bodyLines, m.Text(cleanLocalGuidance(mt.GetElsewhere()), m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
 			}
 			cardBodies = append(cardBodies, bodyLines)
 			keys = append(keys, fmt.Sprintf("%s-card-%d-%s", idPrefix, i, mt.GetName()))
+		}
+
+		if compactRows {
+			rows := make([]m.Node, 0, len(cardBodies))
+			for i, bodyLines := range cardBodies {
+				rows = append(rows, m.VStack(bodyLines...).Gap(0).Style(
+					m.NewStyle().WPct(100),
+				).Key(keys[i]))
+			}
+			return m.VStack(rows...).Gap(1).Style(m.NewStyle().WPct(100))
 		}
 
 		rowGap := L.GapBlock
@@ -1789,9 +5253,9 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						Style: m.NewStyle().Grow(1).MinW(0).Basis(m.Cells(0)),
 					})
 				}
-				gridRows = append(gridRows, m.HStack(leftCard, rightCard).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStretch)))
+				gridRows = append(gridRows, m.HStack(leftCard, rightCard).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignStretch)))
 			}
-			return m.VStack(gridRows...).Gap(rowGap).Style(m.NewStyle().WPct(100))
+			return m.VStack(gridRows...).Gap(rowGap).Style(m.NewStyle().WPct(100).MaxW(provTwoColMaxW))
 		}
 
 		stacked := make([]m.Node, 0, len(cardBodies))
@@ -1814,7 +5278,7 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		if len(methods) == 0 {
 			return 1
 		}
-		return estimateMethodCardsH(L, detailTextW, methods, wideMethods)
+		return estimateMethodCardsH(L, detailTextW, methods, twoColMethods, compactMethods)
 	}
 
 	renderSignInMethods := func(provName, displayName, specName, acctName string) m.Node {
@@ -1827,7 +5291,7 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		if len(methods) == 0 {
 			return m.Text("No sign-in methods", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))
 		}
-		return renderMethodCards(provName, displayName, specName, acctName, "", "signin-meth", methods, wideMethods, nil)
+		return renderMethodCards(provName, displayName, specName, acctName, "", "signin-meth", methods, twoColMethods, compactMethods, false, nil)
 	}
 
 	if cur != nil && cur.Prov != nil {
@@ -1842,42 +5306,79 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			metaLines = append(metaLines, m.Text(desc, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
 			estDetailH += estimateWrappedLines(detailTextW, desc)
 		}
-		if pr.GetWhy() != "" {
-			why := state.CleanText(pr.GetWhy())
+		if why := cleanLocalGuidance(pr.GetWhy()); why != "" {
 			metaLines = append(metaLines, m.Text(why, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
 			estDetailH += estimateWrappedLines(detailTextW, why)
 		}
 		if len(metaLines) > 0 {
-			detailNodes = append(detailNodes, m.VStack(metaLines...).Gap(0).Style(m.NewStyle().WPct(100)))
+			detailNodes = append(detailNodes, m.VStack(metaLines...).Gap(0).Style(m.NewStyle().WPct(100)).Key("prov-detail-meta"))
 		}
 
 		// Provider controls row separating safe toggles from danger actions.
+		enKey := "prov-en-" + provName
+		offKey := "prov-off-" + provName
+		markDetailCtrlPresent(enKey, true)
+		markDetailCtrlPresent(offKey, true)
 		safeToggles := m.HStack(
-			uiSwitch("prov-en-"+provName, enabled, false, "Enabled", func(v bool) {
-				runProvRPC(provDisplay, "", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+			m.Box(m.Props{
+				Style: m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) {
+					setProvToggleFocus(enKey)
+					focusedDetailCtrlRef.Current.Store(enKey)
+				},
+				OnBlurCapture: func(*m.FocusEvent) {
+					clearProvToggleFocus(enKey)
+					if anyUIModalOpen() {
+						return
+					}
+					focusedDetailCtrlRef.Current.ClearIf(enKey)
+				},
+			}, uiSwitchBusy("prov-en-"+provName, enabled, false, isBusy(enKey), "Enabled", func(v bool) {
+				runProvRPC(enKey, provDisplay, "", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 					_, err := svc.SetEnabled(ctx, &providerv1.SetEnabledRequest{Provider: provName, On: v})
 					return err
 				})
-			}),
-			uiSwitch("prov-off-"+provName, offered, false, "Show in model picker", func(v bool) {
-				runProvRPC(provDisplay, "", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+			})),
+			m.Box(m.Props{
+				Style: m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) {
+					setProvToggleFocus(offKey)
+					focusedDetailCtrlRef.Current.Store(offKey)
+				},
+				OnBlurCapture: func(*m.FocusEvent) {
+					clearProvToggleFocus(offKey)
+					if anyUIModalOpen() {
+						return
+					}
+					focusedDetailCtrlRef.Current.ClearIf(offKey)
+				},
+			}, uiSwitchBusy("prov-off-"+provName, offered, false, isBusy(offKey), "Show in model picker", func(v bool) {
+				runProvRPC(offKey, provDisplay, "", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 					_, err := svc.SetOffered(ctx, &providerv1.SetOfferedRequest{Provider: provName, On: v})
 					return err
 				})
-			}),
+			})),
 		).Gap(0).Style(m.NewStyle().GapXY(L.GapCol, 0).WrapItems().Align(m.AlignCenter))
 
+		signOutKey := "prov-signout-" + provName
+		removeKey := "prov-remove-" + provName
 		dangerActions := m.HStack(
-			uiBtn("prov-signout-"+provName, "Sign out", m.ButtonText, m.RoleWarning, false, func() {
-				signOutAll := pr.GetRotate() || len(pr.GetAccounts()) > 1
-				signOutMsg := fmt.Sprintf("Sign out of saved credentials for %s in profile %s?", provDisplay, cmp.Or(p.profile, "default"))
+			trackDetailCtrl(signOutKey, true, uiBtnLoading(signOutKey, "Sign out", m.ButtonText, m.RoleWarning, isBusy(signOutKey), isBusy(signOutKey), func() {
+				if anyModalOpen || anyUIModalOpen() {
+					return
+				}
+				invalidatePendingReSignIn()
+				cancelPendingPrimaryModel()
+				nAccts := len(pr.GetAccounts())
+				multiAcct := pr.GetRotate() || nAccts > 1
+				signOutMsg := fmt.Sprintf("Sign out of saved and external credentials for %s in profile %s?", provDisplay, cmp.Or(p.profile, "default"))
 				confirmLabel := "Sign out"
-				if signOutAll {
+				if multiAcct {
 					confirmLabel = "Sign out all"
-					if nAccts := len(pr.GetAccounts()); nAccts > 1 {
-						signOutMsg = fmt.Sprintf("Sign out of all %d accounts and saved credentials for %s in profile %s?", nAccts, provDisplay, cmp.Or(p.profile, "default"))
+					if nAccts > 1 {
+						signOutMsg = fmt.Sprintf("Sign out of all %d accounts and credentials for %s in profile %s?", nAccts, provDisplay, cmp.Or(p.profile, "default"))
 					} else {
-						signOutMsg = fmt.Sprintf("Sign out of all accounts and saved credentials for %s in profile %s?", provDisplay, cmp.Or(p.profile, "default"))
+						signOutMsg = fmt.Sprintf("Sign out of all accounts and credentials for %s in profile %s?", provDisplay, cmp.Or(p.profile, "default"))
 					}
 				}
 				setConfirm(&confirmAction{
@@ -1886,33 +5387,115 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					Confirm: confirmLabel,
 					Role:    m.RoleWarning,
 					Run: func() {
-						runProvRPC(provDisplay, "Signed out.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
-							_, err := svc.SignOut(ctx, &providerv1.SignOutRequest{Provider: provName, All: signOutAll})
-							return err
+						reqProfile := p.profile
+						reqSwitchSeq := link.ProfileSwitchSeq
+						var said string
+						runProvRPC(signOutKey, provDisplay, "", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+							res, err := svc.SignOut(ctx, &providerv1.SignOutRequest{Provider: provName, All: true})
+							if err != nil {
+								return err
+							}
+							said = cmp.Or(cleanLocalGuidance(res.GetSaid()), "Signed out.")
+							return nil
+						}, func(gen, startRollbackSeq uint64) {
+							if !mountedRef.Current.Load() ||
+								rpcGenRef.Current.Load() != gen ||
+								curProfileRef.Current.Load() != reqProfile ||
+								curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+								!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+								p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+								return
+							}
+							p.app.Notify("success", provDisplay, said)
 						})
 					},
 				})
-			}),
-			uiBtn("prov-remove-"+provName, "Remove", m.ButtonText, m.RoleDanger, false, func() {
+			})),
+			trackDetailCtrl(removeKey, true, uiBtnLoading(removeKey, "Remove", m.ButtonText, m.RoleDanger, isBusy(removeKey), isBusy(removeKey), func() {
+				if anyModalOpen || anyUIModalOpen() {
+					return
+				}
+				invalidatePendingReSignIn()
+				cancelPendingPrimaryModel()
 				setConfirm(&confirmAction{
 					Title:   "Remove " + provDisplay,
 					Message: fmt.Sprintf("Remove %s and its settings from profile %s?", provDisplay, cmp.Or(p.profile, "default")),
 					Confirm: "Remove provider",
 					Role:    m.RoleDanger,
 					Run: func() {
-						runProvRPC(provDisplay, "Removed provider.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+						reqProfile := p.profile
+						reqSwitchSeq := link.ProfileSwitchSeq
+						navSeq := provNavSeqRef.Current.Load()
+						runProvRPC(removeKey, provDisplay, "Removed provider.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 							_, err := svc.Remove(ctx, &providerv1.RemoveRequest{Provider: provName})
 							return err
+						}, func(gen, startRollbackSeq uint64) {
+							removeStillCurrent := func() bool {
+								return mountedRef.Current.Load() &&
+									rpcGenRef.Current.Load() == gen &&
+									provNavSeqRef.Current.Load() == navSeq &&
+									curProfileRef.Current.Load() == reqProfile &&
+									curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+									p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) &&
+									p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+							}
+							if !removeStillCurrent() {
+								return
+							}
+							claimFocus := canQueueFocusFromAsync()
+							queueNarrowList := func() {
+								req := pendingNarrowListReq{
+									gen:         gen,
+									seq:         pendingNarrowListSeqRef.Current.Add(1),
+									navSeq:      navSeq,
+									profile:     reqProfile,
+									switchSeq:   reqSwitchSeq,
+									rollbackSeq: startRollbackSeq,
+									claimFocus:  claimFocus,
+								}
+								if !removeStillCurrent() {
+									return
+								}
+								updatePendingNarrowList(func(prev pendingNarrowListReq) pendingNarrowListReq {
+									if !removeStillCurrent() {
+										return prev
+									}
+									return req
+								})
+							}
+							if narrowSingleRef.Current.Load() {
+								queueNarrowList()
+								return
+							}
+							if claimFocus {
+								pendingFocusRef.Current.Set("providers-list", "", "")
+								if !removeStillCurrent() {
+									pendingFocusRef.Current.ClearIf("providers-list")
+									return
+								}
+								if narrowSingleRef.Current.Load() {
+									pendingFocusRef.Current.ClearIf("providers-list")
+									queueNarrowList()
+									return
+								}
+								bumpFocusTick(func(n uint64) uint64 {
+									if !removeStillCurrent() {
+										pendingFocusRef.Current.ClearIf("providers-list")
+										return n
+									}
+									return n + 1
+								})
+							}
 						})
 					},
 				})
-			}),
-		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+			})),
+		).Gap(L.GapTextBtn).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 
 		detailNodes = append(detailNodes, m.HStack(
 			safeToggles,
 			dangerActions,
-		).Gap(0).Style(m.NewStyle().WPct(100).GapXY(L.GapCol, 0).Justify(m.JustifySpaceBetween).WrapItems().Align(m.AlignCenter)))
+		).Gap(0).Style(m.NewStyle().WPct(100).GapXY(L.GapCol, 0).Justify(m.JustifySpaceBetween).WrapItems().Align(m.AlignCenter)).Key("prov-detail-ctrls"))
 		if detailTextW < 58 {
 			estDetailH += 2
 		} else {
@@ -1920,13 +5503,57 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 
 		if pr.GetOwn() {
-			submitAddress := func() {
-				cli := p.app.Client()
-				if cli == nil || addrSaving {
+			submitAddress := func(source string) {
+				reqProfile := p.profile
+				reqSwitchSeq := link.ProfileSwitchSeq
+				tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+				if !mountedRef.Current.Load() ||
+					curProfileRef.Current.Load() != reqProfile ||
+					curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+					!tokOK || tokSeq != reqSwitchSeq ||
+					p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
 					return
 				}
+				markPaneFocus()
+				if addrSaving {
+					return
+				}
+				cli := p.app.Client()
+				if cli == nil {
+					updateAddrState(func(prev cloudAddrState) cloudAddrState {
+						if !mountedRef.Current.Load() ||
+							curProfileRef.Current.Load() != reqProfile ||
+							curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+							!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+							p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+							return prev
+						}
+						prev.err = "Not connected to server."
+						return prev
+					})
+					return
+				}
+				gen := rpcGenRef.Current.Load()
 				seq, ok := addrGateRef.Current.tryStart()
 				if !ok {
+					return
+				}
+				addrSameScope := func() bool {
+					return mountedRef.Current.Load() &&
+						rpcGenRef.Current.Load() == gen &&
+						addrGateRef.Current.isCurrent(seq) &&
+						curProfileRef.Current.Load() == reqProfile &&
+						curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+						p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+				}
+				addrStillCurrent := func() bool {
+					return addrSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+				}
+				addrStable := func() bool {
+					return addrSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+				}
+				if !addrStable() {
+					addrGateRef.Current.finish(seq)
 					return
 				}
 				nextAddr := strings.TrimSpace(addrDraft)
@@ -1935,151 +5562,293 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					k := strings.TrimSpace(addrKeyDraft)
 					keyPtr = &k
 				}
-				setAddrSaving(true)
-				setAddrErr("")
+				updateAddrIfCurrent(gen, seq, reqProfile, reqSwitchSeq, startRollbackSeq, func(st *cloudAddrState) {
+					st.saving = true
+					st.err = ""
+				})
 				go func() {
+					committed := false
 					defer func() {
-						if addrGateRef.Current.finish(seq) {
-							setAddrSaving(false)
+						if !committed && addrGateRef.Current.finish(seq) && addrSameScope() {
+							updateAddrState(func(prev cloudAddrState) cloudAddrState {
+								if !addrSameScope() {
+									return prev
+								}
+								prev.saving = false
+								return prev
+							})
 						}
 					}()
+					if !addrStable() {
+						return
+					}
 					ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 					defer cancel()
 					svc := providerv1connect.NewProviderServiceClient(cli.Conn())
+					if !addrStable() {
+						return
+					}
 					res, err := svc.SetAddress(ctx, &providerv1.SetAddressRequest{
 						Provider: provName,
 						Address:  nextAddr,
 						Key:      keyPtr,
 					})
-					if !addrGateRef.Current.isCurrent(seq) {
-						return
-					}
 					if err != nil {
-						setAddrErr(state.ErrorMessage(err))
+						if !addrStable() {
+							return
+						}
+						errMsg := cleanLocalGuidance(state.ErrorMessage(err))
+						if !addrStable() || !addrGateRef.Current.finish(seq) {
+							return
+						}
+						committed = true
+						finishAddrIfCurrent(gen, seq, reqProfile, reqSwitchSeq, startRollbackSeq, func(st *cloudAddrState) {
+							st.saving = false
+							st.err = errMsg
+						})
 						return
 					}
 					if res != nil && res.GetNeedsKey() {
-						setAddrNeedsKey(true)
-						setAddrErr(cmp.Or(state.CleanText(res.GetSaid()), "Changing server origin requires an API key for the new address."))
+						if !addrStable() {
+							return
+						}
+						needKeyMsg := cmp.Or(cleanLocalGuidance(res.GetSaid()), "Changing server origin requires an API key for the new address.")
+						if !addrStable() || !addrGateRef.Current.finish(seq) {
+							return
+						}
+						if !addrStable() {
+							return
+						}
+						claimFocus := canQueueFocusFromAsync()
+						focusID := "prov-addr-key-" + provName
+						if claimFocus {
+							pendingFocusRef.Current.Set(focusID, source, "")
+							if !addrStable() {
+								pendingFocusRef.Current.ClearIf(focusID)
+								return
+							}
+							if curKeyRef.Current.Load() != "p:"+provName {
+								pendingFocusRef.Current.ClearIf(focusID)
+								claimFocus = false
+							}
+						}
+						if !addrStable() {
+							if claimFocus {
+								pendingFocusRef.Current.ClearIf(focusID)
+							}
+							return
+						}
+						committed = true
+						finishAddrIfCurrent(gen, seq, reqProfile, reqSwitchSeq, startRollbackSeq, func(st *cloudAddrState) {
+							st.saving = false
+							st.needsKey = true
+							st.err = needKeyMsg
+						})
+						if claimFocus && addrStable() {
+							bumpFocusTick(func(n uint64) uint64 {
+								if !addrStable() {
+									pendingFocusRef.Current.ClearIf(focusID)
+									return n
+								}
+								return n + 1
+							})
+						} else if claimFocus {
+							pendingFocusRef.Current.ClearIf(focusID)
+						}
 						return
 					}
-					setAddrEditProv("")
-					setAddrNeedsKey(false)
-					setAddrKeyDraft("")
-					setAddrErr("")
-					setBaseURLEdited(false)
-					p.app.Notify("success", provDisplay, cmp.Or(state.CleanText(res.GetSaid()), "Updated server address."))
-					reload()
+					if !addrSameScope() || !addrGateRef.Current.finish(seq) {
+						if !addrStillCurrent() {
+							markListResync(gen, reqProfile, reqSwitchSeq)
+						}
+						return
+					}
+					focusID := "prov-edit-addr-" + provName
+					if addrStillCurrent() && canQueueFocusFromAsync() {
+						pendingFocusRef.Current.Set(focusID, source, "")
+						if !addrStillCurrent() || curKeyRef.Current.Load() != "p:"+provName {
+							pendingFocusRef.Current.ClearIf(focusID)
+						}
+					}
+					committed = true
+					updateAddrState(func(prev cloudAddrState) cloudAddrState {
+						if !addrSameScope() {
+							return prev
+						}
+						prev.saving = false
+						prev.editProv = ""
+						prev.needsKey = false
+						prev.keyDraft = ""
+						prev.err = ""
+						return prev
+					})
+					updateBaseURLEdited(func(prev bool) bool {
+						if !addrSameScope() {
+							return prev
+						}
+						return false
+					})
+					if !addrStillCurrent() {
+						pendingFocusRef.Current.ClearIf(focusID)
+						if addrSameScope() {
+							markListResync(gen, reqProfile, reqSwitchSeq)
+						}
+						return
+					}
+					if addrStable() {
+						p.app.Notify("success", provDisplay, cmp.Or(cleanLocalGuidance(res.GetSaid()), "Updated server address."))
+					}
+					if !addrStillCurrent() {
+						if addrSameScope() {
+							markListResync(gen, reqProfile, reqSwitchSeq)
+						}
+						return
+					}
+					forceKey := "p:" + provName
+					forceModelsRefreshKeyRef.Current.Store(forceKey)
+					if !addrStillCurrent() {
+						forceModelsRefreshKeyRef.Current.ClearIf(forceKey)
+						if addrSameScope() {
+							markListResync(gen, reqProfile, reqSwitchSeq)
+						}
+						return
+					}
+					reloadIfGen(gen)
 				}()
 			}
 
 			if addrEditProv == provName {
+				addrInnerW := max(16, detailTextW-L.CardX*2-2)
+				addrLabel := "Server address (leave blank for default)"
+				addrInputID := "prov-addr-input-" + provName
 				addrRows := []m.Node{
-					m.Text("Server address (leave blank for default)", m.NewStyle().FGColor(th.FGSecondary)),
+					m.Text(addrLabel, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("prov-addr-label"),
 					m.Box(m.Props{
+						Key:            "prov-addr-input",
 						Style:          m.NewStyle().WPct(100).MaxW(provInputMaxW),
-						OnFocusCapture: func(*m.FocusEvent) { baseURLFocusedRef.Current = true },
-						OnBlurCapture:  func(*m.FocusEvent) { baseURLFocusedRef.Current = false },
+						OnFocusCapture: func(*m.FocusEvent) { focusedBaseURLIDRef.Current.Store(addrInputID); syncDetailInputFocused() },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								updateDetailInputFocused(func(bool) bool { return false })
+								return
+							}
+							focusedBaseURLIDRef.Current.ClearIf(addrInputID)
+							syncDetailInputFocused()
+						},
 					}, m.Input(m.InputProps{
-						ID:          "prov-addr-input-" + provName,
+						ID:          addrInputID,
 						Value:       &addrDraft,
 						Placeholder: "https://…",
-						AutoFocus:   true,
+						ReadOnly:    addrSaving,
 						Rounded:     m.RadiusNone,
 						OnChange: func(v string) {
-							setAddrDraft(v)
 							if addrNeedsKey {
-								setAddrNeedsKey(false)
-								setAddrKeyDraft("")
-								setAddrErr("")
+								pendingFocusRef.Current.ClearIf("prov-addr-key-" + provName)
 							}
+							updateAddrState(func(prev cloudAddrState) cloudAddrState {
+								prev.draft = v
+								prev.err = ""
+								if prev.needsKey {
+									prev.needsKey = false
+									prev.keyDraft = ""
+								}
+								return prev
+							})
 						},
-						OnSubmit: func(string) { submitAddress() },
+						OnSubmit: func(string) { submitAddress(addrInputID) },
 						OnKeyDown: func(ev *m.KeyEvent) {
 							if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
 								ev.StopPropagation()
 								ev.PreventDefault()
-								if !addrSaving {
-									setAddrEditProv("")
-									setAddrNeedsKey(false)
-									setAddrKeyDraft("")
-									setAddrErr("")
-								}
+								closeAddrEditor(true, "")
 							}
 						},
 						Style: formInputStyle(th).WPct(100),
 					})),
 				}
-				addrCardH := 5
+				addrCardH := 4 + estimateWrappedLines(addrInnerW, addrLabel)
 				if addrErr != "" {
 					errColor := th.Error
 					if addrNeedsKey {
 						errColor = th.Warning
 					}
-					addrRows = append(addrRows, m.Text(addrErr, m.NewStyle().FGColor(errColor).WrapMode(m.WrapWord)))
-					addrCardH += estimateWrappedLines(max(16, detailTextW-L.CardX*2-2), addrErr)
+					addrRows = append(addrRows, m.Text(addrErr, m.NewStyle().FGColor(errColor).WrapMode(m.WrapWord)).Key("prov-addr-err"))
+					addrCardH += estimateWrappedLines(addrInnerW, addrErr)
 				}
 				if addrNeedsKey {
+					keyLabel := "API key for new address (leave blank to clear stored key)"
+					addrKeyID := "prov-addr-key-" + provName
 					addrRows = append(addrRows,
-						m.Text("API key for new address (leave blank to clear stored key)", m.NewStyle().FGColor(th.FGSecondary)),
+						m.Text(keyLabel, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("prov-addr-key-label"),
 						m.Box(m.Props{
+							Key:            "prov-addr-key",
 							Style:          m.NewStyle().WPct(100).MaxW(provInputMaxW),
-							OnFocusCapture: func(*m.FocusEvent) { baseURLFocusedRef.Current = true },
-							OnBlurCapture:  func(*m.FocusEvent) { baseURLFocusedRef.Current = false },
+							OnFocusCapture: func(*m.FocusEvent) { focusedBaseURLIDRef.Current.Store(addrKeyID); syncDetailInputFocused() },
+							OnBlurCapture: func(*m.FocusEvent) {
+								if anyUIModalOpen() {
+									updateDetailInputFocused(func(bool) bool { return false })
+									return
+								}
+								focusedBaseURLIDRef.Current.ClearIf(addrKeyID)
+								syncDetailInputFocused()
+							},
 						}, m.Input(m.InputProps{
-							ID:          "prov-addr-key-" + provName,
+							ID:          addrKeyID,
 							Value:       &addrKeyDraft,
 							Password:    true,
 							Placeholder: "Enter API key…",
-							AutoFocus:   true,
+							ReadOnly:    addrSaving,
 							Rounded:     m.RadiusNone,
-							OnChange:    setAddrKeyDraft,
-							OnSubmit:    func(string) { submitAddress() },
+							OnChange: func(v string) {
+								updateAddrState(func(prev cloudAddrState) cloudAddrState {
+									prev.keyDraft = v
+									return prev
+								})
+							},
+							OnSubmit: func(string) { submitAddress(addrKeyID) },
 							OnKeyDown: func(ev *m.KeyEvent) {
 								if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
 									ev.StopPropagation()
 									ev.PreventDefault()
-									if !addrSaving {
-										setAddrEditProv("")
-										setAddrNeedsKey(false)
-										setAddrKeyDraft("")
-										setAddrErr("")
-									}
+									closeAddrEditor(true, "")
 								}
 							},
 							Style: formInputStyle(th).WPct(100),
 						})),
 					)
-					addrCardH += 2
+					addrCardH += 1 + estimateWrappedLines(addrInnerW, keyLabel)
 				}
+				addrSaveID := "prov-addr-save-" + provName
+				addrCancelID := "prov-addr-cancel-" + provName
 				addrRows = append(addrRows, m.HStack(
-					uiBtnLoading("prov-addr-save-"+provName, "Save", m.ButtonSolid, m.RolePrimary, addrSaving, addrSaving, submitAddress),
-					uiBtn("prov-addr-cancel-"+provName, "Cancel", m.ButtonText, m.RoleDefault, addrSaving, func() {
-						if !addrSaving {
-							setAddrEditProv("")
-							setAddrNeedsKey(false)
-							setAddrKeyDraft("")
-							setAddrErr("")
-						}
-					}),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0).Align(m.AlignCenter)))
-				detailNodes = append(detailNodes, cardBox(L, th, true, addrRows...))
+					trackDetailCtrl(addrSaveID, true, uiBtnLoading(addrSaveID, "Save", m.ButtonSolid, m.RolePrimary, addrSaving, addrSaving, func() {
+						submitAddress(addrSaveID)
+					})),
+					trackDetailCtrl(addrCancelID, !addrSaving, uiBtn(addrCancelID, "Cancel", m.ButtonText, m.RoleDefault, addrSaving, func() {
+						closeAddrEditor(true, addrCancelID)
+					})),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0).Align(m.AlignCenter)).Key("prov-addr-actions"))
+				detailNodes = append(detailNodes, keyedNode("prov-detail-addr", cardBox(L, th, true, addrRows...)))
 				estDetailH += addrCardH + 1
 			} else {
 				shownAddr := cmp.Or(strings.TrimSpace(pr.GetBaseUrl()), "Default")
+				editAddrID := "prov-edit-addr-" + provName
 				detailNodes = append(detailNodes, m.HStack(
 					m.HStack(
 						m.Text("Address:", m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
 						m.Text(shownAddr, m.NewStyle().FGColor(th.FG).MinW(0).Truncate()),
 					).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-					uiBtn("prov-edit-addr-"+provName, "Edit", m.ButtonText, m.RoleDefault, false, func() {
-						setAddrDraft(pr.GetBaseUrl())
-						setAddrKeyDraft("")
-						setAddrNeedsKey(false)
-						setAddrErr("")
-						setAddrEditProv(provName)
-					}),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)))
+					trackDetailCtrl(editAddrID, true, uiBtn(editAddrID, "Edit", m.ButtonText, m.RoleDefault, false, func() {
+						pendingFocusRef.Current.Set("prov-addr-input-"+provName, editAddrID, "")
+						updateAddrState(func(cloudAddrState) cloudAddrState {
+							return cloudAddrState{
+								editProv: provName,
+								draft:    pr.GetBaseUrl(),
+							}
+						})
+						bumpFocusTick(func(n uint64) uint64 { return n + 1 })
+					})),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)).Key("prov-detail-addr"))
 				estDetailH++
 			}
 		}
@@ -2114,123 +5883,223 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				)
 
 				var actControls []m.Node
+				usedActKeys := make(map[string]int, len(acct.GetActions())+1)
+				uniqueActKey := func(base string) string {
+					n := usedActKeys[base]
+					usedActKeys[base] = n + 1
+					if n == 0 {
+						return base
+					}
+					return fmt.Sprintf("%s-%d", base, n)
+				}
 				if !acct.GetActive() {
-					actControls = append(actControls, uiBtn("acct-use-"+provName+"-"+acctName, "Use", m.ButtonFlat, m.RolePrimary, false, func() {
-						runProvRPC(provDisplay, "Pinned account "+acctDisplay+".", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+					useKey := "acct-use-" + provName + "-" + acctName
+					actControls = append(actControls, keyedNode(uniqueActKey(useKey), trackDetailCtrl(useKey, true, uiBtnLoading(useKey, "Use", m.ButtonFlat, m.RolePrimary, isBusy(useKey), isBusy(useKey), func() {
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus("prov-en-" + provName)
+						}
+						runProvRPC(useKey, provDisplay, "Pinned account "+acctDisplay+".", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 							_, err := svc.UseAccount(ctx, &providerv1.UseAccountRequest{Provider: provName, Account: acctName})
 							return err
 						})
-					}))
+					}))))
 				}
 				reSignInBusy := reSignInLoadingKey == provName+":"+acctName
 				for _, act := range acct.GetActions() {
 					switch act {
 					case providerv1.AccountAction_ACCOUNT_ACTION_SIGN_IN:
-						actControls = append(actControls, uiBtnLoading("acct-signin-"+provName+"-"+acctName, "Re-sign in", m.ButtonText, m.RoleDefault, reSignInBusy, reSignInBusy, func() {
+						signInID := "acct-signin-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(signInID), trackDetailCtrl(signInID, true, uiBtnLoading(signInID, "Re-sign in", m.ButtonText, m.RoleDefault, reSignInBusy, reSignInBusy, func() {
 							openAccountReSignIn(provName, provDisplay, acctName, acct.GetAuth())
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_EDIT_KEY:
-						actControls = append(actControls, uiBtnLoading("acct-editkey-"+provName+"-"+acctName, "Update key", m.ButtonText, m.RoleDefault, reSignInBusy, reSignInBusy, func() {
+						editKeyID := "acct-editkey-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(editKeyID), trackDetailCtrl(editKeyID, true, uiBtnLoading(editKeyID, "Update key", m.ButtonText, m.RoleDefault, reSignInBusy, reSignInBusy, func() {
 							openAccountReSignIn(provName, provDisplay, acctName, acct.GetAuth())
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_RENEW:
-						actControls = append(actControls, uiBtn("acct-renew-"+provName+"-"+acctName, "Renew", m.ButtonText, m.RoleDefault, false, func() {
-							runProvRPC(acctDisplay, "Renewed token.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+						renewKey := "acct-renew-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(renewKey), trackDetailCtrl(renewKey, true, uiBtnLoading(renewKey, "Renew", m.ButtonText, m.RoleDefault, isBusy(renewKey), isBusy(renewKey), func() {
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("prov-en-" + provName)
+							}
+							runProvRPC(renewKey, acctDisplay, "Renewed token.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 								_, err := svc.Renew(ctx, &providerv1.RenewRequest{Provider: provName, Account: acctName})
 								return err
 							})
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_CLEAR_LIMIT:
-						actControls = append(actControls, uiBtn("acct-reset-"+provName+"-"+acctName, "Reset limit", m.ButtonText, m.RoleDefault, false, func() {
-							runProvRPC(acctDisplay, "Cleared rate limit.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+						resetKey := "acct-reset-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(resetKey), trackDetailCtrl(resetKey, true, uiBtnLoading(resetKey, "Reset limit", m.ButtonText, m.RoleDefault, isBusy(resetKey), isBusy(resetKey), func() {
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("prov-en-" + provName)
+							}
+							runProvRPC(resetKey, acctDisplay, "Cleared rate limit.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 								_, err := svc.Reset(ctx, &providerv1.ResetRequest{Provider: provName, Account: acctName})
 								return err
 							})
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_ROTATION:
 						rotOn := acct.GetRotate()
-						actControls = append(actControls, uiSwitch(
+						rotKey := "acct-rot-" + provName + "-" + acctName
+						markDetailCtrlPresent(rotKey, true)
+						actControls = append(actControls, m.Box(m.Props{
+							Key:   uniqueActKey(rotKey),
+							Style: m.NewStyle().Fixed(),
+							OnFocusCapture: func(*m.FocusEvent) {
+								setProvToggleFocus(rotKey)
+								focusedDetailCtrlRef.Current.Store(rotKey)
+							},
+							OnBlurCapture: func(*m.FocusEvent) {
+								clearProvToggleFocus(rotKey)
+								if anyUIModalOpen() {
+									return
+								}
+								focusedDetailCtrlRef.Current.ClearIf(rotKey)
+							},
+						}, uiSwitchBusy(
 							"acct-rot-"+provName+"-"+acctName,
 							rotOn,
 							false,
+							isBusy(rotKey),
 							"Rotation",
 							func(v bool) {
-								runProvRPC(acctDisplay, "", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+								runProvRPC(rotKey, acctDisplay, "", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 									_, err := svc.SetTurns(ctx, &providerv1.SetTurnsRequest{Provider: provName, Account: acctName, On: v})
 									return err
 								})
 							},
-						))
+						)))
 					case providerv1.AccountAction_ACCOUNT_ACTION_MOVE_UP:
 						targetPlace := max(int32(0), acct.GetPlace()-1)
-						actControls = append(actControls, uiBtn("acct-up-"+provName+"-"+acctName, "Move up", m.ButtonText, m.RoleDefault, false, func() {
-							runProvRPC(acctDisplay, "Moved account up.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+						upKey := "acct-up-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(upKey), trackDetailCtrl(upKey, true, uiBtnLoading(upKey, "Move up", m.ButtonText, m.RoleDefault, isBusy(upKey), isBusy(upKey), func() {
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("prov-en-" + provName)
+							}
+							runProvRPC(upKey, acctDisplay, "Moved account up.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 								_, err := svc.MoveAccount(ctx, &providerv1.MoveAccountRequest{Provider: provName, Account: acctName, Priority: targetPlace})
 								return err
 							})
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_MOVE_DOWN:
 						targetPlace := acct.GetPlace() + 1
-						actControls = append(actControls, uiBtn("acct-down-"+provName+"-"+acctName, "Move down", m.ButtonText, m.RoleDefault, false, func() {
-							runProvRPC(acctDisplay, "Moved account down.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+						downKey := "acct-down-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(downKey), trackDetailCtrl(downKey, true, uiBtnLoading(downKey, "Move down", m.ButtonText, m.RoleDefault, isBusy(downKey), isBusy(downKey), func() {
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("prov-en-" + provName)
+							}
+							runProvRPC(downKey, acctDisplay, "Moved account down.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 								_, err := svc.MoveAccount(ctx, &providerv1.MoveAccountRequest{Provider: provName, Account: acctName, Priority: targetPlace})
 								return err
 							})
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_STORE_KEY:
-						actControls = append(actControls, uiBtn("acct-store-"+provName+"-"+acctName, "Save key", m.ButtonText, m.RoleDefault, false, func() {
-							runProvRPC(acctDisplay, "Stored API key in profile.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+						storeKey := "acct-store-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(storeKey), trackDetailCtrl(storeKey, true, uiBtnLoading(storeKey, "Save key", m.ButtonText, m.RoleDefault, isBusy(storeKey), isBusy(storeKey), func() {
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("prov-en-" + provName)
+							}
+							runProvRPC(storeKey, acctDisplay, "Stored API key in profile.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 								_, err := svc.KeepKey(ctx, &providerv1.KeepKeyRequest{Provider: provName, Account: acctName})
 								return err
 							})
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_RENAME:
-						actControls = append(actControls, uiBtn("acct-rename-"+provName+"-"+acctName, "Rename", m.ButtonText, m.RoleDefault, false, func() {
+						renameID := "acct-rename-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(renameID), trackDetailCtrl(renameID, true, uiBtn(renameID, "Rename", m.ButtonText, m.RoleDefault, false, func() {
+							if anyModalOpen || anyUIModalOpen() {
+								return
+							}
+							invalidatePendingReSignIn()
+							cancelPendingPrimaryModel()
+							setConfirm(nil)
+							renameGateRef.Current.invalidate()
 							setRenameDraft(acctDisplay)
-							setRenameAcct(&renameAccountState{
-								ProvName:    provName,
-								ProvDisplay: provDisplay,
-								AcctName:    acctName,
-								Current:     acctDisplay,
+							updateRenameState(func(cloudRenameState) cloudRenameState {
+								return cloudRenameState{
+									acct: &renameAccountState{
+										ProvName:    provName,
+										ProvDisplay: provDisplay,
+										AcctName:    acctName,
+										Current:     acctDisplay,
+									},
+								}
 							})
-						}))
+						}))))
 					case providerv1.AccountAction_ACCOUNT_ACTION_REMOVE:
-						actControls = append(actControls, uiBtn("acct-rm-"+provName+"-"+acctName, "Remove", m.ButtonText, m.RoleDanger, false, func() {
+						rmKey := "acct-rm-" + provName + "-" + acctName
+						actControls = append(actControls, keyedNode(uniqueActKey(rmKey), trackDetailCtrl(rmKey, true, uiBtnLoading(rmKey, "Remove", m.ButtonText, m.RoleDanger, isBusy(rmKey), isBusy(rmKey), func() {
+							if anyModalOpen || anyUIModalOpen() {
+								return
+							}
+							invalidatePendingReSignIn()
+							cancelPendingPrimaryModel()
 							setConfirm(&confirmAction{
 								Title:   "Remove account",
 								Message: fmt.Sprintf("Remove account %s from %s?", acctDisplay, provDisplay),
 								Confirm: "Remove account",
 								Role:    m.RoleDanger,
 								Run: func() {
-									runProvRPC(acctDisplay, "Removed account.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+									reqProfile := p.profile
+									reqSwitchSeq := link.ProfileSwitchSeq
+									runProvRPC(rmKey, acctDisplay, "Removed account.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 										_, err := svc.RemoveAccount(ctx, &providerv1.RemoveAccountRequest{Provider: provName, Account: acctName})
 										return err
+									}, func(gen, startRollbackSeq uint64) {
+										rmAcctStillCurrent := func() bool {
+											return mountedRef.Current.Load() &&
+												rpcGenRef.Current.Load() == gen &&
+												curKeyRef.Current.Load() == "p:"+provName &&
+												curProfileRef.Current.Load() == reqProfile &&
+												curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+												p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) &&
+												p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+										}
+										if !rmAcctStillCurrent() {
+											return
+										}
+										if canQueueFocusFromAsync() {
+											focusID := "prov-en-" + provName
+											pendingFocusRef.Current.Set(focusID, "", "")
+											if !rmAcctStillCurrent() {
+												pendingFocusRef.Current.ClearIf(focusID)
+												return
+											}
+											bumpFocusTick(func(n uint64) uint64 {
+												if !rmAcctStillCurrent() {
+													pendingFocusRef.Current.ClearIf(focusID)
+													return n
+												}
+												return n + 1
+											})
+										}
 									})
 								},
 							})
-						}))
+						}))))
 					}
 				}
 
 				cardRows := []m.Node{
-					m.HStack(hdrBadges...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter)),
+					m.HStack(hdrBadges...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter).Clip()).Key("acct-hdr"),
 				}
 				acctInnerW := max(16, detailTextW-L.CardX*2-2)
 				acctH := 1
-				sub := cmp.Or(state.CleanText(acct.GetIdentity()), state.CleanText(acct.GetStanding()), state.CleanText(acct.GetCredentialSource()))
+				sub := cmp.Or(state.CleanText(acct.GetIdentity()), cleanLocalGuidance(acct.GetStanding()), state.CleanText(acct.GetCredentialSource()))
 				if sub != "" {
-					cardRows = append(cardRows, m.Text(sub, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+					cardRows = append(cardRows, m.Text(sub, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("acct-sub"))
 					acctH += estimateWrappedLines(acctInnerW, sub)
 				}
-				if tr := state.CleanText(acct.GetTrouble()); tr != "" {
-					cardRows = append(cardRows, m.Text(tr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+				if tr := cleanLocalGuidance(acct.GetTrouble()); tr != "" {
+					cardRows = append(cardRows, m.Text(tr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("acct-trouble"))
 					acctH += estimateWrappedLines(acctInnerW, tr)
 				}
 				if len(actControls) > 0 {
-					cardRows = append(cardRows, m.HStack(actControls...).Gap(0).Style(m.NewStyle().GapXY(L.GapCol, 0).WrapItems().Align(m.AlignCenter)))
+					cardRows = append(cardRows, m.HStack(actControls...).Gap(0).Style(m.NewStyle().GapXY(L.GapCol, L.GapWrapY).WrapItems().Align(m.AlignCenter)).Key("acct-actions"))
 					acctH++
 					if len(actControls) > 4 && acctInnerW < 76 {
-						acctH++
+						acctH += 1 + L.GapWrapY
 					}
 				}
 				estDetailH += 2 + acctH
@@ -2239,244 +6108,483 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					Style: m.NewStyle().WPct(100),
 				}, cardBox(L, th, true, cardRows...)))
 			}
-			estDetailH += max(0, len(acctCards)-1) * L.GapBlock
-			detailNodes = append(detailNodes, m.VStack(
+			estDetailH += 1 + max(0, len(acctCards)-1)*L.GapBlock
+			detailNodes = append(detailNodes, keyedNode("prov-detail-accts", editorialSection(L,
 				microLabel(th, fmt.Sprintf("Accounts (%d)", len(accts))),
 				m.VStack(acctCards...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)),
-			).Gap(0).Style(m.NewStyle().WPct(100)))
+			)))
 		}
 
 		// Connect / Add another account section with optional account label input.
 		detailNodes = append(detailNodes,
-			m.Divider(),
-			m.VStack(
+			m.Divider().Key("prov-detail-div-add"),
+			keyedNode("prov-detail-add", editorialSection(L,
 				microLabel(th, "Add account"),
 				m.VStack(
 					m.Text("Label (optional)", m.NewStyle().FGColor(th.FGSecondary)),
 					m.Box(m.Props{
 						Style:          m.NewStyle().WPct(100).MaxW(provInputMaxW),
-						OnFocusCapture: func(*m.FocusEvent) { acctLabelFocusedRef.Current = true },
-						OnBlurCapture:  func(*m.FocusEvent) { acctLabelFocusedRef.Current = false },
+						OnFocusCapture: func(*m.FocusEvent) { acctLabelFocusedRef.Current.Store(true); syncDetailInputFocused() },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								updateDetailInputFocused(func(bool) bool { return false })
+								return
+							}
+							acctLabelFocusedRef.Current.Store(false)
+							syncDetailInputFocused()
+						},
 					}, m.Input(m.InputProps{
 						ID:          "prov-account-label",
 						Value:       &accountTitle,
 						Placeholder: "e.g., Work, Personal…",
 						Rounded:     m.RadiusNone,
 						OnChange:    setAccountTitle,
-						Style:       formInputStyle(th).WPct(100),
+						OnKeyDown: func(ev *m.KeyEvent) {
+							if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+								ev.StopPropagation()
+								ev.PreventDefault()
+								if accountTitle != "" {
+									setAccountTitle("")
+									return
+								}
+								acctLabelFocusedRef.Current.Store(false)
+								syncDetailInputFocused()
+								if appHandle.SetFocus != nil {
+									if narrowSingle {
+										appHandle.SetFocus("prov-pane-detail")
+									} else {
+										appHandle.SetFocus("prov-en-" + provName)
+									}
+								}
+							}
+						},
+						Style: formInputStyle(th).WPct(100),
 					})),
 				).Gap(0).Style(m.NewStyle().WPct(100)),
-			).Gap(0).Style(m.NewStyle().WPct(100)),
-			renderSignInMethods(provName, provDisplay, "", ""),
+			)),
+			keyedNode("prov-detail-methods", renderSignInMethods(provName, provDisplay, "", "")),
 		)
-		estDetailH += 4 + estimateMethodsH()
+		estDetailH += 5 + estimateMethodsH()
 
 		// Models section with explicit Set primary button and active primary indicator.
-		mIdx := 0
-		selModelID := ""
-		if len(models) > 0 {
-			selModelID = models[0]
-			for i, mid := range models {
-				if mid == selectedModel {
-					mIdx = i
-					selModelID = mid
-					break
-				}
+		executeSetPrimary := func(ctx context.Context, cli *icebath.Client, gen, saveSeq, startRollbackSeq uint64, mid, token string) {
+			reqProfile := p.profile
+			reqSwitchSeq := link.ProfileSwitchSeq
+			isSameScope := func() bool {
+				return mountedRef.Current.Load() &&
+					rpcGenRef.Current.Load() == gen &&
+					primarySaveGateRef.Current.isCurrent(saveSeq) &&
+					curProfileRef.Current.Load() == reqProfile &&
+					curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+					p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
 			}
-		}
-		selIsPrimary := resp != nil && resp.GetPrimaryProvider() == provName && resp.GetPrimaryModel() == selModelID && selModelID != ""
-		executeSetPrimary := func(ctx context.Context, cli *icebath.Client, seq uint64, mid, token string) {
+			isStillCurrent := func() bool {
+				return isSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+			}
+			isStable := func() bool {
+				return isSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+			}
 			svc := providerv1connect.NewProviderServiceClient(cli.Conn())
+			if !isStable() {
+				return
+			}
 			if _, err := svc.SetPrimary(ctx, &providerv1.SetPrimaryRequest{Provider: provName, Model: mid, Token: token}); err != nil {
-				if primaryGateRef.Current.isCurrent(seq) {
-					p.app.Notify("error", "Primary model", state.ErrorMessage(err))
+				if isStable() {
+					p.app.Notify("error", "Primary model", cleanLocalGuidance(state.ErrorMessage(err)))
 				}
 				return
 			}
-			if !primaryGateRef.Current.isCurrent(seq) {
+			if !isStable() {
+				if isStillCurrent() {
+					reloadIfGen(gen)
+				} else if isSameScope() {
+					markListResync(gen, reqProfile, reqSwitchSeq)
+				}
 				return
 			}
 			if sid := p.app.Active.Get().ID; sid != "" {
-				if curCli := p.app.Client(); curCli != nil {
-					if _, err := agentv1connect.NewAgentServiceClient(curCli.Conn()).SetModel(ctx, &agentv1.SetModelRequest{
-						SessionId: sid,
-						Provider:  provName,
-						Model:     mid,
-						Confirm:   token,
-					}); err != nil {
-						if primaryGateRef.Current.isCurrent(seq) {
-							p.app.Notify("warning", "Primary model", fmt.Sprintf("Primary model set to %s, but switching the active session failed: %s", mid, state.ErrorMessage(err)))
-							reload()
-						}
-						return
+				if !isStable() {
+					if isStillCurrent() {
+						reloadIfGen(gen)
+					} else if isSameScope() {
+						markListResync(gen, reqProfile, reqSwitchSeq)
 					}
+					return
+				}
+				if _, err := agentv1connect.NewAgentServiceClient(cli.Conn()).SetModel(ctx, &agentv1.SetModelRequest{
+					SessionId: sid,
+					Provider:  provName,
+					Model:     mid,
+					Confirm:   token,
+				}); err != nil {
+					if isStable() {
+						p.app.Notify("warning", "Primary model", fmt.Sprintf("Primary model set to %s, but switching the active session failed: %s", mid, cleanLocalGuidance(state.ErrorMessage(err))))
+					}
+					if isStillCurrent() {
+						reloadIfGen(gen)
+					} else if isSameScope() {
+						markListResync(gen, reqProfile, reqSwitchSeq)
+					}
+					return
 				}
 			}
-			if !primaryGateRef.Current.isCurrent(seq) {
-				return
+			if isStable() {
+				p.app.Notify("success", "Primary model", fmt.Sprintf("Primary model set to %s.", mid))
 			}
-			p.app.Notify("success", "Primary model", fmt.Sprintf("Primary model set to %s.", mid))
-			reload()
+			if isStillCurrent() {
+				reloadIfGen(gen)
+			} else if isSameScope() {
+				markListResync(gen, reqProfile, reqSwitchSeq)
+			}
 		}
 		applyPrimaryModel := func(mid, token string) {
-			cli := p.app.Client()
-			if cli == nil {
+			reqProfile := p.profile
+			reqSwitchSeq := link.ProfileSwitchSeq
+			tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+			if !mountedRef.Current.Load() ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!tokOK || tokSeq != reqSwitchSeq ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
 				return
 			}
-			seq, ok := primaryGateRef.Current.tryStart()
+			cli := p.app.Client()
+			if cli == nil {
+				if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Primary model", "Not connected to server.")
+				}
+				return
+			}
+			reSignInMuRef.Current.Lock()
+			if !mountedRef.Current.Load() ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+				reSignInMuRef.Current.Unlock()
+				return
+			}
+			primaryGuardSeqRef.Current.Add(1)
+			primaryGuardActiveSeqRef.Current.Store(0)
+			saveSeq, ok := primarySaveGateRef.Current.tryStart()
+			gen := rpcGenRef.Current.Load()
+			reSignInMuRef.Current.Unlock()
 			if !ok {
 				return
 			}
-			setPrimarySaving(true)
+			if !mountedRef.Current.Load() ||
+				rpcGenRef.Current.Load() != gen ||
+				!primarySaveGateRef.Current.isCurrent(saveSeq) ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+				primarySaveGateRef.Current.finish(saveSeq)
+				syncPrimarySaving()
+				return
+			}
+			syncPrimarySaving()
 			go func() {
 				defer func() {
-					if primaryGateRef.Current.finish(seq) {
-						setPrimarySaving(false)
+					if primarySaveGateRef.Current.finish(saveSeq) {
+						syncPrimarySaving()
 					}
 				}()
 				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 				defer cancel()
-				executeSetPrimary(ctx, cli, seq, mid, token)
+				executeSetPrimary(ctx, cli, gen, saveSeq, startRollbackSeq, mid, token)
 			}()
 		}
 		setPrimaryModel := func(mid string) {
-			if mid == "" || primarySaving {
+			if mid == "" || primarySaving || anyModalOpen || anyUIModalOpen() {
+				return
+			}
+			reqProfile := p.profile
+			reqSwitchSeq := link.ProfileSwitchSeq
+			tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+			if !mountedRef.Current.Load() ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!tokOK || tokSeq != reqSwitchSeq ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
 				return
 			}
 			cli := p.app.Client()
 			if cli == nil {
+				if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+					p.app.Notify("error", "Primary model", "Not connected to server.")
+				}
 				return
 			}
-			seq, ok := primaryGateRef.Current.tryStart()
+			guardSeq, gen, ok := tryStartPrimaryGuard()
 			if !ok {
 				return
 			}
-			setPrimarySaving(true)
+			guardStillCurrent := func() bool {
+				return mountedRef.Current.Load() &&
+					rpcGenRef.Current.Load() == gen &&
+					primaryGuardSeqRef.Current.Load() == guardSeq &&
+					curKeyRef.Current.Load() == "p:"+provName &&
+					curProfileRef.Current.Load() == reqProfile &&
+					curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+					p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) &&
+					p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq &&
+					!anyModalOpenRef.Current.Load() &&
+					!anyUIModalOpen()
+			}
+			if !guardStillCurrent() {
+				reSignInMuRef.Current.Lock()
+				if primaryGuardActiveSeqRef.Current.Load() == guardSeq {
+					primaryGuardActiveSeqRef.Current.Store(0)
+				}
+				reSignInMuRef.Current.Unlock()
+				syncPrimarySaving()
+				return
+			}
+			setPendingPrimaryConfirm(nil)
+			syncPrimarySaving()
 			go func() {
+				var saveSeq uint64
 				defer func() {
-					if primaryGateRef.Current.finish(seq) {
-						setPrimarySaving(false)
+					reSignInMuRef.Current.Lock()
+					guardCleared := primaryGuardActiveSeqRef.Current.Load() == guardSeq
+					if guardCleared {
+						primaryGuardActiveSeqRef.Current.Store(0)
+					}
+					reSignInMuRef.Current.Unlock()
+					saveFinished := saveSeq != 0 && primarySaveGateRef.Current.finish(saveSeq)
+					if guardCleared || saveFinished {
+						syncPrimarySaving()
 					}
 				}()
+				if !guardStillCurrent() {
+					return
+				}
 				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 				defer cancel()
 				svc := providerv1connect.NewProviderServiceClient(cli.Conn())
+				if !guardStillCurrent() {
+					return
+				}
 				gr, err := svc.Guard(ctx, &providerv1.GuardRequest{
 					Provider: provName,
 					Model:    mid,
 					Setting:  "model",
 				})
-				if !primaryGateRef.Current.isCurrent(seq) {
+				if !guardStillCurrent() {
 					return
 				}
 				if err != nil {
-					p.app.Notify("error", "Primary model", state.ErrorMessage(err))
+					p.app.Notify("error", "Primary model", cleanLocalGuidance(state.ErrorMessage(err)))
 					return
 				}
 				if gr != nil && gr.GetNever() {
-					refusal := cmp.Or(state.CleanText(gr.GetText()), fmt.Sprintf("%s cannot be set as the primary model.", mid))
+					refusal := cmp.Or(cleanLocalGuidance(gr.GetText()), fmt.Sprintf("%s cannot be set as the primary model.", mid))
 					p.app.Notify("error", cmp.Or(state.CleanText(gr.GetTitle()), "Model blocked"), refusal)
 					return
 				}
 				if gr != nil && len(gr.GetWarnings()) > 0 {
-					warnMsg := state.CleanText(gr.GetText())
+					warnMsg := cleanLocalGuidance(gr.GetText())
 					if warnMsg == "" {
 						var lines []string
 						for _, w := range gr.GetWarnings() {
-							if txt := state.CleanText(w.GetText()); txt != "" {
+							if txt := cleanLocalGuidance(w.GetText()); txt != "" {
 								lines = append(lines, txt)
 							}
 						}
 						warnMsg = cmp.Or(strings.Join(lines, "\n"), fmt.Sprintf("Allow %s as the primary model?", mid))
 					}
 					token := gr.GetToken()
-					setConfirm(&confirmAction{
-						Title:   cmp.Or(state.CleanText(gr.GetTitle()), "Confirm primary model"),
-						Message: warnMsg,
-						Confirm: "Allow and set primary",
-						Role:    m.RoleWarning,
-						Run: func() {
-							applyPrimaryModel(mid, token)
-						},
-					})
+					if guardStillCurrent() {
+						pending := &pendingPrimaryConfirmOpen{
+							seq:         guardSeq,
+							gen:         gen,
+							profile:     reqProfile,
+							switchSeq:   reqSwitchSeq,
+							rollbackSeq: startRollbackSeq,
+							provName:    provName,
+							confirm: &confirmAction{
+								Title:   cmp.Or(state.CleanText(gr.GetTitle()), "Confirm primary model"),
+								Message: warnMsg,
+								Confirm: "Allow and set primary",
+								Role:    m.RoleWarning,
+								Run: func() {
+									applyPrimaryModel(mid, token)
+								},
+							},
+						}
+						updatePendingPrimaryConfirm(func(prev *pendingPrimaryConfirmOpen) *pendingPrimaryConfirmOpen {
+							if !guardStillCurrent() {
+								return prev
+							}
+							return pending
+						})
+					}
 					return
 				}
 				token := ""
 				if gr != nil {
 					token = gr.GetToken()
 				}
-				executeSetPrimary(ctx, cli, seq, mid, token)
+				// Guard passed without warnings: transition from modal-cancellable Guard
+				// gating into unmount/profile/link-only SetPrimary save gating.
+				reSignInMuRef.Current.Lock()
+				canProceed := guardStillCurrent()
+				if canProceed {
+					var started bool
+					saveSeq, started = primarySaveGateRef.Current.tryStart()
+					if started && primaryGuardActiveSeqRef.Current.Load() == guardSeq {
+						primaryGuardActiveSeqRef.Current.Store(0)
+					}
+					canProceed = started
+				}
+				reSignInMuRef.Current.Unlock()
+				if !canProceed {
+					return
+				}
+				syncPrimarySaving()
+				executeSetPrimary(ctx, cli, gen, saveSeq, startRollbackSeq, mid, token)
 			}()
 		}
 
 		if len(models) == 0 {
+			modelsEmptyNode := m.Text("No models", m.NewStyle().FGColor(th.FGSecondary))
+			modelsEmptyLines := 1
+			if modelsErr != "" {
+				modelsEmptyNode = m.Text(modelsErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord))
+				modelsEmptyLines = estimateWrappedLines(detailTextW, modelsErr)
+			}
 			detailNodes = append(detailNodes,
-				m.Divider(),
-				m.VStack(
+				m.Divider().Key("prov-detail-div-models"),
+				keyedNode("prov-detail-models", editorialSection(L,
 					microLabel(th, "Models"),
-					m.Text("No models", m.NewStyle().FGColor(th.FGSecondary)),
-				).Gap(0).Style(m.NewStyle().WPct(100)),
+					modelsEmptyNode,
+				)),
 			)
-			estDetailH += 3
+			estDetailH += 3 + modelsEmptyLines
 		} else {
 			listH := min(10, max(5, len(models)+2))
-			estDetailH += 2 + listH
+			estDetailH += 3 + listH
+			modelsFilterInputID := "prov-models-" + provName + "-filter"
+			modelsFilterBarActive := modelsFilterEditing || modelsFilter != ""
+			modelsVisH := listH
+			if modelsFilterBarActive {
+				modelsVisH = max(1, listH-1)
+			}
+			modelsRowRightPad := 0
+			if modelsVisH >= 2 && modelsDisplayCount > modelsVisH {
+				modelsRowRightPad = L.ScrollGap
+			}
+			var modelsSectionBody []m.Node
+			if modelsErr != "" {
+				modelsSectionBody = append(modelsSectionBody, m.Box(m.Props{
+					Key:   "prov-models-err",
+					Style: m.NewStyle().WPct(100).PadTRBL(0, 0, 1, 0),
+				}, m.Text(modelsErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord))))
+				estDetailH += estimateWrappedLines(detailTextW, modelsErr) + 1
+			}
+			modelsSectionBody = append(modelsSectionBody, m.Box(m.Props{
+				Key:   "prov-models-" + provName,
+				Style: m.NewStyle().WPct(100).H(listH),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					modelsFocusedRef.Current.Store(true)
+					isFilter := ev != nil && ev.Target != nil && ev.Target.ID() == modelsFilterInputID
+					setModelsFilterEditing(isFilter)
+					syncDetailInputFocused()
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if anyUIModalOpen() {
+						updateModelsFocused(func(bool) bool { return false })
+						return
+					}
+					if ev != nil && wsNodeContains(ev.CurrentTarget, ev.RelatedTarget) {
+						return
+					}
+					modelsFocusedRef.Current.Store(false)
+					setModelsFilterEditing(false)
+					syncDetailInputFocused()
+				},
+				OnKeyDown: func(ev *m.KeyEvent) {
+					if !ev.DefaultPrevented() && ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+						ev.StopPropagation()
+						ev.PreventDefault()
+						modelsFocusedRef.Current.Store(false)
+						setModelsFilterEditing(false)
+						syncDetailInputFocused()
+						if narrowSingle {
+							openNarrowList("")
+						} else if appHandle.SetFocus != nil {
+							appHandle.SetFocus("prov-en-" + provName)
+						}
+					}
+				},
+			}, m.VirtualList(m.VirtualListProps[string]{
+				ID:             "prov-models-" + provName,
+				Items:          models,
+				Selected:       &mIdx,
+				ItemHeight:     1,
+				Filterable:     true,
+				FilterText:     &modelsFilter,
+				OnFilterChange: setModelsFilter,
+				ItemKey:        func(s string) string { return s },
+				FilterKey:      func(s string) string { return s },
+				Style:          m.NewStyle().WPct(100).HPct(100),
+				OnSelect:       func(_ int, mid string) { setSelectedModel(mid) },
+				OnActivate: func(_ int, mid string) {
+					setSelectedModel(mid)
+					if resp != nil && resp.GetPrimaryProvider() == provName && resp.GetPrimaryModel() == mid {
+						return
+					}
+					setPrimaryModel(mid)
+				},
+				RenderItem: func(mid string, _ int, selected, focused bool) m.Node {
+					isPrimary := resp != nil && resp.GetPrimaryProvider() == provName && resp.GetPrimaryModel() == mid
+					selBG := unfocusedSelBG(th)
+					midSt := m.NewStyle().Grow(1).MinW(0).Truncate()
+					if selected && focused {
+						midSt = midSt.FGColor(th.FGHighlightStrong).BGColor(th.FGHighlightBG).Bold()
+					} else if selected {
+						midSt = midSt.FGColor(th.FGHighlight).BGColor(selBG)
+					}
+					parts := []m.Node{
+						m.Text(mid, midSt),
+					}
+					if isPrimary {
+						pSt := m.NewStyle().FGColor(th.Success).Bold().Fixed().NoWrapText()
+						if selected && focused {
+							pSt = pSt.FGColor(m.Mix(th.Success, th.FGHighlightStrong, 0.35)).BGColor(th.FGHighlightBG)
+						} else if selected {
+							pSt = pSt.FGColor(selectedAccentFG(th, th.Success, true)).BGColor(selBG)
+						}
+						parts = append(parts, m.Text("Primary", pSt))
+					}
+					return listRowFocusPad(L, th, selected, focused, 0, modelsRowRightPad, m.HStack(parts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter)))
+				},
+			})))
 			detailNodes = append(detailNodes,
-				m.Divider(),
-				m.VStack(
+				m.Divider().Key("prov-detail-div-models"),
+				keyedNode("prov-detail-models", editorialSection(L,
 					m.HStack(
 						microLabel(th, fmt.Sprintf("Models (%d)", len(models))),
-						uiBtnLoading("prov-set-primary-"+provName, "Set primary", m.ButtonText, m.RolePrimary, selModelID == "" || selIsPrimary || primarySaving, primarySaving, func() {
-							setPrimaryModel(selModelID)
-						}),
-					).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
-					m.Box(m.Props{
-						Style:          m.NewStyle().WPct(100).H(listH),
-						OnFocusCapture: func(*m.FocusEvent) { modelsFocusedRef.Current = true },
-						OnBlurCapture:  func(*m.FocusEvent) { modelsFocusedRef.Current = false },
-					}, m.VirtualList(m.VirtualListProps[string]{
-						ID:         "prov-models-" + provName,
-						Items:      models,
-						Selected:   &mIdx,
-						ItemHeight: 1,
-						Filterable: true,
-						ItemKey:    func(s string) string { return s },
-						FilterKey:  func(s string) string { return s },
-						Style:      m.NewStyle().WPct(100).HPct(100),
-						OnSelect:   func(_ int, mid string) { setSelectedModel(mid) },
-						OnActivate: func(_ int, mid string) {
-							setSelectedModel(mid)
-							setPrimaryModel(mid)
-						},
-						RenderItem: func(mid string, _ int, selected, focused bool) m.Node {
-							isPrimary := resp != nil && resp.GetPrimaryProvider() == provName && resp.GetPrimaryModel() == mid
-							selBG := unfocusedSelBG(th)
-							midSt := m.NewStyle().Grow(1).MinW(0).Truncate()
-							if selected && focused {
-								midSt = midSt.FGColor(th.FGHighlightStrong).BGColor(th.FGHighlightBG).Bold()
-							} else if selected {
-								midSt = midSt.FGColor(th.FGHighlight).BGColor(selBG)
-							}
-							parts := []m.Node{
-								m.Text(mid, midSt),
-							}
-							if isPrimary {
-								pSt := m.NewStyle().FGColor(th.Success).Bold().Fixed().NoWrapText()
-								if selected && focused {
-									pSt = pSt.FGColor(m.Mix(th.Success, th.FGHighlightStrong, 0.35)).BGColor(th.FGHighlightBG)
-								} else if selected {
-									pSt = pSt.BGColor(selBG)
+						m.Box(m.Props{
+							Style:          m.NewStyle().Fixed(),
+							OnFocusCapture: func(*m.FocusEvent) { setPrimaryFocusedRef.Current.Store(true) },
+							OnBlurCapture: func(*m.FocusEvent) {
+								if anyUIModalOpen() {
+									return
 								}
-								parts = append(parts, m.Text("Primary", pSt))
+								setPrimaryFocusedRef.Current.Store(false)
+							},
+						}, uiBtnLoading("prov-set-primary-"+provName, "Set primary", m.ButtonText, m.RolePrimary, selModelID == "" || selIsPrimary || primarySaving, primarySaving, func() {
+							setPrimaryFocusedRef.Current.Store(false)
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("prov-models-" + provName)
 							}
-							modelsRowRightPad := 0
-							if len(models) > max(1, listH-1) {
-								modelsRowRightPad = L.ScrollGap
-							}
-							return listRowFocusPad(L, th, selected, focused, 0, modelsRowRightPad, m.HStack(parts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter)))
-						},
-					})),
-				).Gap(0).Style(m.NewStyle().WPct(100)),
+							setPrimaryModel(selModelID)
+						})),
+					).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
+					modelsSectionBody...,
+				)),
 			)
 		}
 	} else if cur != nil && cur.Spec != nil {
@@ -2512,15 +6620,22 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			estDetailH += estimateWrappedLines(detailTextW, urlLine)
 		}
 		if len(metaLines) > 0 {
-			detailNodes = append(detailNodes, m.VStack(metaLines...).Gap(0).Style(m.NewStyle().WPct(100)))
+			detailNodes = append(detailNodes, m.VStack(metaLines...).Gap(0).Style(m.NewStyle().WPct(100)).Key("spec-detail-meta"))
 		}
 		if sp.GetOwn() || sp.GetNeedsAddress() || sp.GetLocal() {
 			detailNodes = append(detailNodes, m.VStack(
 				m.Text("Base URL", m.NewStyle().FGColor(th.FGSecondary)),
 				m.Box(m.Props{
 					Style:          m.NewStyle().WPct(100).MaxW(provInputMaxW),
-					OnFocusCapture: func(*m.FocusEvent) { baseURLFocusedRef.Current = true },
-					OnBlurCapture:  func(*m.FocusEvent) { baseURLFocusedRef.Current = false },
+					OnFocusCapture: func(*m.FocusEvent) { focusedBaseURLIDRef.Current.Store("spec-baseurl"); syncDetailInputFocused() },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							updateDetailInputFocused(func(bool) bool { return false })
+							return
+						}
+						focusedBaseURLIDRef.Current.ClearIf("spec-baseurl")
+						syncDetailInputFocused()
+					},
 				}, m.Input(m.InputProps{
 					ID:          "spec-baseurl",
 					Value:       &baseURL,
@@ -2530,89 +6645,191 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						setBaseURL(v)
 						setBaseURLEdited(true)
 					},
+					OnKeyDown: func(ev *m.KeyEvent) {
+						if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+							ev.StopPropagation()
+							ev.PreventDefault()
+							if baseURL != "" {
+								setBaseURL("")
+								setBaseURLEdited(false)
+								return
+							}
+							focusedBaseURLIDRef.Current.ClearIf("spec-baseurl")
+							syncDetailInputFocused()
+							if appHandle.SetFocus != nil {
+								switch {
+								case narrowSingle:
+									appHandle.SetFocus("prov-pane-detail")
+								case sp.GetSkipsCredentials():
+									appHandle.SetFocus("spec-add-" + specName)
+								case methodsErr == "" && len(methods) > 0:
+									appHandle.SetFocus("signin-meth-0")
+								default:
+									appHandle.SetFocus("prov-refresh")
+								}
+							}
+						}
+					},
 					Style: formInputStyle(th).WPct(100),
 				})),
-			).Gap(0).Style(m.NewStyle().WPct(100)))
+			).Gap(0).Style(m.NewStyle().WPct(100)).Key("spec-detail-baseurl"))
 			estDetailH += 2
 		}
 		if sp.GetSkipsCredentials() {
+			addKey := "spec-add-" + specName
 			detailNodes = append(detailNodes, m.HStack(
-				uiBtn("spec-add-"+specName, "Add Provider", m.ButtonSolid, m.RolePrimary, false, func() {
-					runProvRPC(specDisplay, "Provider added.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
+				trackDetailCtrl(addKey, true, uiBtnLoading(addKey, "Add Provider", m.ButtonSolid, m.RolePrimary, isBusy(addKey), isBusy(addKey), func() {
+					markPaneFocus()
+					reqProfile := p.profile
+					reqSwitchSeq := link.ProfileSwitchSeq
+					var addedProv string
+					runProvRPC(addKey, specDisplay, "Provider added.", func(ctx context.Context, svc providerv1connect.ProviderServiceClient) error {
 						res, err := svc.Add(ctx, &providerv1.AddRequest{Spec: specName, BaseUrl: strings.TrimSpace(baseURL)})
 						if err != nil {
 							return err
 						}
 						if res != nil && res.GetProvider() != nil {
-							setListMode("configured")
-							setSelectedKey("p:" + res.GetProvider().GetName())
+							addedProv = res.GetProvider().GetName()
 						}
 						return nil
+					}, func(gen, startRollbackSeq uint64) {
+						addStillCurrent := func() bool {
+							return mountedRef.Current.Load() &&
+								rpcGenRef.Current.Load() == gen &&
+								curProfileRef.Current.Load() == reqProfile &&
+								curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+								p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) &&
+								p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+						}
+						if !addStillCurrent() {
+							return
+						}
+						if addedProv != "" {
+							selectKey := "p:" + addedProv
+							busyMuRef.Current.Lock()
+							selectOK := addStillCurrent()
+							if selectOK {
+								pendingSelectKeyRef.Current = selectKey
+							}
+							busyMuRef.Current.Unlock()
+							if !selectOK {
+								return
+							}
+							if !addStillCurrent() {
+								busyMuRef.Current.Lock()
+								if pendingSelectKeyRef.Current == selectKey {
+									pendingSelectKeyRef.Current = ""
+								}
+								busyMuRef.Current.Unlock()
+								return
+							}
+							if canQueueFocusFromAsync() {
+								focusID := "prov-en-" + addedProv
+								pendingFocusRef.Current.Set(focusID, "spec-add-"+specName, "")
+								if !addStillCurrent() {
+									pendingFocusRef.Current.ClearIf(focusID)
+									busyMuRef.Current.Lock()
+									if pendingSelectKeyRef.Current == selectKey {
+										pendingSelectKeyRef.Current = ""
+									}
+									busyMuRef.Current.Unlock()
+									return
+								}
+							}
+						}
 					})
-				}),
-			))
+				})),
+			).Key("spec-detail-add"))
 			estDetailH++
 		}
 		if !(sp.GetSkipsCredentials() && !methodsLoading && methodsErr == "" && len(methods) == 0) {
-			detailNodes = append(detailNodes, m.VStack(
-				microLabel(th, "Sign in"),
+			signInHdrPadBot := 1
+			signInSection := m.VStack(
+				m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).PadTRBL(0, 0, signInHdrPadBot, 0),
+				}, microLabel(th, "Sign in")),
 				renderSignInMethods("", specDisplay, specName, ""),
-			).Gap(0).Style(m.NewStyle().WPct(100)))
-			estDetailH += 1 + estimateMethodsH()
+			).Gap(0).Style(m.NewStyle().WPct(100)).Key("spec-detail-signin")
+			detailNodes = append(detailNodes, signInSection)
+			estDetailH += 1 + signInHdrPadBot + estimateMethodsH()
 		}
+	} else if offline && noProvidersLoaded {
+		offMsg := "Not connected to server."
+		detailNodes = append(detailNodes, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("prov-detail-offline"))
+		estDetailH += estimateWrappedLines(detailTextW, offMsg)
 	}
 
 	// Interactive Sign-In Modal driven by (*icebath.Client).SignIn.
 	var signInModal m.Node
+	signInInfoScrolls := false
 	if flow.Active || flow.DoneMsg != "" || flow.ErrorMsg != "" {
 		textWFull := modalInnerW(L.DialogAuthW, winW)
 		textWScroll := max(16, textWFull-L.ScrollGap-1)
 
 		var infoNodes []m.Node
 		var estTexts []string
-		extraLines := 0
-		if curPrompt == nil && flow.Stage != "" {
-			infoNodes = append(infoNodes, m.Spinner(m.SpinnerProps{Label: flow.Stage, Role: m.RolePrimary}))
-			estTexts = append(estTexts, flow.Stage)
+		extraLinesFull := 0
+		extraLinesScroll := 0
+		showStage := curPrompt == nil && flow.Stage != ""
+		if showStage {
+			infoNodes = append(infoNodes, m.HStack(
+				m.Spinner(m.SpinnerProps{Role: m.RolePrimary, Style: m.NewStyle().BGColor(th.BG).Fixed()}),
+				m.Text(flow.Stage, m.NewStyle().FGColor(th.FG).BGColor(th.BG).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+			).Gap(1).Style(m.NewStyle().WPct(100).BGColor(th.BG).Align(m.AlignStart)).Key("signin-stage"))
+			extraLinesFull += max(1, len(m.WrapText(flow.Stage, max(8, textWFull-2), m.WrapWord)))
+			extraLinesScroll += max(1, len(m.WrapText(flow.Stage, max(8, textWScroll-2), m.WrapWord)))
 		}
 		for i, ln := range flow.Lines {
+			if showStage && i == len(flow.Lines)-1 && ln == flow.Stage {
+				continue
+			}
 			infoNodes = append(infoNodes, m.Text(ln, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key(fmt.Sprintf("sl-%d", i)))
 			estTexts = append(estTexts, ln)
 		}
 		if flow.Code != "" {
 			codeVal := flow.Code
 			codeLine := "Code: " + codeVal
-			infoNodes = append(infoNodes, cardBox(L, th, true,
+			infoNodes = append(infoNodes, keyedNode("signin-code", cardBox(L, th, true,
 				m.HStack(
 					m.Text(codeLine, m.NewStyle().FGColor(th.Primary).Bold().Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					uiBtn("signin-copy-code", "Copy code", m.ButtonFlat, m.RoleDefault, false, func() {
+					m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("copy") },
+						OnBlurCapture:  func(*m.FocusEvent) { clearFlowFocusKind("copy") },
+					}, uiBtn("signin-copy-code", "Copy code", m.ButtonFlat, m.RoleDefault, false, func() {
 						clip.Copy(codeVal)
 						p.app.Notify("success", cmp.Or(flow.ProviderName, "Sign-In"), "Copied verification code.")
-					}),
+					})),
 				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
-			))
-			estTexts = append(estTexts, codeLine)
-			extraLines += 2
+			)))
+			codeBtnReserve := 2 + 2*L.CardX + m.StringWidth("Copy code") + 4 + L.GapInline
+			extraLinesFull += 2 + estimateWrappedLines(max(12, textWFull-codeBtnReserve), codeLine)
+			extraLinesScroll += 2 + estimateWrappedLines(max(12, textWScroll-codeBtnReserve), codeLine)
 		}
 		if flow.Link != "" {
 			linkVal := flow.Link
 			urlLine := "URL: " + linkVal
 			infoNodes = append(infoNodes, m.HStack(
-				m.Text(urlLine, m.NewStyle().FGColor(th.Primary).Underline().Link(linkVal).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-				uiBtn("signin-copy-url", "Copy URL", m.ButtonFlat, m.RoleDefault, false, func() {
+				m.Text(urlLine, m.NewStyle().FGColor(th.Primary).Underline().Link(linkVal).Grow(1).MinW(0).WrapMode(m.WrapChar)),
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("copy") },
+					OnBlurCapture:  func(*m.FocusEvent) { clearFlowFocusKind("copy") },
+				}, uiBtn("signin-copy-url", "Copy URL", m.ButtonFlat, m.RoleDefault, false, func() {
 					clip.Copy(linkVal)
 					p.app.Notify("success", cmp.Or(flow.ProviderName, "Sign-In"), "Copied sign-in URL.")
-				}),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart)))
+				})),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignStart)).Key("signin-link"))
 			urlBtnReserve := m.StringWidth("Copy URL") + 4 + L.GapInline
-			extraLines += estimateWrappedLines(max(16, textWFull-urlBtnReserve), urlLine)
+			extraLinesFull += max(1, len(m.WrapText(urlLine, max(16, textWFull-urlBtnReserve), m.WrapChar)))
+			extraLinesScroll += max(1, len(m.WrapText(urlLine, max(16, textWScroll-urlBtnReserve), m.WrapChar)))
 		}
 		if flow.DoneMsg != "" {
-			infoNodes = append(infoNodes, m.Text(flow.DoneMsg, m.NewStyle().FGColor(th.Success).Bold().WrapMode(m.WrapWord)))
+			infoNodes = append(infoNodes, m.Text(flow.DoneMsg, m.NewStyle().FGColor(th.Success).Bold().WrapMode(m.WrapWord)).Key("signin-done"))
 			estTexts = append(estTexts, flow.DoneMsg)
 		}
 		if flow.ErrorMsg != "" {
-			infoNodes = append(infoNodes, m.Text(flow.ErrorMsg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			infoNodes = append(infoNodes, m.Text(flow.ErrorMsg, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("signin-err"))
 			estTexts = append(estTexts, flow.ErrorMsg)
 			for i, adv := range flow.Advice {
 				line := "· " + adv
@@ -2621,33 +6838,29 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			}
 		}
 
-		var modalChildren []m.Node
-		if len(infoNodes) > 0 {
-			maxScrollH := max(8, winH-12)
-			promptReserve := 0
-			if curPrompt != nil {
-				promptReserve = 3
-				if curPrompt.Refused != "" {
-					promptReserve = 5
-				}
-			}
-			scrollCap := max(3, min(maxScrollH, winH-12-promptReserve))
-			estHFull := estimateWrappedLines(textWFull, estTexts...) + extraLines + max(0, len(infoNodes)-1)*L.GapBlock
-			if estHFull <= scrollCap {
-				modalChildren = append(modalChildren, m.VStack(infoNodes...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)))
-			} else {
-				estH := estimateWrappedLines(textWScroll, estTexts...) + extraLines + max(0, len(infoNodes)-1)*L.GapBlock
-				scrollH := max(1, min(scrollCap, estH))
-				modalChildren = append(modalChildren, m.ScrollView(m.ScrollViewProps{
-					ID:        "signin-modal-scroll",
-					Focusable: estHFull > scrollCap,
-					Style:     m.NewStyle().WPct(100).H(scrollH).MaxH(maxScrollH),
-				}, m.VStack(infoNodes...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0))))
-			}
+		promptKeyEnvs := flow.KeyEnvs
+
+		isEnvVarPrompt := curPrompt != nil && curPrompt.Kind != "paste" && curPrompt.Kind != "file" && !curPrompt.File && !curPrompt.Secret && isEnvVarPromptText(curPrompt.Text)
+		allowEmptyPrompt := false
+		emptyUsesSkip := false
+		if curPrompt != nil {
+			lowPrompt := strings.ToLower(curPrompt.Text)
+			hasDefaultCue := strings.Contains(lowPrompt, "default") ||
+				strings.Contains(lowPrompt, "leave empty") ||
+				strings.Contains(lowPrompt, "leave blank")
+			hasOptionalCue := strings.Contains(lowPrompt, "optional")
+			allowEmptyPrompt = strings.Contains(lowPrompt, "leave empty") ||
+				strings.Contains(lowPrompt, "leave blank") ||
+				hasOptionalCue ||
+				(isEnvVarPrompt && len(promptKeyEnvs) > 0)
+			emptyUsesSkip = hasOptionalCue && !hasDefaultCue
 		}
 
 		var submitPrompt func(string, bool)
+		var promptNode m.Node
 		canEnterManually := false
+		promptH := 0
+		promptHScroll := 0
 		if curPrompt != nil {
 			pr := curPrompt
 			canEnterManually = pr.Kind == "file"
@@ -2655,8 +6868,28 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				if !allowEmpty && strings.TrimSpace(val) == "" {
 					return
 				}
+				if !pr.Secret {
+					val = strings.TrimSpace(val)
+				}
+				curSeq := flowSeqRef.Current.Load()
 				select {
 				case pr.ReplyCh <- signInReply{Value: val}:
+					updateFlowFor(curSeq, func(f *signInFlowState) {
+						out := f.Prompts[:0]
+						for _, existing := range f.Prompts {
+							if existing != nil && existing.Seq != pr.Seq {
+								out = append(out, existing)
+							}
+						}
+						if len(out) == 0 {
+							f.Prompts = nil
+						} else {
+							f.Prompts = out
+						}
+						if f.Active && f.DoneMsg == "" && f.ErrorMsg == "" {
+							f.Stage = "Completing sign-in…"
+						}
+					})
 				default:
 				}
 				setFlowInput("")
@@ -2666,69 +6899,311 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				promptLabel = m.HStack(
 					m.Text(pr.Text, m.NewStyle().FGColor(th.FG).MinW(0).WrapMode(m.WrapWord)),
 					m.Text("(hidden)", m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
-				).Gap(0).Style(m.NewStyle().WPct(100).GapXY(L.GapInline, 0).WrapItems().Align(m.AlignCenter))
+				).Gap(0).Style(m.NewStyle().WPct(100).GapXY(1, 0).WrapItems().Align(m.AlignCenter))
 			}
 			promptHeader := []m.Node{promptLabel}
-			promptGap := 0
 			if pr.Refused != "" {
 				promptHeader = append(promptHeader, m.Text(pr.Refused, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
-				promptGap = 1
 			}
-			inputNode := m.Input(m.InputProps{
+			promptGap := 1
+			promptParts := []m.Node{
+				m.VStack(promptHeader...).Gap(0).Style(m.NewStyle().WPct(100)),
+			}
+			if isEnvVarPrompt && len(promptKeyEnvs) > 0 {
+				envChips := make([]m.Node, 0, len(promptKeyEnvs))
+				for i, rawKey := range promptKeyEnvs {
+					envName := strings.TrimSpace(rawKey)
+					if envName == "" {
+						continue
+					}
+					chipLabel := envName
+					chipRole := m.RolePrimary
+					if checkLocalEnv && os.Getenv(envName) != "" {
+						chipLabel = "● " + envName
+						chipRole = m.RoleSuccess
+					}
+					envChips = append(envChips, m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("env") },
+						OnBlurCapture:  func(*m.FocusEvent) { clearFlowFocusKind("env") },
+					}, uiBtn(
+						fmt.Sprintf("signin-env-pick-%d", i),
+						chipLabel,
+						m.ButtonFlat,
+						chipRole,
+						false,
+						func() { submitPrompt(envName, false) },
+					)))
+				}
+				if len(envChips) > 0 {
+					promptParts = append(promptParts, wrapActionRow(L, envChips...))
+				}
+			}
+			inputNode := m.Box(m.Props{
+				Key:            fmt.Sprintf("signin-prompt-%s-%d", pr.Kind, pr.Seq),
+				Style:          m.NewStyle().WPct(100),
+				OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("") },
+			}, m.Input(m.InputProps{
 				ID:          "signin-prompt-input",
 				Value:       &flowInput,
 				Password:    pr.Secret,
-				Placeholder: promptPlaceholder(pr),
+				Placeholder: promptPlaceholder(pr, promptKeyEnvs),
 				AutoFocus:   true,
 				Rounded:     m.RadiusNone,
 				OnChange:    setFlowInput,
-				OnSubmit:    func(val string) { submitPrompt(val, false) },
+				OnSubmit:    func(val string) { submitPrompt(val, allowEmptyPrompt) },
 				Style:       formInputStyle(th).WPct(100),
-			}).Key(fmt.Sprintf("signin-prompt-%s-%d", pr.Kind, pr.Seq))
-			modalChildren = append(modalChildren, m.VStack(
-				m.VStack(promptHeader...).Gap(0).Style(m.NewStyle().WPct(100)),
-				inputNode,
-			).Gap(promptGap).Style(m.NewStyle().WPct(100)))
+			}))
+			promptParts = append(promptParts, inputNode)
+			promptNode = m.VStack(promptParts...).Gap(promptGap).Style(m.NewStyle().WPct(100))
+
+			calcPromptH := func(w int) int {
+				promptText := pr.Text
+				if pr.Secret {
+					promptText += " (hidden)"
+				}
+				h := max(1, estimateWrappedLines(w, promptText))
+				if pr.Refused != "" {
+					h += estimateWrappedLines(w, pr.Refused)
+				}
+				h += 1 + 1 // gap + input
+				if isEnvVarPrompt && len(promptKeyEnvs) > 0 {
+					chipRows := 0
+					lineW := 0
+					for _, rawKey := range promptKeyEnvs {
+						envName := strings.TrimSpace(rawKey)
+						if envName == "" {
+							continue
+						}
+						chipLabel := envName
+						if checkLocalEnv && os.Getenv(envName) != "" {
+							chipLabel = "● " + envName
+						}
+						cw := m.StringWidth(chipLabel) + 4
+						if chipRows == 0 {
+							chipRows = 1
+							lineW = cw
+						} else if lineW+L.GapInline+cw > w {
+							chipRows++
+							lineW = cw
+						} else {
+							lineW += L.GapInline + cw
+						}
+					}
+					if chipRows > 0 {
+						h += 1 + chipRows + max(0, chipRows-1)*L.GapWrapY
+					}
+				}
+				return h
+			}
+			promptH = calcPromptH(textWFull)
+			promptHScroll = calcPromptH(textWScroll)
+		}
+
+		modalBodyH := modalMaxBodyH(winH, false, true)
+		promptReserve := 0
+		if promptNode != nil {
+			promptReserve = promptH
+			if len(infoNodes) > 0 {
+				promptReserve++ // plus 1-row body gap between infoNodes and prompt block
+			}
+		}
+		estInfoHFull := 0
+		estInfoHScroll := 0
+		if len(infoNodes) > 0 {
+			estInfoHFull = estimateWrappedLines(textWFull, estTexts...) + extraLinesFull + max(0, len(infoNodes)-1)*L.GapBlock
+			estInfoHScroll = estimateWrappedLines(textWScroll, estTexts...) + extraLinesScroll + max(0, len(infoNodes)-1)*L.GapBlock
+		}
+		wrapSignInScroll := func(key string, scrollH, maxH int, content m.Node) m.Node {
+			return m.Box(m.Props{
+				Key:   key,
+				Style: m.NewStyle().WPct(100),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "signin-modal-scroll" {
+						setFlowFocusKind("scroll")
+					}
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "signin-modal-scroll" {
+						clearFlowFocusKind("scroll")
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        "signin-modal-scroll",
+				Focusable: true,
+				Style:     m.NewStyle().WPct(100).H(scrollH).MaxH(maxH),
+			}, content))
+		}
+
+		var modalChildren []m.Node
+		if promptNode != nil && modalBodyH-promptReserve < 3 {
+			combinedNodes := make([]m.Node, 0, 2)
+			if len(infoNodes) > 0 {
+				combinedNodes = append(combinedNodes, m.VStack(infoNodes...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)).Key("signin-info"))
+			}
+			combinedNodes = append(combinedNodes, keyedNode("signin-prompt", promptNode))
+			totalHFull := estInfoHFull + promptReserve
+			if totalHFull <= modalBodyH {
+				modalChildren = append(modalChildren, combinedNodes...)
+			} else {
+				signInInfoScrolls = true
+				totalHScroll := estInfoHScroll + promptHScroll
+				if len(infoNodes) > 0 {
+					totalHScroll++
+				}
+				scrollH := max(1, min(modalBodyH, totalHScroll))
+				modalChildren = append(modalChildren, wrapSignInScroll(
+					"signin-scroll-combined",
+					scrollH,
+					modalBodyH,
+					m.VStack(combinedNodes...).Gap(1).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)),
+				))
+			}
+		} else {
+			if len(infoNodes) > 0 {
+				scrollCap := max(1, modalBodyH-promptReserve)
+				signInInfoScrolls = estInfoHFull > scrollCap
+				if !signInInfoScrolls {
+					modalChildren = append(modalChildren, m.VStack(infoNodes...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)).Key("signin-info"))
+				} else {
+					scrollH := max(1, min(scrollCap, estInfoHScroll))
+					modalChildren = append(modalChildren, wrapSignInScroll(
+						"signin-scroll-info",
+						scrollH,
+						scrollCap,
+						m.VStack(infoNodes...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)),
+					))
+				}
+			}
+			if promptNode != nil {
+				modalChildren = append(modalChildren, keyedNode("signin-prompt", promptNode))
+			}
+		}
+
+		effFlowFocusKind := flowFocusKind
+		if effFlowFocusKind == "scroll" && !signInInfoScrolls {
+			effFlowFocusKind = ""
 		}
 
 		var footer m.Node
 		if flow.DoneMsg != "" || flow.ErrorMsg != "" {
-			footer = dialogFooter(L, th, "Esc to close",
-				uiBtnAutoFocus("signin-modal-close", "Close", m.ButtonSolid, m.RolePrimary, false, func() {
+			closeHintBudget := textWFull - L.GapCol - (m.StringWidth("Close") + 4)
+			var closeHint string
+			switch effFlowFocusKind {
+			case "copy":
+				closeHint = pickFitHint(closeHintBudget, "⏎ copy · esc close", "⏎ copy · esc", "esc close", "esc", "")
+			case "scroll":
+				closeHint = pickFitHint(closeHintBudget, "↑↓ scroll · esc close", "↑↓ scroll · esc", "esc close", "esc", "")
+			default:
+				closeHint = pickFitHint(closeHintBudget, "⏎ close · esc", "esc close", "esc", "")
+			}
+			footer = modalFooter(L, th, closeHint,
+				m.Box(m.Props{
+					Key:            "signin-btn-close",
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("") },
+				}, uiBtnAutoFocus("signin-modal-close", "Close", m.ButtonSolid, m.RolePrimary, false, func() {
+					flowMuRef.Current.Lock()
+					flowSeqRef.Current.Add(1)
+					flowActivePromptSeqRef.Current.Swap(0)
+					cancel := flowCancelRef.Current
+					flowCancelRef.Current = nil
+					prompts := flowPromptsRef.Current
+					flowPromptsRef.Current = nil
+					flowMuRef.Current.Unlock()
+					if cancel != nil {
+						cancel()
+					}
+					cancelSignInPrompts(prompts)
 					setFlow(signInFlowState{})
-				}),
+					setFlowInput("")
+				})),
 			)
 		} else {
 			btns := []m.Node{
-				uiBtn("signin-modal-cancel", "Cancel", m.ButtonText, m.RoleDefault, false, func() {
+				m.Box(m.Props{
+					Key:            "signin-btn-cancel",
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("cancel") },
+					OnBlurCapture:  func(*m.FocusEvent) { clearFlowFocusKind("cancel") },
+				}, uiBtn("signin-modal-cancel", "Cancel", m.ButtonText, m.RoleDefault, false, func() {
 					cancelSignIn()
 					setFlow(signInFlowState{})
-				}),
+					setFlowInput("")
+				})),
 			}
+			btnsW := m.StringWidth("Cancel")
+			var footerHint string
 			if submitPrompt != nil {
 				if canEnterManually {
-					btns = append(btns, uiBtn("signin-modal-manual", "Enter manually", m.ButtonText, m.RoleDefault, false, func() {
+					btns = append(btns, m.Box(m.Props{
+						Key:            "signin-btn-manual",
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("manual") },
+						OnBlurCapture:  func(*m.FocusEvent) { clearFlowFocusKind("manual") },
+					}, uiBtn("signin-modal-manual", "Enter manually", m.ButtonFlat, m.RoleDefault, false, func() {
 						submitPrompt("", true)
-					}))
+					})))
+					btnsW += L.GapInline + m.StringWidth("Enter manually") + 4
 				}
 				hasValue := strings.TrimSpace(flowInput) != ""
-				canSubmit := hasValue
-				submitVariant := m.ButtonFlat
-				submitRole := m.RoleDefault
-				if hasValue {
-					submitVariant = m.ButtonSolid
-					submitRole = m.RolePrimary
-				}
-				btns = append(btns, uiBtn("signin-modal-submit", "Submit", submitVariant, submitRole, !canSubmit, func() {
-					if canSubmit {
-						submitPrompt(flowInput, false)
+				canSubmit := hasValue || allowEmptyPrompt
+				submitLabel := "Submit"
+				if allowEmptyPrompt && !hasValue {
+					if emptyUsesSkip {
+						submitLabel = "Skip"
+					} else {
+						submitLabel = "Use default"
 					}
-				}))
+				}
+				btnsW += L.GapInline + m.StringWidth(submitLabel) + 4
+				availHintW := textWFull - L.GapCol - btnsW
+				switch {
+				case effFlowFocusKind == "cancel":
+					footerHint = pickFitHint(availHintW, "⏎ cancel · esc", "esc cancel", "esc", "")
+				case effFlowFocusKind == "env":
+					footerHint = pickFitHint(availHintW, "⏎ select · esc cancel", "⏎ select · esc", "esc cancel", "esc", "")
+				case effFlowFocusKind == "copy":
+					footerHint = pickFitHint(availHintW, "⏎ copy · esc cancel", "⏎ copy · esc", "esc cancel", "esc", "")
+				case effFlowFocusKind == "scroll":
+					footerHint = pickFitHint(availHintW, "↑↓ scroll · esc cancel", "↑↓ scroll · esc", "esc cancel", "esc", "")
+				case effFlowFocusKind == "manual":
+					footerHint = pickFitHint(availHintW, "⏎ enter manually · esc cancel", "⏎ manual · esc", "esc cancel", "esc", "")
+				case allowEmptyPrompt && !hasValue && emptyUsesSkip:
+					footerHint = pickFitHint(availHintW, "⏎ skip · esc cancel", "⏎ skip · esc", "esc cancel", "esc", "")
+				case allowEmptyPrompt && !hasValue:
+					footerHint = pickFitHint(availHintW, "⏎ use default · esc cancel", "⏎ default · esc", "esc cancel", "esc", "")
+				case canSubmit:
+					footerHint = pickFitHint(availHintW, "⏎ submit · esc cancel", "⏎ submit · esc", "esc cancel", "esc", "")
+				default:
+					footerHint = pickFitHint(availHintW, "esc cancel", "esc", "")
+				}
+				btns = append(btns, m.Box(m.Props{
+					Key:            "signin-btn-submit",
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { setFlowFocusKind("") },
+				}, uiBtn("signin-modal-submit", submitLabel, m.ButtonSolid, m.RolePrimary, !canSubmit, func() {
+					if canSubmit {
+						submitPrompt(flowInput, allowEmptyPrompt)
+					}
+				})))
+			} else {
+				availHintW := textWFull - L.GapCol - btnsW
+				switch effFlowFocusKind {
+				case "cancel":
+					footerHint = pickFitHint(availHintW, "⏎ cancel · esc", "esc cancel", "esc", "")
+				case "copy":
+					footerHint = pickFitHint(availHintW, "⏎ copy · esc cancel", "⏎ copy · esc", "esc cancel", "esc", "")
+				case "scroll":
+					footerHint = pickFitHint(availHintW, "↑↓ scroll · esc cancel", "↑↓ scroll · esc", "esc cancel", "esc", "")
+				default:
+					footerHint = pickFitHint(availHintW, "esc cancel", "esc", "")
+				}
 			}
-			footer = dialogFooter(L, th, "Esc to cancel", btns...)
+			footer = modalFooter(L, th, footerHint, btns...)
 		}
 
-		signInModal = uiModal(
+		signInModal = keyedNode("prov-signin-modal", uiModal(
 			true,
 			cmp.Or(flow.Title, "Provider Sign-In"),
 			"",
@@ -2736,204 +7211,854 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			winW,
 			winH,
 			footer,
-			func() { cancelSignIn(); setFlow(signInFlowState{}) },
+			func() { cancelSignIn(); setFlow(signInFlowState{}); setFlowInput("") },
 			modalChildren...,
-		)
+		))
 	}
+	m.UseEffect(c, func() m.Cleanup {
+		if !signInInfoScrolls && flowFocusKind == "scroll" {
+			clearFlowFocusKind("scroll")
+		}
+		return nil
+	}, signInInfoScrolls, flowFocusKind == "scroll")
 
 	// Confirmation modal for destructive Sign out and Remove actions.
 	var confirmModal m.Node
+	confirmModalScrolls := false
 	if confirm != nil {
 		ca := confirm
-		confirmModal = uiModal(
+		confirmW, confirmHint := confirmModalMetrics(L, winW, "Cancel", ca.Confirm)
+		confirmInnerW := modalInnerW(confirmW, winW)
+		modalBodyH := modalMaxBodyH(winH, false, true)
+		estH := estimateWrappedLines(confirmInnerW, ca.Message)
+		confirmScrolls := estH > modalBodyH
+		confirmModalScrolls = confirmScrolls
+		confirmBody := m.Text(ca.Message, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))
+		if confirmScrolls {
+			scrollH := max(1, modalBodyH)
+			rightPad := 0
+			if scrollH >= 2 {
+				rightPad = L.ScrollGap
+			}
+			confirmBody = m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Fixed(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "prov-confirm-scroll" {
+						setConfirmScrollFocused(true)
+					} else {
+						setConfirmScrollFocused(false)
+					}
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "prov-confirm-scroll" {
+						setConfirmScrollFocused(false)
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        "prov-confirm-scroll",
+				Focusable: true,
+				Style:     m.NewStyle().WPct(100).H(scrollH).MaxH(scrollH).Fixed(),
+			}, m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, rightPad, 0, 0)}, confirmBody)))
+		}
+		if confirmScrolls && confirmScrollFocused {
+			confirmBtnsW := m.StringWidth("Cancel") + 4 + L.GapInline + m.StringWidth(ca.Confirm) + 4
+			confirmHintBudget := confirmInnerW - L.GapCol - confirmBtnsW
+			confirmHint = pickFitHint(confirmHintBudget, "↑↓ scroll · esc close", "↑↓ scroll · esc", "esc close", "esc", "")
+		}
+		confirmModal = keyedNode("prov-confirm-modal", uiModal(
 			true,
 			ca.Title,
 			"",
-			L.DialogFormW,
+			confirmW,
 			winW,
 			winH,
-			dialogFooter(L, th, "Esc to cancel",
-				uiBtnAutoFocus("prov-confirm-cancel", "Cancel", m.ButtonText, m.RoleDefault, false, func() { setConfirm(nil) }),
+			modalFooter(L, th, confirmHint,
+				uiBtnAutoFocus("prov-confirm-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setConfirm(nil) }),
 				uiBtn("prov-confirm-ok", ca.Confirm, m.ButtonSolid, ca.Role, false, func() {
 					setConfirm(nil)
 					ca.Run()
 				}),
 			),
 			func() { setConfirm(nil) },
-			m.Text(ca.Message, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-		)
+			confirmBody,
+		))
 	}
+	m.UseEffect(c, func() m.Cleanup {
+		if !confirmModalScrolls && confirmScrollFocused {
+			setConfirmScrollFocused(false)
+		}
+		return nil
+	}, confirmModalScrolls, confirmScrollFocused)
 
 	// Method chooser modal when re-signing in an account with multiple valid methods.
 	var pickerModal m.Node
+	pickerModalScrolls := false
 	if methodPicker != nil {
 		mp := methodPicker
+		pickerIntro := "Choose how to reconnect this account:"
 		pickerInnerW := modalInnerW(L.DialogFormW, winW)
-		estH := estimateMethodCardsH(L, pickerInnerW, mp.Methods, false)
-		maxListH := max(4, winH-12)
-		pickerScrolls := estH > maxListH
-		if pickerScrolls {
-			estH = estimateMethodCardsH(L, max(16, pickerInnerW-(L.ScrollGap+1)), mp.Methods, false)
+		estH := estimateMethodCardsH(L, pickerInnerW, mp.Methods, false, false)
+		introH := estimateWrappedLines(pickerInnerW, pickerIntro)
+		modalBodyH := modalMaxBodyH(winH, false, true)
+		avail := modalBodyH - introH - 1
+		combinedScroll := avail < 4
+		combinedGap := 1
+		if modalBodyH <= 2 {
+			combinedGap = 0
 		}
-		cards := renderMethodCards(mp.ProvName, mp.ProvDisplay, "", mp.AcctName, mp.AcctAuth, "resignin-meth", mp.Methods, false, func() { setMethodPicker(nil) })
-		if pickerScrolls {
-			cards = m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)}, cards)
+		maxListH := max(1, avail)
+		var pickerScrolls bool
+		var pickerScrollPad bool
+		if combinedScroll {
+			combinedEstH := introH + combinedGap + estH
+			combinedH := max(1, min(modalBodyH, combinedEstH))
+			pickerScrolls = combinedEstH > combinedH
+			pickerScrollPad = combinedH >= 2 && combinedEstH > combinedH
+		} else {
+			listH := max(1, min(maxListH, estH))
+			pickerScrolls = estH > listH
+			pickerScrollPad = listH >= 2 && estH > listH
 		}
-		pickerModal = uiModal(
+		if pickerScrollPad {
+			scrollInnerW := max(16, pickerInnerW-(L.ScrollGap+1))
+			estH = estimateMethodCardsH(L, scrollInnerW, mp.Methods, false, false)
+			if combinedScroll {
+				introH = estimateWrappedLines(scrollInnerW, pickerIntro)
+			}
+		}
+		cards := renderMethodCards(mp.ProvName, mp.ProvDisplay, "", mp.AcctName, mp.AcctAuth, "resignin-meth", mp.Methods, false, false, true, func() { setMethodPicker(nil) })
+		wrapPickerScroll := func(key string, h, maxH int, focusable bool, content m.Node) m.Node {
+			return m.Box(m.Props{
+				Key:   key,
+				Style: m.NewStyle().WPct(100).Fixed(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "prov-picker-scroll" {
+						setPickerScrollFocused(true)
+					} else {
+						setPickerScrollFocused(false)
+					}
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "prov-picker-scroll" {
+						setPickerScrollFocused(false)
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        focusableID("prov-picker-scroll", focusable),
+				Focusable: focusable,
+				Style:     m.NewStyle().WPct(100).H(h).MaxH(maxH).Fixed(),
+			}, content))
+		}
+		var pickerBody []m.Node
+		if combinedScroll {
+			combinedEstH := introH + combinedGap + estH
+			combinedH := max(1, min(modalBodyH, combinedEstH))
+			pickerScrolls = combinedEstH > combinedH
+			pickerScrollPad = combinedH >= 2 && combinedEstH > combinedH
+			rightPad := 0
+			if pickerScrollPad {
+				rightPad = L.ScrollGap
+			}
+			scrollBody := m.VStack(
+				m.Text(pickerIntro, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+				cards,
+			).Gap(combinedGap).Style(m.NewStyle().WPct(100).PadTRBL(0, rightPad, 0, 0))
+			pickerBody = []m.Node{
+				wrapPickerScroll("prov-picker-scroll-combined", combinedH, modalBodyH, pickerScrolls, scrollBody),
+			}
+		} else {
+			listH := max(1, min(maxListH, estH))
+			pickerScrolls = estH > listH
+			pickerScrollPad = listH >= 2 && estH > listH
+			if pickerScrollPad {
+				cards = m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, L.ScrollGap, 0, 0)}, cards)
+			}
+			pickerBody = []m.Node{
+				m.Text(pickerIntro, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+				wrapPickerScroll("prov-picker-scroll-list", listH, maxListH, pickerScrolls, cards),
+			}
+		}
+		pickerModalScrolls = pickerScrolls
+		pickerHintBudget := pickerInnerW - L.GapCol - m.StringWidth("Cancel")
+		var pickerFooterHint string
+		switch {
+		case pickerCancelFocused:
+			pickerFooterHint = pickFitHint(pickerHintBudget, "⏎ cancel · esc", "esc cancel", "esc", "")
+		case pickerScrolls && pickerScrollFocused:
+			pickerFooterHint = pickFitHint(
+				pickerHintBudget,
+				"↑↓ scroll · tab focus · esc cancel",
+				"↑↓ scroll · esc cancel",
+				"↑↓ scroll · esc",
+				"esc cancel",
+				"esc",
+				"",
+			)
+		default:
+			pickerFooterHint = pickFitHint(
+				pickerHintBudget,
+				"tab focus · ⏎ select · esc cancel",
+				"⏎ select · esc cancel",
+				"⏎ select · esc",
+				"esc cancel",
+				"esc",
+				"",
+			)
+		}
+		pickerModal = keyedNode("prov-picker-modal", uiModal(
 			true,
 			fmt.Sprintf("Re-sign in · %s", mp.ProvDisplay),
 			"",
 			L.DialogFormW,
 			winW,
 			winH,
-			dialogFooter(L, th, "Esc to cancel",
-				uiBtn("prov-picker-cancel", "Cancel", m.ButtonText, m.RoleDefault, false, func() { setMethodPicker(nil) }),
+			modalFooter(L, th, pickerFooterHint,
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { setPickerCancelFocused(true) },
+					OnBlurCapture:  func(*m.FocusEvent) { setPickerCancelFocused(false) },
+				}, uiBtn("prov-picker-cancel", "Cancel", m.ButtonText, m.RoleDefault, false, func() { setMethodPicker(nil) })),
 			),
 			func() { setMethodPicker(nil) },
-			m.Text("Choose how to reconnect this account:", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-			m.ScrollView(m.ScrollViewProps{
-				ID:        "prov-picker-scroll",
-				Focusable: pickerScrolls,
-				Style:     m.NewStyle().WPct(100).H(min(maxListH, estH)).Fixed(),
-			}, cards),
-		)
+			pickerBody...,
+		))
 	}
+	m.UseEffect(c, func() m.Cleanup {
+		if !pickerModalScrolls && pickerScrollFocused {
+			setPickerScrollFocused(false)
+		}
+		return nil
+	}, pickerModalScrolls, pickerScrollFocused)
 
 	// Rename account modal backed by ProviderService.RenameAccount.
 	var renameModal m.Node
+	renameModalScrolls := false
 	if renameAcct != nil {
 		ra := renameAcct
+		trimmedRename := strings.TrimSpace(renameDraft)
+		renameDisabled := trimmedRename == "" || trimmedRename == ra.Current || renameSaving
 		submitRename := func(val string) {
+			reqProfile := p.profile
+			reqSwitchSeq := link.ProfileSwitchSeq
+			tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+			if !mountedRef.Current.Load() ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!tokOK || tokSeq != reqSwitchSeq ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+				return
+			}
 			nextName := strings.TrimSpace(val)
-			if nextName == "" || renameSaving {
+			if nextName == "" || nextName == ra.Current || renameSaving {
 				return
 			}
 			cli := p.app.Client()
 			if cli == nil {
+				updateRenameState(func(prev cloudRenameState) cloudRenameState {
+					if !mountedRef.Current.Load() ||
+						curProfileRef.Current.Load() != reqProfile ||
+						curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+						!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+						p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+						return prev
+					}
+					prev.err = "Not connected to server."
+					return prev
+				})
 				return
 			}
+			gen := rpcGenRef.Current.Load()
 			seq, ok := renameGateRef.Current.tryStart()
 			if !ok {
 				return
 			}
-			setRenameSaving(true)
+			renameSameScope := func() bool {
+				return mountedRef.Current.Load() &&
+					rpcGenRef.Current.Load() == gen &&
+					renameGateRef.Current.isCurrent(seq) &&
+					curProfileRef.Current.Load() == reqProfile &&
+					curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+					p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+			}
+			renameStillCurrent := func() bool {
+				return renameSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+			}
+			renameStable := func() bool {
+				return renameSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+			}
+			if !renameStable() {
+				renameGateRef.Current.finish(seq)
+				return
+			}
+			updateRenameIfCurrent := func(fn func(*cloudRenameState)) {
+				if !renameStable() {
+					return
+				}
+				updateRenameState(func(prev cloudRenameState) cloudRenameState {
+					if !renameStable() {
+						return prev
+					}
+					next := prev
+					fn(&next)
+					return next
+				})
+			}
+			finishRenameIfCurrent := func(fn func(*cloudRenameState)) {
+				if !renameSameScope() {
+					return
+				}
+				updateRenameState(func(prev cloudRenameState) cloudRenameState {
+					if !renameSameScope() {
+						return prev
+					}
+					if !renameStable() {
+						prev.saving = false
+						return prev
+					}
+					next := prev
+					fn(&next)
+					return next
+				})
+			}
+			updateRenameIfCurrent(func(st *cloudRenameState) {
+				st.saving = true
+				st.err = ""
+			})
 			go func() {
+				committed := false
 				defer func() {
-					if renameGateRef.Current.finish(seq) {
-						setRenameSaving(false)
+					if !committed && renameGateRef.Current.finish(seq) && renameSameScope() {
+						updateRenameState(func(prev cloudRenameState) cloudRenameState {
+							if !renameSameScope() {
+								return prev
+							}
+							prev.saving = false
+							return prev
+						})
 					}
 				}()
+				if !renameStable() {
+					return
+				}
 				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 				defer cancel()
 				svc := providerv1connect.NewProviderServiceClient(cli.Conn())
-				_, err := svc.RenameAccount(ctx, &providerv1.RenameAccountRequest{
+				if !renameStable() {
+					return
+				}
+				res, err := svc.RenameAccount(ctx, &providerv1.RenameAccountRequest{
 					Provider: ra.ProvName,
 					Account:  ra.AcctName,
 					Name:     nextName,
 				})
-				if !renameGateRef.Current.isCurrent(seq) {
-					return
-				}
 				if err != nil {
-					p.app.Notify("error", ra.ProvDisplay, state.ErrorMessage(err))
+					if !renameStable() {
+						return
+					}
+					errMsg := cleanLocalGuidance(state.ErrorMessage(err))
+					if !renameStable() || !renameGateRef.Current.finish(seq) {
+						return
+					}
+					committed = true
+					finishRenameIfCurrent(func(st *cloudRenameState) {
+						st.saving = false
+						st.err = errMsg
+					})
 					return
 				}
-				setRenameAcct(nil)
+				nextAcctName := cmp.Or(res.GetAccount().GetName(), ra.AcctName)
+				nextFocusID := "acct-rename-" + ra.ProvName + "-" + nextAcctName
+				oldFocusID := "acct-rename-" + ra.ProvName + "-" + ra.AcctName
+				parkFocusID := "prov-en-" + ra.ProvName
+				if !renameSameScope() || !renameGateRef.Current.finish(seq) {
+					if !renameStillCurrent() {
+						markListResync(gen, reqProfile, reqSwitchSeq)
+					}
+					return
+				}
+				if renameStable() && curKeyRef.Current.Load() == "p:"+ra.ProvName {
+					pendingFocusRef.Current.Set(nextFocusID, oldFocusID, parkFocusID)
+					if !renameStable() || curKeyRef.Current.Load() != "p:"+ra.ProvName {
+						pendingFocusRef.Current.ClearIf(nextFocusID)
+					}
+				}
+				committed = true
+				updateRenameState(func(prev cloudRenameState) cloudRenameState {
+					if !renameSameScope() {
+						return prev
+					}
+					prev.acct = nil
+					prev.saving = false
+					prev.err = ""
+					return prev
+				})
+				if !renameStillCurrent() {
+					pendingFocusRef.Current.ClearIf(nextFocusID)
+					if renameSameScope() {
+						markListResync(gen, reqProfile, reqSwitchSeq)
+					}
+					return
+				}
+				reloadIfGen(gen)
+				if !renameStable() {
+					pendingFocusRef.Current.ClearIf(nextFocusID)
+					return
+				}
+				bumpFocusTick(func(n uint64) uint64 {
+					if !renameStable() {
+						pendingFocusRef.Current.ClearIf(nextFocusID)
+						return n
+					}
+					return n + 1
+				})
+				if !renameStable() {
+					return
+				}
 				p.app.Notify("success", ra.ProvDisplay, "Renamed account to "+nextName+".")
-				reload()
 			}()
 		}
-		renameModal = uiModal(
+		renamePrompt := "New display name for this account:"
+		renameInnerW := modalInnerW(L.DialogFormW, winW)
+		modalBodyH := modalMaxBodyH(winH, false, true)
+		renameBody := []m.Node{
+			m.Text(renamePrompt, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+			m.Input(m.InputProps{
+				ID:          "prov-acct-rename-input",
+				Value:       &renameDraft,
+				Placeholder: "Account name…",
+				ReadOnly:    renameSaving,
+				AutoFocus:   true,
+				Rounded:     m.RadiusNone,
+				OnChange: func(v string) {
+					setRenameDraft(v)
+					if renameErr != "" {
+						updateRenameState(func(prev cloudRenameState) cloudRenameState {
+							prev.err = ""
+							return prev
+						})
+					}
+				},
+				OnSubmit: submitRename,
+				Style:    formInputStyle(th).WPct(100),
+			}),
+		}
+		estH := estimateWrappedLines(renameInnerW, renamePrompt) + 1
+		if renameErr != "" {
+			renameBody = append(renameBody, m.Text(renameErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			estH += estimateWrappedLines(renameInnerW, renameErr)
+		}
+		estH += max(0, len(renameBody)-1) * L.GapBlock
+		renameScrolls := estH > modalBodyH
+		renameModalScrolls = renameScrolls
+		var renameBodyNode m.Node
+		if renameScrolls {
+			scrollH := max(1, modalBodyH)
+			rightPad := 0
+			if scrollH >= 2 {
+				rightPad = L.ScrollGap
+			}
+			renameBodyNode = m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Fixed(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "prov-rename-scroll" {
+						setRenameScrollFocused(true)
+					} else {
+						setRenameScrollFocused(false)
+					}
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "prov-rename-scroll" {
+						setRenameScrollFocused(false)
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        "prov-rename-scroll",
+				Focusable: true,
+				Style:     m.NewStyle().WPct(100).H(scrollH).MaxH(scrollH).Fixed(),
+			}, m.VStack(renameBody...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, rightPad, 0, 0))))
+		} else {
+			renameBodyNode = m.VStack(renameBody...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))
+		}
+		renameBtnsW := m.StringWidth("Cancel") + L.GapInline + m.StringWidth("Rename") + 4
+		if renameSaving {
+			renameBtnsW += 2
+		}
+		renameHintBudget := renameInnerW - L.GapCol - renameBtnsW
+		var renameFooterHint string
+		switch {
+		case renameSaving:
+			renameFooterHint = pickFitHint(renameHintBudget, "saving…", "")
+		case renameCancelFocused:
+			renameFooterHint = pickFitHint(renameHintBudget, "⏎ cancel · esc", "esc cancel", "esc", "")
+		case renameScrolls && renameScrollFocused:
+			renameFooterHint = pickFitHint(renameHintBudget, "↑↓ scroll · esc cancel", "↑↓ scroll · esc", "esc cancel", "esc", "")
+		case !renameDisabled:
+			renameFooterHint = pickFitHint(renameHintBudget, "⏎ rename · esc cancel", "⏎ rename · esc", "esc cancel", "esc", "")
+		default:
+			renameFooterHint = pickFitHint(renameHintBudget, "esc cancel", "esc", "")
+		}
+		closeRenameModal := func() {
+			if renameSaving || renameGateRef.Current.isActive() {
+				return
+			}
+			renameGateRef.Current.invalidate()
+			setRenameAcct(nil)
+		}
+		renameModal = keyedNode("prov-rename-modal", uiModal(
 			true,
 			fmt.Sprintf("Rename account · %s", ra.ProvDisplay),
 			"",
 			L.DialogFormW,
 			winW,
 			winH,
-			dialogFooter(L, th, "Esc to cancel",
-				uiBtn("prov-rename-cancel", "Cancel", m.ButtonText, m.RoleDefault, renameSaving, func() { setRenameAcct(nil) }),
-				uiBtnLoading("prov-rename-save", "Rename", m.ButtonSolid, m.RolePrimary, strings.TrimSpace(renameDraft) == "" || renameSaving, renameSaving, func() {
+			modalFooter(L, th, renameFooterHint,
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { setRenameCancelFocused(true) },
+					OnBlurCapture:  func(*m.FocusEvent) { setRenameCancelFocused(false) },
+				}, uiBtn("prov-rename-cancel", "Cancel", m.ButtonText, m.RoleDefault, renameSaving, closeRenameModal)),
+				uiBtnLoading("prov-rename-save", "Rename", m.ButtonSolid, m.RolePrimary, renameDisabled, renameSaving, func() {
 					submitRename(renameDraft)
 				}),
 			),
-			func() {
-				if !renameSaving {
-					setRenameAcct(nil)
-				}
-			},
-			m.VStack(
-				m.Text("New display name for this account:", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-				m.Input(m.InputProps{
-					ID:          "prov-acct-rename-input",
-					Value:       &renameDraft,
-					Placeholder: "Account name…",
-					AutoFocus:   true,
-					Rounded:     m.RadiusNone,
-					OnChange:    setRenameDraft,
-					OnSubmit:    submitRename,
-					Style:       formInputStyle(th).WPct(100),
-				}),
-			).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)),
-		)
+			closeRenameModal,
+			renameBodyNode,
+		))
 	}
+	m.UseEffect(c, func() m.Cleanup {
+		if !renameModalScrolls && renameScrollFocused {
+			setRenameScrollFocused(false)
+		}
+		return nil
+	}, renameModalScrolls, renameScrollFocused)
 
 	estDetailH += max(0, len(detailNodes)-1) * L.GapBlock
 	detailScrolls = estDetailH > availDetailH
+	// Hand off focus before focus repair if detail inputs/controls/models unmount or prov-set-primary-* becomes hard-disabled/unmounts while focused.
+	curProvName := ""
+	if cur != nil && cur.Prov != nil {
+		curProvName = cur.Prov.GetName()
+	}
+	setPrimaryHardDisabled := len(models) == 0 || ((selModelID == "" || selIsPrimary) && !primarySaving)
+	isDetailCtrlPresent := func(id string) bool {
+		return detailVisible && id != "" && detailCtrlPresent[id]
+	}
+	focusedDetailCtrlID := focusedDetailCtrlRef.Current.Load()
+	focusedDetailCtrlPresent := isDetailCtrlPresent(focusedDetailCtrlID)
+	focusedDetailCtrlHandoff := detailVisible && focusedDetailCtrlID != "" && !focusedDetailCtrlPresent
+	focusedBaseURLHandoff := detailVisible && focusedBaseURLID != "" && !focusedBaseURLPresent
+	resolveDetailRescueTarget := func() string {
+		target := detailEntryFocusID(cur)
+		if target == "signin-meth-0" && (methodsLoading || methodsErr != "" || len(methods) == 0 || prevDetailKeyRef.Current != curKey) {
+			if cur != nil && cur.Spec != nil && (cur.Spec.GetOwn() || cur.Spec.GetNeedsAddress() || cur.Spec.GetLocal()) {
+				return "spec-baseurl"
+			}
+			return "prov-refresh"
+		}
+		return target
+	}
+	prevModelsModalOpenRef := m.UseRef(c, anyModalOpen)
+	prevModelsProvRef := m.UseRef(c, "")
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevModelsModalOpenRef.Current
+		prevModelsModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		prevProv := prevModelsProvRef.Current
+		if detailVisible {
+			prevModelsProvRef.Current = curProvName
+		} else {
+			prevModelsProvRef.Current = ""
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !detailVisible {
+			wasAcct := acctLabelFocusedRef.Current.Swap(false)
+			wasBase := focusedBaseURLIDRef.Current.Swap("") != ""
+			wasMod := modelsFocusedRef.Current.Swap(false)
+			if wasMod {
+				setModelsFilterEditing(false)
+			}
+			if wasAcct || wasBase || wasMod {
+				syncDetailInputFocused()
+			}
+			setPrimaryFocusedRef.Current.Store(false)
+			focusedDetailCtrlRef.Current.Store("")
+			return nil
+		}
+		curBaseURLID := focusedBaseURLIDRef.Current.Load()
+		wasUnmountedAcctLabel := acctLabelFocusedRef.Current.Load() && !acctLabelVisible
+		wasUnmountedBaseURL := curBaseURLID != "" && !isBaseURLIDPresent(curBaseURLID)
+		if wasUnmountedAcctLabel || wasUnmountedBaseURL {
+			if wasUnmountedAcctLabel {
+				acctLabelFocusedRef.Current.Store(false)
+			}
+			if wasUnmountedBaseURL {
+				focusedBaseURLIDRef.Current.Store("")
+			}
+			syncDetailInputFocused()
+			if !layoutFocusClaimed && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					layoutFocusClaimed = true
+					appHandle.SetFocus(resolveDetailRescueTarget())
+				}
+				return nil
+			}
+		}
+		if curDetailCtrl := focusedDetailCtrlRef.Current.Load(); curDetailCtrl != "" && !isDetailCtrlPresent(curDetailCtrl) {
+			focusedDetailCtrlRef.Current.Store("")
+			if !layoutFocusClaimed && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					layoutFocusClaimed = true
+					appHandle.SetFocus(resolveDetailRescueTarget())
+				}
+				return nil
+			}
+		}
+		wasModels := modelsFocusedRef.Current.Load()
+		wasPrimary := setPrimaryFocusedRef.Current.Load()
+		if (wasModels || wasPrimary) && (curProvName == "" || (prevProv != "" && curProvName != prevProv)) {
+			modelsFocusedRef.Current.Store(false)
+			setPrimaryFocusedRef.Current.Store(false)
+			setModelsFilterEditing(false)
+			syncDetailInputFocused()
+			if !layoutFocusClaimed && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					layoutFocusClaimed = true
+					appHandle.SetFocus(resolveDetailRescueTarget())
+				}
+			}
+			return nil
+		}
+		if curProvName == "" {
+			if modelsFocusedRef.Current.Swap(false) {
+				setModelsFilterEditing(false)
+				syncDetailInputFocused()
+			}
+			setPrimaryFocusedRef.Current.Store(false)
+			return nil
+		}
+		if modelsFocusedRef.Current.Load() && len(models) == 0 {
+			modelsFocusedRef.Current.Store(false)
+			setModelsFilterEditing(false)
+			syncDetailInputFocused()
+			if !layoutFocusClaimed && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					layoutFocusClaimed = true
+					appHandle.SetFocus("prov-en-" + curProvName)
+				}
+			}
+			return nil
+		}
+		if wasModalOpen && modelsFocusedRef.Current.Load() && modelsFilterEditing && len(models) > 0 {
+			setModelsFilterEditing(false)
+			if !layoutFocusClaimed && pendingFocusRef.Current.Target() == "" {
+				markPaneFocus()
+				if appHandle.SetFocus != nil {
+					layoutFocusClaimed = true
+					appHandle.SetFocus("prov-models-" + curProvName)
+				}
+			}
+			return nil
+		}
+		if setPrimaryFocusedRef.Current.Load() && setPrimaryHardDisabled {
+			setPrimaryFocusedRef.Current.Store(false)
+			if !layoutFocusClaimed && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					layoutFocusClaimed = true
+					if len(models) > 0 {
+						appHandle.SetFocus("prov-models-" + curProvName)
+					} else {
+						appHandle.SetFocus("prov-en-" + curProvName)
+					}
+				}
+			}
+			return nil
+		}
+		if setPrimaryHardDisabled {
+			setPrimaryFocusedRef.Current.Store(false)
+		}
+		return nil
+	}, detailVisible, acctLabelVisible, focusedBaseURLID, focusedBaseURLPresent, focusedBaseURLHandoff, addrEditorVisible, focusedDetailCtrlID, focusedDetailCtrlPresent, focusedDetailCtrlHandoff, anyModalOpen, curKey, curProvName, addrEditProv, addrNeedsKey, methodsLoading, methodsErr != "", len(methods), len(models) == 0, modelsFilterEditing, setPrimaryHardDisabled, p.focusSeq)
+	// Hand off focus before focus repair if providers-detail-scroll stops being focusable while focused.
+	prevDetailScrollModalOpenRef := m.UseRef(c, anyModalOpen)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevDetailScrollModalOpenRef.Current
+		prevDetailScrollModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		wasScrolls := prevDetailScrollsRef.Current
+		prevDetailScrollsRef.Current = detailScrolls && detailVisible
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !detailVisible {
+			detailScrollFocusedRef.Current.Store(false)
+			return nil
+		}
+		if wasScrolls && !detailScrolls && detailScrollFocusedRef.Current.Load() {
+			detailScrollFocusedRef.Current.Store(false)
+			if !layoutFocusClaimed && pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					layoutFocusClaimed = true
+					appHandle.SetFocus(resolveDetailRescueTarget())
+				}
+			}
+			return nil
+		}
+		if !detailScrolls {
+			detailScrollFocusedRef.Current.Store(false)
+		}
+		return nil
+	}, detailScrolls, detailVisible, anyModalOpen, curKey, addrEditProv, addrNeedsKey, methodsLoading, methodsErr != "", len(methods) > 0, p.focusSeq)
 	explicitRefresh := func() {
-		forceModelsRefreshRef.Current = true
+		if p.app.Client() == nil {
+			p.app.Notify("error", "Providers", "Not connected to server.")
+			return
+		}
+		forceModelsRefreshKeyRef.Current.Store(curKey)
 		reload()
 	}
-	var detailHeader m.Node
-	if fullWidthDetail {
-		detailHeader = paneHeader(L, th, detailHdrLeft, refreshBtn("prov-refresh", "Refresh", explicitRefresh))
-	} else {
-		headerBarSt := m.NewStyle().WPct(100).MaxW(L.MaxFormW).H(1).Fixed().Row().
-			Justify(m.JustifySpaceBetween).Align(m.AlignCenter).
-			GapAll(L.GapCol).PadXY(L.PaneX, 0).Clip()
-		detailHeader = m.VStack(
-			m.Box(m.Props{Style: headerBarSt}, detailHdrLeft, refreshBtn("prov-refresh", "Refresh", explicitRefresh)),
-			m.Divider(),
-		).Style(m.NewStyle().WPct(100).Fixed())
-	}
+	detailHeader := paneHeader(L, th, detailHdrLeft, refreshBtn("prov-refresh", "Refresh", explicitRefresh))
 
-	detailScroll := m.ScrollView(m.ScrollViewProps{
-		ID:        "providers-detail-scroll",
+	var detailContent m.Node
+	if compactMethods {
+		padR := L.PaneX
+		if detailScrolls {
+			padR = L.ScrollGap
+		}
+		detailContent = m.VStack(detailNodes...).Gap(L.GapBlock).Style(
+			m.NewStyle().WPct(100).PadTRBL(detailTopPad, padR, detailBotPad, L.PaneX),
+		)
+	} else {
+		detailContent = provDetailWrap(L, detailScrolls, fullWidthDetail, detailNodes...)
+	}
+	detailScrollStyle := m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0))
+	if !narrowSingle && !compactMethods {
+		detailScrollMaxW := L.MaxFormW
+		if fullWidthDetail {
+			detailScrollMaxW = provTwoColMaxW
+		}
+		detailScrollStyle = detailScrollStyle.MaxW(detailScrollMaxW)
+	}
+	detailScroll := m.Box(m.Props{
+		Style: detailScrollStyle.Col(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			detailScrollFocusedRef.Current.Store(ev != nil && ev.Target != nil && ev.Target.ID() == "providers-detail-scroll")
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if anyUIModalOpen() {
+				return
+			}
+			if ev != nil && ev.Target != nil && ev.Target.ID() == "providers-detail-scroll" {
+				detailScrollFocusedRef.Current.Store(false)
+			}
+		},
+	}, m.ScrollView(m.ScrollViewProps{
+		ID:        focusableID("providers-detail-scroll", detailScrolls),
 		Focusable: detailScrolls,
-		Style:     m.NewStyle().WPct(100).Grow(1),
-	}, provDetailWrap(L, detailScrolls, fullWidthDetail, detailNodes...))
+		HandleRef: detailScrollRef,
+		Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
+	}, detailContent))
 
 	if narrowSingle {
 		switcher := m.HStack(
 			segmentedChip("prov-pane-list", "Providers", m.Color{}, narrowPane != "detail", func() {
-				setNarrowPane("list")
+				openNarrowList("prov-pane-list")
 			}),
 			segmentedChip("prov-pane-detail", "Details", m.Color{}, narrowPane == "detail", func() {
-				setProvListAutoFocus(false)
-				setNarrowPane("detail")
+				openNarrowDetail(cur, "prov-pane-detail")
 			}),
 		).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 
 		if narrowPane == "detail" {
+			detailPaneChildren := make([]m.Node, 0, 2)
+			if cur != nil {
+				detailPaneChildren = append(detailPaneChildren, m.VStack(
+					m.Box(m.Props{Style: m.NewStyle().WPct(100).H(1).Fixed().PadXY(L.PaneX, 0).Clip()}, detailHdrLeft),
+					m.Divider(),
+				).Gap(0).Style(m.NewStyle().WPct(100).Fixed()).Key("prov-narrow-hdr"))
+			}
+			detailPaneChildren = append(detailPaneChildren, keyedNode("prov-narrow-scroll", detailScroll))
 			return m.Box(m.Props{
 				Style: m.NewStyle().WPct(100).HPct(100).Col(),
-				OnFocusCapture: func(*m.FocusEvent) {
-					userFocusMovedRef.Current = true
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					markPaneFocus()
+					clearUnrelatedPendingFocus(ev)
+					userFocusMovedRef.Current.Store(true)
 					if provListAutoFocus {
 						setProvListAutoFocus(false)
 					}
 				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+						paneFocusedRef.Current.Store(false)
+						if ev != nil && ev.RelatedTarget != nil {
+							pendingFocusRef.Current.Clear()
+						}
+					}
+				},
 			},
 				paneHeader(L, th, switcher, refreshBtn("prov-refresh", "Refresh", explicitRefresh)),
-				m.Box(m.Props{Key: "prov-narrow-detail", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()}, detailScroll),
+				m.Box(m.Props{Key: "prov-narrow-detail", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()}, detailPaneChildren...),
 				signInModal,
 				confirmModal,
 				pickerModal,
 				renameModal,
 			)
 		}
-		return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col()},
-			paneHeader(L, th, switcher, modeTabs),
-			m.Box(m.Props{Key: "prov-narrow-list", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()}, provFilterRow, leftBody),
+		narrowModeStrip := m.VStack(
+			m.Box(m.Props{Style: m.NewStyle().WPct(100).H(1).Fixed().PadXY(L.PaneX, 0).Clip()}, modeTabs),
+			m.Divider(),
+		).Gap(0).Style(m.NewStyle().WPct(100).Fixed())
+		return m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).HPct(100).Col(),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				markPaneFocus()
+				clearUnrelatedPendingFocus(ev)
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					paneFocusedRef.Current.Store(false)
+					if ev != nil && ev.RelatedTarget != nil {
+						pendingFocusRef.Current.Clear()
+					}
+				}
+			},
+		},
+			paneHeader(L, th, switcher, refreshBtn("prov-refresh", "Refresh", explicitRefresh)),
+			m.Box(m.Props{Key: "prov-narrow-list", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()}, narrowModeStrip, provFilterRow, leftBody),
 			signInModal,
 			confirmModal,
 			pickerModal,
@@ -2943,18 +8068,40 @@ var cloudProvidersComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 
 	rightCol := m.Box(m.Props{
 		Style: m.NewStyle().Grow(1).MinW(0).HPct(100).Col(),
-		OnFocusCapture: func(*m.FocusEvent) {
-			userFocusMovedRef.Current = true
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			clearUnrelatedPendingFocus(ev)
+			userFocusMovedRef.Current.Store(true)
 			if provListAutoFocus {
 				setProvListAutoFocus(false)
 			}
+			if provFilterFocusedRef.Current.Swap(false) || provFilterFocused {
+				setProvFilterFocused(false)
+			}
+			if provListFocusedRef.Current.Swap(false) || provListFocused {
+				setProvListFocused(false)
+			}
+			provModeCfgFocusedRef.Current.Store(false)
+			provFilterClearFocusedRef.Current.Store(false)
 		},
 	},
 		detailHeader,
 		detailScroll,
 	)
 
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Row()},
+	return m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).Row(),
+		OnFocusCapture: func(*m.FocusEvent) {
+			markPaneFocus()
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				paneFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil {
+					pendingFocusRef.Current.Clear()
+				}
+			}
+		},
+	},
 		leftCol,
 		rightCol,
 		signInModal,
@@ -3089,7 +8236,7 @@ func localHardwareLine(ov *llamacppv1.OverviewResponse) string {
 }
 
 // parseLocalServerPort extracts a valid TCP port from a bare port (8080, :8080)
-// or a local loopback URL (localhost:8080, 127.0.0.1:8080, [::1]:8080, http(s)://localhost:8080).
+// or a plain HTTP loopback URL (localhost:8080, 127.0.0.1:8080, [::1]:8080, http://localhost:8080).
 func parseLocalServerPort(raw string) (int32, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -3106,7 +8253,7 @@ func parseLocalServerPort(raw string) (int32, bool) {
 	if err != nil {
 		return 0, false
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	if u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return 0, false
 	}
 	host := strings.ToLower(u.Hostname())
@@ -3124,30 +8271,111 @@ func parseLocalServerPort(raw string) (int32, bool) {
 	return int32(port), true
 }
 
-// localModelsComp renders the Local Models (llama.cpp) sub-tab backed by LocalModelsService.
+// isPermanentLocalOverviewError reports whether a Connect error from WatchOverview is permanent
+// and should stop reconnecting rather than retrying with backoff.
+func isPermanentLocalOverviewError(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodePermissionDenied,
+		connect.CodeUnauthenticated,
+		connect.CodeFailedPrecondition,
+		connect.CodeInvalidArgument,
+		connect.CodeNotFound:
+		return true
+	default:
+		return false
+	}
+}
+
+type localOverviewState struct {
+	resp    *llamacppv1.OverviewResponse
+	loading bool
+	err     string
+	resync  bool
+}
+
+type localServersState struct {
+	servers []*llamacppv1.Other
+	custom  []*providerv1.Provider
+	loaded  bool
+	loading bool
+	err     string
+	resync  bool
+}
+
+type localHFState struct {
+	searchedQuery string
+	repos         []*llamacppv1.Repo
+	searching     bool
+	err           string
+}
+
+type localAddServerState struct {
+	input  string
+	adding bool
+}
+
+type lmPendingCatalogRefresh struct {
+	seq       uint64
+	gen       uint64
+	profile   string
+	switchSeq uint64
+}
+
+type localActionOpts struct {
+	resyncServers bool
+	resyncCatalog bool
+	onSuccess     func(uint64)
+}
+
+// localModelsComp renders the Local Models (llama.cpp) view backed by LocalModelsService.
 var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
 	appHandle := m.UseApp(c)
+	link := m.UseStore(c, p.app.Link)
 	catState := m.UseStore(c, p.app.LocalCatalog)
+	globalModalOpen := useAnyUIModalOpen(c)
+	connecting := link.Phase == state.PhaseConnecting && p.app.Client() == nil
+	offline := p.app.Client() == nil && link.Phase != state.PhaseConnecting
 	L := p.layout
+	winW := win.W
+	if winW <= 0 {
+		winW = 180
+	}
+	effW := p.paneW
+	if effW <= 0 {
+		effW = winW
+	}
+	winH := win.H
+	if winH <= 0 {
+		winH = 28
+	}
+	sideBySide := effW >= provSplitBreakpoint
 
-	overview, setOverview := m.UseState(c, (*llamacppv1.OverviewResponse)(nil))
-	overviewLoading, setOverviewLoading := m.UseState(c, false)
-	overviewErr, setOverviewErr := m.UseState(c, "")
+	overviewState, updateOverviewState := m.UseUpdater(c, localOverviewState{
+		loading: !offline,
+	})
+	overview := overviewState.resp
+	overviewLoading := overviewState.loading
+	overviewErr := overviewState.err
 
-	servers, setServers := m.UseState(c, []*llamacppv1.Other(nil))
-	customServers, setCustomServers := m.UseState(c, []*providerv1.Provider(nil))
-	serversLoading, setServersLoading := m.UseState(c, false)
-	serversErr, setServersErr := m.UseState(c, "")
+	serversState, updateServersState := m.UseUpdater(c, localServersState{})
+	servers := serversState.servers
+	customServers := serversState.custom
+	serversLoading := serversState.loading
+	serversErr := serversState.err
+	catalogResync, updateCatalogResync := m.UseUpdater(c, false)
 
 	var catalog []*llamacppv1.Fit
 	var catalogLoading bool
 	var catalogErr string
-	if catState.Profile == p.profile {
+	if !offline && link.Revision > 0 && catState.Profile == p.profile && catState.LinkRev == link.Revision {
 		catalog = catState.Resp.GetFits()
 		catalogLoading = catState.Loading
-		catalogErr = catState.Error
+		catalogErr = cleanLocalGuidance(catState.Error)
 		if !catState.Loaded && !catState.Loading && catState.Error == "" && p.app.Client() != nil {
 			catalogLoading = true
 		}
@@ -3159,126 +8387,688 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	narrowPane, setNarrowPane := m.UseState(c, "models") // "server" or "models"
 	dlFilter, setDlFilter := m.UseState(c, "")
 	catFilter, setCatFilter := m.UseState(c, "")
-	addServerInput, setAddServerInput := m.UseState(c, "")
-	addingServer, setAddingServer := m.UseState(c, false)
+	addSrvState, updateAddSrvState := m.UseUpdater(c, localAddServerState{})
+	addServerInput := addSrvState.input
+	addingServer := addSrvState.adding
+	setAddServerInput := func(v string) {
+		updateAddSrvState(func(prev localAddServerState) localAddServerState {
+			prev.input = v
+			return prev
+		})
+	}
+	setAddingServer := func(v bool) {
+		updateAddSrvState(func(prev localAddServerState) localAddServerState {
+			prev.adding = v
+			return prev
+		})
+	}
 
 	hfQuery, setHfQuery := m.UseState(c, "")
-	hfSearchedQuery, setHfSearchedQuery := m.UseState(c, "")
-	hfRepos, setHfRepos := m.UseState(c, []*llamacppv1.Repo(nil))
-	hfSearching, setHfSearching := m.UseState(c, false)
-	hfErr, setHfErr := m.UseState(c, "")
+	hfState, updateHFState := m.UseUpdater(c, localHFState{})
+	hfSearchedQuery := hfState.searchedQuery
+	hfRepos := hfState.repos
+	hfSearching := hfState.searching
+	hfErr := hfState.err
 
 	busyActions, updateBusyActions := m.UseUpdater(c, map[string]bool{})
 	busyMuRef := m.UseRef(c, &sync.Mutex{})
 	busyRef := m.UseRef(c, map[string]bool{})
-	setActionBusy := func(key string, busy bool) {
-		busyMuRef.Current.Lock()
-		if busy {
-			busyRef.Current[key] = true
-		} else {
-			delete(busyRef.Current, key)
+	busyKeySeqRef := m.UseRef(c, map[string]*atomic.Uint64{})
+	localGenRef := m.UseRef(c, &atomic.Uint64{})
+	mountedRef := m.UseRef(c, &atomic.Bool{})
+	setActionBusy := func(key string, tok busyToken) {
+		if !mountedRef.Current.Load() {
+			return
 		}
-		busyMuRef.Current.Unlock()
 		updateBusyActions(func(prev map[string]bool) map[string]bool {
+			if !mountedRef.Current.Load() || localGenRef.Current.Load() != tok.gen || !tok.keyCurrent() {
+				return prev
+			}
+			if prev[key] {
+				return prev
+			}
 			next := make(map[string]bool, len(prev)+1)
 			for k, v := range prev {
 				if v {
 					next[k] = true
 				}
 			}
-			if busy {
-				next[key] = true
-			} else {
-				delete(next, key)
-			}
+			next[key] = true
 			return next
 		})
 	}
-	tryAcquireBusy := func(key string) bool {
+	tryAcquireBusy := func(key string) (busyToken, bool) {
 		busyMuRef.Current.Lock()
 		defer busyMuRef.Current.Unlock()
 		if busyRef.Current[key] {
-			return false
+			return busyToken{}, false
 		}
 		busyRef.Current[key] = true
-		return true
+		keyAtom := busyKeySeqRef.Current[key]
+		if keyAtom == nil {
+			keyAtom = &atomic.Uint64{}
+			busyKeySeqRef.Current[key] = keyAtom
+		}
+		return busyToken{
+			gen:     localGenRef.Current.Load(),
+			keySeq:  keyAtom.Add(1),
+			keyAtom: keyAtom,
+		}, true
+	}
+	releaseActionBusy := func(key string, tok busyToken) {
+		busyMuRef.Current.Lock()
+		stillCurrent := localGenRef.Current.Load() == tok.gen && tok.keyCurrent()
+		if stillCurrent {
+			delete(busyRef.Current, key)
+		}
+		busyMuRef.Current.Unlock()
+		if stillCurrent && mountedRef.Current.Load() {
+			updateBusyActions(func(prev map[string]bool) map[string]bool {
+				if !mountedRef.Current.Load() || localGenRef.Current.Load() != tok.gen || !tok.keyCurrent() {
+					return prev
+				}
+				if !prev[key] {
+					return prev
+				}
+				next := make(map[string]bool, len(prev))
+				for k, v := range prev {
+					if v && k != key {
+						next[k] = true
+					}
+				}
+				return next
+			})
+		}
 	}
 	isBusy := func(key string) bool { return busyActions[key] }
 	engineBusy := isBusy("install") || isBusy("start") || isBusy("stop")
 	confirmDel, setConfirmDel := m.UseState(c, (*confirmAction)(nil))
+	confirmDelScrollFocused, setConfirmDelScrollFocused := m.UseState(c, false)
+	localModalCount := int32(0)
+	if confirmDel != nil {
+		localModalCount++
+	}
+	anyModalOpen := confirmDel != nil || globalModalOpen || anyUIModalOpen()
 
 	ovSeqRef := m.UseRef(c, &atomic.Uint64{})
 	watchSeqRef := m.UseRef(c, &atomic.Uint64{})
+	overviewWatchStoppedRef := m.UseRef(c, &atomic.Bool{})
 	srvSeqRef := m.UseRef(c, &atomic.Uint64{})
-	addSrvSeqRef := m.UseRef(c, &atomic.Uint64{})
+	addSrvGateRef := m.UseRef(c, &seqBusyGate{})
 	hfSeqRef := m.UseRef(c, &atomic.Uint64{})
-	mountedRef := m.UseRef(c, &atomic.Bool{})
+	hfCancelRef := m.UseRef(c, &atomic.Pointer[context.CancelFunc]{})
+	cancelHFSearch := func() {
+		if prev := hfCancelRef.Current.Swap(nil); prev != nil && *prev != nil {
+			(*prev)()
+		}
+	}
+	watchRetryTick, bumpWatchRetryTick := m.UseUpdater(c, uint64(0))
+	focusTick, bumpFocusTick := m.UseUpdater(c, uint64(0))
 	prevProfileRef := m.UseRef(c, p.profile)
+	prevProfileSwitchSeqRef := m.UseRef(c, link.ProfileSwitchSeq)
+	prevLinkRevRef := m.UseRef(c, p.linkRev)
+	curProfileRef := m.UseRef(c, &uiAtomicString{})
+	curProfileRef.Current.Store(p.profile)
+	curProfileSwitchSeqRef := m.UseRef(c, &atomic.Uint64{})
+	curProfileSwitchSeqRef.Current.Store(link.ProfileSwitchSeq)
+	pendingCatalogRefreshSeqRef := m.UseRef(c, &atomic.Uint64{})
+	pendingCatalogRefresh, updatePendingCatalogRefresh := m.UseUpdater(c, lmPendingCatalogRefresh{})
+	lastHandledCatalogRefreshSeqRef := m.UseRef(c, uint64(0))
 	addSrvFocusedRef := m.UseRef(c, false)
+	addSrvFocused, setAddSrvFocused := m.UseState(c, false)
+	addSrvBtnFocusedRef := m.UseRef(c, &atomic.Bool{})
+	addDiscoveredSrvFocusedRef := m.UseRef(c, &atomic.Int32{})
 	dlFilterFocusedRef := m.UseRef(c, false)
+	dlFilterFocused, setDlFilterFocused := m.UseState(c, false)
 	catFilterFocusedRef := m.UseRef(c, false)
+	catFilterFocused, setCatFilterFocused := m.UseState(c, false)
 	hfQueryFocusedRef := m.UseRef(c, false)
+	hfQueryFocused, setHfQueryFocused := m.UseState(c, false)
+	hfSearchBtnFocusedRef := m.UseRef(c, &atomic.Bool{})
+	hfClearFocusedRef := m.UseRef(c, &atomic.Bool{})
+	focusedHFBtnRef := m.UseRef(c, &uiAtomicString{})
+	catLoadingSearchFocusedRef := m.UseRef(c, false)
+	engineActionFocusedRef := m.UseRef(c, false)
+	retryOvFocusedRef := m.UseRef(c, false)
+	catRetryFocusedRef := m.UseRef(c, false)
+	catSyncEmptyFocusedRef := m.UseRef(c, false)
+	syncCatFocusedRef := m.UseRef(c, false)
+	narrowModelsRefreshFocusedRef := m.UseRef(c, false)
+	leftScrollFocusedRef := m.UseRef(c, false)
+	prevLeftScrollsRef := m.UseRef(c, false)
+	rightScrollFocusedRef := m.UseRef(c, false)
+	prevRightScrollsRef := m.UseRef(c, false)
+	narrowServerScrollFocusedRef := m.UseRef(c, false)
+	prevNarrowServerScrollsRef := m.UseRef(c, false)
+	narrowModelsScrollFocusedRef := m.UseRef(c, false)
+	prevNarrowModelsScrollsRef := m.UseRef(c, false)
+	leftScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	rightScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	narrowServerScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	narrowModelsScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	focusedRetryBackendRef := m.UseRef(c, "")
+	focusedJobToggleRef := m.UseRef(c, "")
+	focusedDlUseRef := m.UseRef(c, "")
+	focusedDlChooseRef := m.UseRef(c, "")
+	focusedDlLoadRef := m.UseRef(c, "")
+	focusedDlCheckRef := m.UseRef(c, "")
+	focusedDlClearRef := m.UseRef(c, "")
+	focusedDlDelRef := m.UseRef(c, &uiAtomicString{})
+	focusedCatUseRef := m.UseRef(c, "")
+	focusedCatActRef := m.UseRef(c, "")
+	focusedCatClearRef := m.UseRef(c, "")
+	emptyDlActionFocusedRef := m.UseRef(c, false)
+	emptyInstallFocusedRef := m.UseRef(c, false)
+	prevCatalogSyncingRef := m.UseRef(c, false)
 	pendingSearchFocusRef := m.UseRef(c, false)
-	pendingFocusIDRef := m.UseRef(c, "")
-	initFocusStageRef := m.UseRef(c, 0) // 0=unfocused, 1=fallback focused, 2=settled or user interacted
-	prevRightTabRef := m.UseRef(c, "")
+	pendingFocusRef := m.UseRef(c, &uiPendingFocus{})
+	postModalPendingRef := m.UseRef(c, false)
+	deletingMidRef := m.UseRef(c, &uiAtomicString{})
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	modelsPaneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	lastFocusSeqRef := m.UseRef(c, uint64(0))
+	lastTopBarSeqRef := m.UseRef(c, &atomic.Uint64{})
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		return nil
+	}, m.OnMount)
+	initFocusStage := 0
+	if p.embedded || topBarFocused.Load() || isNavRailFocused() {
+		initFocusStage = 2
+	}
+	initFocusStageRef := m.UseRef(c, initFocusStage) // 0=unfocused, 1=fallback focused, 2=settled or user interacted
+	lastFallbackFocusRef := m.UseRef(c, "")
+	openNarrowModelsRef := m.UseRef(c, (func())(nil))
+	markPaneFocus := func() {
+		topBarFocused.Store(false)
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		paneFocusedRef.Current.Store(true)
+	}
+	clearModalPreservedFocusRefs := func() {
+		if addSrvFocusedRef.Current || addSrvFocused {
+			addSrvFocusedRef.Current = false
+			setAddSrvFocused(false)
+		}
+		if dlFilterFocusedRef.Current || dlFilterFocused {
+			dlFilterFocusedRef.Current = false
+			setDlFilterFocused(false)
+		}
+		if catFilterFocusedRef.Current || catFilterFocused {
+			catFilterFocusedRef.Current = false
+			setCatFilterFocused(false)
+		}
+		if hfQueryFocusedRef.Current || hfQueryFocused {
+			hfQueryFocusedRef.Current = false
+			setHfQueryFocused(false)
+		}
+		hfSearchBtnFocusedRef.Current.Store(false)
+		hfClearFocusedRef.Current.Store(false)
+		focusedHFBtnRef.Current.Store("")
+		engineActionFocusedRef.Current = false
+		retryOvFocusedRef.Current = false
+		focusedRetryBackendRef.Current = ""
+		focusedJobToggleRef.Current = ""
+		addDiscoveredSrvFocusedRef.Current.Store(0)
+		addSrvBtnFocusedRef.Current.Store(false)
+		syncCatFocusedRef.Current = false
+		narrowModelsRefreshFocusedRef.Current = false
+		emptyDlActionFocusedRef.Current = false
+		emptyInstallFocusedRef.Current = false
+		focusedDlUseRef.Current = ""
+		focusedDlChooseRef.Current = ""
+		focusedDlLoadRef.Current = ""
+		focusedDlCheckRef.Current = ""
+		focusedDlClearRef.Current = ""
+		focusedDlDelRef.Current.Store("")
+		catLoadingSearchFocusedRef.Current = false
+		catRetryFocusedRef.Current = false
+		focusedCatActRef.Current = ""
+		focusedCatUseRef.Current = ""
+		focusedCatClearRef.Current = ""
+		catSyncEmptyFocusedRef.Current = false
+		leftScrollFocusedRef.Current = false
+		rightScrollFocusedRef.Current = false
+		narrowServerScrollFocusedRef.Current = false
+		narrowModelsScrollFocusedRef.Current = false
+	}
+	syncTopBarFocus := func(wasModalOpen bool) {
+		cur := topBarFocusSeq.Load()
+		navFocused := isNavRailFocused()
+		topFocused := topBarFocused.Load()
+		if topFocused || cur != lastTopBarSeqRef.Current.Load() || navFocused {
+			lastTopBarSeqRef.Current.Store(cur)
+			paneFocusedRef.Current.Store(false)
+			modelsPaneFocusedRef.Current.Store(false)
+			pendingFocusRef.Current.Clear()
+			pendingSearchFocusRef.Current = false
+			initFocusStageRef.Current = 2
+			if navFocused || (!wasModalOpen && topFocused) {
+				clearModalPreservedFocusRefs()
+			}
+		}
+	}
+	clearUnrelatedPendingFocus := func(ev *m.FocusEvent) {
+		if ev == nil || ev.Target == nil || ev.RelatedTarget == nil || anyModalOpen || anyUIModalOpen() || postModalPendingRef.Current {
+			return
+		}
+		targetID := ev.Target.ID()
+		if targetID == "" {
+			return
+		}
+		pf := pendingFocusRef.Current.Load()
+		pending := ""
+		if pf != nil {
+			pending = pf.target
+		}
+		isServerPending := pending == "lm-engine-action" ||
+			pending == "lm-add-server-input" || pending == "lm-scan-servers" || pending == "lm-refresh-sm"
+		if pendingSearchFocusRef.Current && targetID != "lm-hf-query" &&
+			targetID != "lm-pane-models" && targetID != "lm-tab-hf" {
+			pendingSearchFocusRef.Current = false
+		}
+		if pf == nil || pf.target == "" {
+			return
+		}
+		if pf.allows(targetID) ||
+			(targetID == "lm-pane-server" && isServerPending) ||
+			((targetID == "lm-pane-models" || targetID == "lm-tab-dl" || targetID == "lm-tab-cat" || targetID == "lm-tab-hf") && !isServerPending) {
+			return
+		}
+		if pf.target == "__lm-dl-after-del__" && deletingMidRef.Current.Load() != "" && targetID == "lm-del-"+deletingMidRef.Current.Load() {
+			return
+		}
+		pendingFocusRef.Current.Clear()
+	}
 
 	m.UseEffect(c, func() m.Cleanup {
 		mountedRef.Current.Store(true)
 		return func() {
 			mountedRef.Current.Store(false)
+			busyMuRef.Current.Lock()
+			localGenRef.Current.Add(1)
 			ovSeqRef.Current.Add(1)
+			watchSeqRef.Current.Add(1)
 			srvSeqRef.Current.Add(1)
-			addSrvSeqRef.Current.Add(1)
+			clear(busyRef.Current)
+			busyMuRef.Current.Unlock()
+			addSrvGateRef.Current.invalidate()
 			hfSeqRef.Current.Add(1)
+			cancelHFSearch()
 		}
 	}, m.OnMount)
 
-	loadOverviewOnce := func() {
+	updateOverviewForOnce := func(seq uint64, fn func(*localOverviewState)) {
+		if !mountedRef.Current.Load() || ovSeqRef.Current.Load() != seq {
+			return
+		}
+		updateOverviewState(func(prev localOverviewState) localOverviewState {
+			if !mountedRef.Current.Load() || ovSeqRef.Current.Load() != seq {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	updateOverviewForWatch := func(wseq uint64, fn func(*localOverviewState)) {
+		if !mountedRef.Current.Load() || watchSeqRef.Current.Load() != wseq {
+			return
+		}
+		updateOverviewState(func(prev localOverviewState) localOverviewState {
+			if !mountedRef.Current.Load() || watchSeqRef.Current.Load() != wseq {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	updateServersIfCurrent := func(seq uint64, fn func(*localServersState)) {
+		if !mountedRef.Current.Load() || srvSeqRef.Current.Load() != seq {
+			return
+		}
+		updateServersState(func(prev localServersState) localServersState {
+			if !mountedRef.Current.Load() || srvSeqRef.Current.Load() != seq {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	updateHFIfCurrent := func(seq uint64, fn func(*localHFState)) {
+		if !mountedRef.Current.Load() || hfSeqRef.Current.Load() != seq {
+			return
+		}
+		updateHFState(func(prev localHFState) localHFState {
+			if !mountedRef.Current.Load() || hfSeqRef.Current.Load() != seq {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	markOverviewResync := func(expectedGen uint64, reqProfile string, reqSwitchSeq uint64) {
+		same := func() bool {
+			return mountedRef.Current.Load() &&
+				(expectedGen == 0 || localGenRef.Current.Load() == expectedGen) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !same() {
+			return
+		}
+		updateOverviewState(func(prev localOverviewState) localOverviewState {
+			if !same() || prev.resync {
+				return prev
+			}
+			prev.resync = true
+			return prev
+		})
+	}
+
+	markServersResync := func(expectedGen uint64, reqProfile string, reqSwitchSeq uint64) {
+		same := func() bool {
+			return mountedRef.Current.Load() &&
+				(expectedGen == 0 || localGenRef.Current.Load() == expectedGen) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !same() {
+			return
+		}
+		updateServersState(func(prev localServersState) localServersState {
+			if !same() || prev.resync {
+				return prev
+			}
+			prev.resync = true
+			return prev
+		})
+	}
+
+	markCatalogResync := func(expectedGen uint64, reqProfile string, reqSwitchSeq uint64) {
+		same := func() bool {
+			return mountedRef.Current.Load() &&
+				(expectedGen == 0 || localGenRef.Current.Load() == expectedGen) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !same() {
+			return
+		}
+		updateCatalogResync(func(prev bool) bool {
+			if !same() || prev {
+				return prev
+			}
+			return true
+		})
+	}
+
+	loadOverviewOnceIfGen := func(expectedGen uint64) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
 		cli := p.app.Client()
-		if cli == nil {
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || tokSeq != reqSwitchSeq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			if cli != nil {
+				markOverviewResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
+			return
+		}
+		busyMuRef.Current.Lock()
+		tokSeq, startRollbackSeq, ok = p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			(expectedGen != 0 && localGenRef.Current.Load() != expectedGen) ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			busyMuRef.Current.Unlock()
+			return
+		}
+		if !ok || tokSeq != reqSwitchSeq {
+			busyMuRef.Current.Unlock()
+			if cli != nil {
+				markOverviewResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
 			return
 		}
 		seq := ovSeqRef.Current.Add(1)
-		setOverviewLoading(true)
-		setOverviewErr("")
+		busyMuRef.Current.Unlock()
+		ovSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				ovSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		ovStillCurrent := func() bool {
+			return ovSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		clearOverviewLoading := func(markResync bool) {
+			if !ovSameScope() {
+				return
+			}
+			updateOverviewForOnce(seq, func(st *localOverviewState) {
+				if !ovSameScope() {
+					return
+				}
+				st.loading = false
+				if markResync {
+					st.resync = true
+				}
+			})
+		}
+		if cli == nil {
+			if !ovStillCurrent() {
+				clearOverviewLoading(false)
+				return
+			}
+			updateOverviewForOnce(seq, func(st *localOverviewState) {
+				if !ovStillCurrent() {
+					if ovSameScope() {
+						st.loading = false
+					}
+					return
+				}
+				st.loading = false
+				st.resync = false
+			})
+			return
+		}
+		if !ovStillCurrent() {
+			clearOverviewLoading(true)
+			return
+		}
+		updateOverviewForOnce(seq, func(st *localOverviewState) {
+			if !ovStillCurrent() {
+				if ovSameScope() {
+					st.loading = false
+					st.resync = true
+				}
+				return
+			}
+			st.loading = true
+			st.err = ""
+			st.resync = false
+		})
 		go func() {
+			committed := false
 			defer func() {
-				if ovSeqRef.Current.Load() == seq {
-					setOverviewLoading(false)
+				if !committed && ovSameScope() {
+					updateOverviewForOnce(seq, func(st *localOverviewState) {
+						if !ovSameScope() {
+							return
+						}
+						st.loading = false
+						st.resync = true
+					})
 				}
 			}()
+			if !ovStillCurrent() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 20*time.Second)
 			defer cancel()
 			svc := llamacppv1connect.NewLocalModelsServiceClient(cli.Conn())
 			res, err := svc.Overview(ctx, &llamacppv1.OverviewRequest{})
-			if ovSeqRef.Current.Load() != seq {
+			if !ovStillCurrent() {
 				return
 			}
 			if err != nil {
-				setOverviewErr(state.ErrorMessage(err))
+				errMsg := cleanLocalGuidance(state.ErrorMessage(err))
+				if !ovStillCurrent() {
+					return
+				}
+				committed = true
+				updateOverviewForOnce(seq, func(st *localOverviewState) {
+					if !ovStillCurrent() {
+						if ovSameScope() {
+							st.loading = false
+							st.resync = true
+						}
+						return
+					}
+					st.loading = false
+					st.err = errMsg
+					st.resync = false
+				})
 				return
 			}
-			if res != nil {
-				setOverview(res)
+			if !ovStillCurrent() {
+				return
 			}
+			committed = true
+			updateOverviewForOnce(seq, func(st *localOverviewState) {
+				if !ovStillCurrent() {
+					if ovSameScope() {
+						st.loading = false
+						st.resync = true
+					}
+					return
+				}
+				st.loading = false
+				st.resync = false
+				if res != nil {
+					st.resp = res
+				}
+			})
 		}()
 	}
+	loadOverviewOnce := func() {
+		loadOverviewOnceIfGen(0)
+	}
 
-	loadServers := func() {
+	loadServersIfGen := func(expectedGen uint64) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
 		cli := p.app.Client()
-		if cli == nil {
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || tokSeq != reqSwitchSeq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			if cli != nil {
+				markServersResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
+			return
+		}
+		busyMuRef.Current.Lock()
+		tokSeq, startRollbackSeq, ok = p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			(expectedGen != 0 && localGenRef.Current.Load() != expectedGen) ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			busyMuRef.Current.Unlock()
+			return
+		}
+		if !ok || tokSeq != reqSwitchSeq {
+			busyMuRef.Current.Unlock()
+			if cli != nil {
+				markServersResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
 			return
 		}
 		seq := srvSeqRef.Current.Add(1)
-		setServersLoading(true)
-		setServersErr("")
+		busyMuRef.Current.Unlock()
+		srvSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				srvSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		srvStillCurrent := func() bool {
+			return srvSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		clearServersLoading := func(markResync bool) {
+			if !srvSameScope() {
+				return
+			}
+			updateServersIfCurrent(seq, func(st *localServersState) {
+				if !srvSameScope() {
+					return
+				}
+				st.loading = false
+				if markResync {
+					st.resync = true
+				}
+			})
+		}
+		if cli == nil {
+			if !srvStillCurrent() {
+				clearServersLoading(false)
+				return
+			}
+			updateServersIfCurrent(seq, func(st *localServersState) {
+				if !srvStillCurrent() {
+					if srvSameScope() {
+						st.loading = false
+					}
+					return
+				}
+				st.loading = false
+				st.resync = false
+			})
+			return
+		}
+		if !srvStillCurrent() {
+			clearServersLoading(true)
+			return
+		}
+		updateServersIfCurrent(seq, func(st *localServersState) {
+			if !srvStillCurrent() {
+				if srvSameScope() {
+					st.loading = false
+					st.resync = true
+				}
+				return
+			}
+			st.loading = true
+			st.err = ""
+			st.resync = false
+		})
 		go func() {
+			committed := false
 			defer func() {
-				if srvSeqRef.Current.Load() == seq {
-					setServersLoading(false)
+				if !committed && srvSameScope() {
+					updateServersIfCurrent(seq, func(st *localServersState) {
+						if !srvSameScope() {
+							return
+						}
+						st.loading = false
+						st.resync = true
+					})
 				}
 			}()
+			if !srvStillCurrent() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			svc := llamacppv1connect.NewLocalModelsServiceClient(cli.Conn())
@@ -3289,6 +9079,7 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				res     *llamacppv1.ServersResponse
 				err     error
 				provRes *providerv1.ListResponse
+				provErr error
 			)
 			wg.Add(2)
 			go func() {
@@ -3297,37 +9088,71 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			}()
 			go func() {
 				defer wg.Done()
-				provRes, _ = provSvc.List(ctx, &providerv1.ListRequest{})
+				provRes, provErr = provSvc.List(ctx, &providerv1.ListRequest{})
 			}()
 			wg.Wait()
 
-			if srvSeqRef.Current.Load() != seq {
+			if !srvStillCurrent() {
 				return
 			}
-			if err != nil {
-				setServersErr(state.ErrorMessage(err))
-			} else if res != nil {
-				setServers(res.GetServers())
+			var errMsg string
+			switch {
+			case err != nil && provErr != nil:
+				m1 := cleanLocalGuidance(state.ErrorMessage(err))
+				m2 := cleanLocalGuidance(state.ErrorMessage(provErr))
+				if m1 == m2 {
+					errMsg = m1
+				} else {
+					errMsg = m1 + " · Custom servers: " + m2
+				}
+			case err != nil:
+				errMsg = cleanLocalGuidance(state.ErrorMessage(err))
+			case provErr != nil:
+				errMsg = "Custom servers: " + cleanLocalGuidance(state.ErrorMessage(provErr))
 			}
-			if provRes != nil {
+			if !srvStillCurrent() {
+				return
+			}
+			committed = true
+			updateServersIfCurrent(seq, func(st *localServersState) {
+				if !srvStillCurrent() {
+					if srvSameScope() {
+						st.loading = false
+						st.resync = true
+					}
+					return
+				}
+				st.loaded = true
+				st.loading = false
+				st.err = errMsg
+				st.resync = false
+				if err == nil && res != nil {
+					st.servers = res.GetServers()
+				}
+				var src []*providerv1.Provider
+				if provErr == nil && provRes != nil {
+					src = provRes.GetProviders()
+				} else if err == nil && res != nil && len(st.custom) > 0 {
+					src = st.custom
+				} else {
+					return
+				}
 				normAddr := func(raw string) string {
 					return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
 				}
 				seen := make(map[string]bool)
 				seenProv := make(map[string]bool)
-				if res != nil {
-					for _, sv := range res.GetServers() {
-						if pName := sv.GetProvider(); pName != "" {
-							seenProv[pName] = true
-						}
-						if a := normAddr(sv.GetAddress()); a != "" {
-							seen[a] = true
-							seen[a+"/v1"] = true
-						}
+				for _, sv := range st.servers {
+					if pName := sv.GetProvider(); pName != "" {
+						seenProv[pName] = true
+					}
+					if a := normAddr(sv.GetAddress()); a != "" {
+						seen[a] = true
+						seen[a+"/v1"] = true
 					}
 				}
 				var custom []*providerv1.Provider
-				for _, pr := range provRes.GetProviders() {
+				for _, pr := range src {
 					if pr.GetSpec() != "llamacpp" {
 						continue
 					}
@@ -3340,51 +9165,367 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					}
 					custom = append(custom, pr)
 				}
-				setCustomServers(custom)
-			}
+				st.custom = custom
+			})
 		}()
 	}
+	loadServers := func() {
+		loadServersIfGen(0)
+	}
 
-	// Stream live overview updates from LocalModelsService.WatchOverview with automatic cleanup.
+	// Reset link/profile-scoped state and refresh servers and catalog on link or profile change.
 	// Catalog sync lives on state.App so switching views never cancels an in-flight Hugging Face sync.
 	m.UseEffect(c, func() m.Cleanup {
-		if prevProfileRef.Current != p.profile {
-			prevProfileRef.Current = p.profile
-			setOverview(nil)
-			setOverviewErr("")
-			setServers(nil)
-			setCustomServers(nil)
-			setServersErr("")
-			setConfirmDel(nil)
-		}
+		busyMuRef.Current.Lock()
+		localGenRef.Current.Add(1)
 		ovSeqRef.Current.Add(1)
 		srvSeqRef.Current.Add(1)
-		addSrvSeqRef.Current.Add(1)
+		clear(busyRef.Current)
+		busyMuRef.Current.Unlock()
+		updateBusyActions(func(map[string]bool) map[string]bool { return map[string]bool{} })
+		updateCatalogResync(func(bool) bool { return false })
+		linkChanged := prevLinkRevRef.Current != p.linkRev
+		prevLinkRevRef.Current = p.linkRev
+		profileSwitched := prevProfileSwitchSeqRef.Current != link.ProfileSwitchSeq
+		prevProfileSwitchSeqRef.Current = link.ProfileSwitchSeq
+		profileChanged := prevProfileRef.Current != p.profile || profileSwitched
+		if profileChanged {
+			prevProfileRef.Current = p.profile
+			updatePendingCatalogRefresh(func(lmPendingCatalogRefresh) lmPendingCatalogRefresh { return lmPendingCatalogRefresh{} })
+			pendingFocusRef.Current.Clear()
+			pendingSearchFocusRef.Current = false
+			updateOverviewState(func(localOverviewState) localOverviewState { return localOverviewState{} })
+			updateServersState(func(localServersState) localServersState { return localServersState{} })
+			setRightTab("")
+			setHfQuery("")
+			updateHFState(func(localHFState) localHFState { return localHFState{} })
+			setDlFilter("")
+			setCatFilter("")
+			setAddServerInput("")
+			externalModalOpen := uiModalCount() > localModalCount || (localModalCount == 0 && globalModalOpen)
+			clearModalPreservedFocusRefs()
+			hfQueryFocusedRef.Current = false
+			setHfQueryFocused(false)
+			deletingMidRef.Current.Store("")
+			syncTopBarFocus(anyModalOpen || anyUIModalOpen())
+			if paneFocusedRef.Current.Load() {
+				if externalModalOpen {
+					if !sideBySide && narrowPane == "server" {
+						pendingFocusRef.Current.Set("lm-engine-action", "", "")
+					} else {
+						pendingFocusRef.Current.Set("__lm-models-auto__", "", "")
+					}
+				} else {
+					if !sideBySide && narrowPane == "server" {
+						pendingFocusRef.Current.Set("lm-engine-action", "", "lm-pane-server")
+						if !anyModalOpen && !anyUIModalOpen() && appHandle.SetFocus != nil {
+							appHandle.SetFocus("lm-pane-server")
+						}
+					} else {
+						parkTabID := "lm-tab-cat"
+						pendingFocusRef.Current.Set("__lm-models-auto__", "", parkTabID)
+						if !anyModalOpen && !anyUIModalOpen() && appHandle.SetFocus != nil {
+							appHandle.SetFocus(parkTabID)
+						}
+					}
+					bumpFocusTick(func(n uint64) uint64 { return n + 1 })
+				}
+			}
+		} else {
+			updateOverviewState(func(prev localOverviewState) localOverviewState {
+				prev.resync = false
+				return prev
+			})
+			updateServersState(func(prev localServersState) localServersState {
+				if linkChanged {
+					prev.loaded = false
+				}
+				prev.loading = false
+				prev.resync = false
+				return prev
+			})
+			updateHFState(func(prev localHFState) localHFState {
+				prev.searching = false
+				return prev
+			})
+		}
+		if profileChanged || linkChanged {
+			setConfirmDel(nil)
+		}
+		addSrvGateRef.Current.invalidate()
+		setAddingServer(false)
 		hfSeqRef.Current.Add(1)
+		cancelHFSearch()
 		cli := p.app.Client()
 		if cli == nil {
+			updateServersState(func(prev localServersState) localServersState {
+				prev.loading = false
+				prev.resync = false
+				return prev
+			})
+			return nil
+		}
+		loadServers()
+		if p.app.CheckProfileSeq(link.ProfileSwitchSeq) && p.app.Link.Get().ProfileSwitchSeq == link.ProfileSwitchSeq {
+			p.app.EnsureLocalCatalog(p.profile, false)
+		}
+
+		return func() {
+			busyMuRef.Current.Lock()
+			srvSeqRef.Current.Add(1)
+			busyMuRef.Current.Unlock()
+			addSrvGateRef.Current.invalidate()
+			hfSeqRef.Current.Add(1)
+			cancelHFSearch()
+		}
+	}, p.linkRev, p.profile, link.ProfileSwitchSeq)
+
+	resetPending := prevLinkRevRef.Current != p.linkRev ||
+		prevProfileRef.Current != p.profile ||
+		prevProfileSwitchSeqRef.Current != link.ProfileSwitchSeq
+	lastRollbackSeqRef := m.UseRef(c, link.SwitchRollbackSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if resetPending {
+			lastRollbackSeqRef.Current = link.SwitchRollbackSeq
+			return nil
+		}
+		rollbackChanged := link.SwitchRollbackSeq != lastRollbackSeqRef.Current
+		anyResync := overviewState.resync || serversState.resync || catalogResync
+		if (!rollbackChanged && !anyResync) ||
+			!p.app.CheckProfileSeq(link.ProfileSwitchSeq) ||
+			(p.app.Link != nil && p.app.Link.Get().ProfileSwitchSeq != link.ProfileSwitchSeq) {
+			return nil
+		}
+		lastRollbackSeqRef.Current = link.SwitchRollbackSeq
+		if p.app.Client() == nil {
+			return nil
+		}
+		if catalogResync {
+			if p.app.CheckProfileSeq(link.ProfileSwitchSeq) && p.app.Link.Get().ProfileSwitchSeq == link.ProfileSwitchSeq {
+				updateCatalogResync(func(prev bool) bool {
+					if !prev {
+						return prev
+					}
+					return false
+				})
+				p.app.EnsureLocalCatalog(p.profile, false)
+			}
+		} else if rollbackChanged {
+			catMatches := link.Revision > 0 && catState.Profile == p.profile && catState.LinkRev == link.Revision
+			if p.profile == "" || !catMatches || (!catState.Loaded && !catState.Loading && catState.Error == "") {
+				if p.app.CheckProfileSeq(link.ProfileSwitchSeq) && p.app.Link.Get().ProfileSwitchSeq == link.ProfileSwitchSeq {
+					p.app.EnsureLocalCatalog(p.profile, false)
+				}
+			}
+		}
+		if (rollbackChanged && !serversState.loaded) || serversState.resync {
+			if serversState.resync {
+				updateServersState(func(prev localServersState) localServersState {
+					if !prev.resync {
+						return prev
+					}
+					prev.resync = false
+					return prev
+				})
+			}
+			loadServers()
+		}
+		if (rollbackChanged && overviewState.resp == nil && overviewState.err == "") || overviewState.resync {
+			if overviewState.resync {
+				updateOverviewState(func(prev localOverviewState) localOverviewState {
+					if !prev.resync {
+						return prev
+					}
+					prev.resync = false
+					return prev
+				})
+			}
+			bumpWatchRetryTick(func(v uint64) uint64 { return v + 1 })
+		}
+		return nil
+	}, link.SwitchRollbackSeq, overviewState.resync, serversState.resync, catalogResync)
+
+	// Run queued local catalog refreshes on the UI thread after async model deletion completes.
+	m.UseEffect(c, func() m.Cleanup {
+		req := pendingCatalogRefresh
+		if req.seq == 0 || req.seq == lastHandledCatalogRefreshSeqRef.Current {
+			return nil
+		}
+		lastHandledCatalogRefreshSeqRef.Current = req.seq
+		updatePendingCatalogRefresh(func(prev lmPendingCatalogRefresh) lmPendingCatalogRefresh {
+			if prev.seq == req.seq {
+				return lmPendingCatalogRefresh{}
+			}
+			return prev
+		})
+		if !mountedRef.Current.Load() ||
+			localGenRef.Current.Load() != req.gen ||
+			p.profile != req.profile ||
+			link.ProfileSwitchSeq != req.switchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != req.switchSeq {
+			return nil
+		}
+		if !p.app.CheckProfileSeq(req.switchSeq) {
+			markCatalogResync(req.gen, req.profile, req.switchSeq)
+			return nil
+		}
+		p.app.EnsureLocalCatalog(p.profile, false)
+		return nil
+	}, pendingCatalogRefresh, p.profile, link.ProfileSwitchSeq)
+
+	// Stream live overview updates from LocalModelsService.WatchOverview with automatic cleanup.
+	// Kept independent from server/catalog resets so explicit Retry restarts the stream cleanly.
+	m.UseEffect(c, func() m.Cleanup {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return nil
+		}
+		busyMuRef.Current.Lock()
+		overviewWatchStoppedRef.Current.Store(false)
+		ovSeqRef.Current.Add(1)
+		busyMuRef.Current.Unlock()
+		cli := p.app.Client()
+		if cli == nil {
+			updateOverviewState(func(prev localOverviewState) localOverviewState {
+				if !mountedRef.Current.Load() ||
+					curProfileRef.Current.Load() != reqProfile ||
+					curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+					p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+					return prev
+				}
+				prev.loading = false
+				prev.resync = false
+				return prev
+			})
 			return nil
 		}
 		streamCtx, cancel := context.WithCancel(p.app.Context())
+		busyMuRef.Current.Lock()
 		wseq := watchSeqRef.Current.Add(1)
-		setOverviewLoading(true)
-		setOverviewErr("")
+		busyMuRef.Current.Unlock()
+		watchSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				streamCtx.Err() == nil &&
+				watchSeqRef.Current.Load() == wseq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !watchSameScope() {
+			cancel()
+			return nil
+		}
+		initSeq, initRollbackSeq, initOK := p.app.ProfileSwitchToken()
+		if initOK && initSeq == reqSwitchSeq && watchSameScope() && p.app.CheckProfileStable(reqSwitchSeq, initRollbackSeq) {
+			updateOverviewForWatch(wseq, func(st *localOverviewState) {
+				if !watchSameScope() || !p.app.CheckProfileStable(reqSwitchSeq, initRollbackSeq) {
+					return
+				}
+				st.loading = true
+				st.err = ""
+				st.resync = false
+			})
+		}
 		go func() {
 			svc := llamacppv1connect.NewLocalModelsServiceClient(cli.Conn())
-			fallbackOnce := func() {
+			bumpOvSeqIfStable := func(stable func() bool) bool {
+				busyMuRef.Current.Lock()
+				defer busyMuRef.Current.Unlock()
+				if !stable() {
+					return false
+				}
+				ovSeqRef.Current.Add(1)
+				return true
+			}
+			markWatchResync := func() {
+				if !watchSameScope() {
+					return
+				}
+				updateOverviewForWatch(wseq, func(st *localOverviewState) {
+					if !watchSameScope() {
+						return
+					}
+					st.loading = false
+					st.resync = true
+				})
+			}
+			fallbackOnce := func() bool {
+				fbSeq, fbRollbackSeq, fbOK := p.app.ProfileSwitchToken()
+				if !fbOK || fbSeq != reqSwitchSeq || !watchSameScope() {
+					return false
+				}
+				fbStable := func() bool {
+					return watchSameScope() && p.app.CheckProfileStable(reqSwitchSeq, fbRollbackSeq)
+				}
+				if !fbStable() {
+					return false
+				}
 				ovCtx, ovCancel := context.WithTimeout(streamCtx, 20*time.Second)
 				defer ovCancel()
 				res, oerr := svc.Overview(ovCtx, &llamacppv1.OverviewRequest{})
-				if watchSeqRef.Current.Load() != wseq || streamCtx.Err() != nil {
-					return
+				if !bumpOvSeqIfStable(fbStable) {
+					markWatchResync()
+					return false
 				}
-				ovSeqRef.Current.Add(1)
-				setOverviewLoading(false)
 				if oerr != nil {
-					setOverviewErr(state.ErrorMessage(oerr))
+					errMsg := cleanLocalGuidance(state.ErrorMessage(oerr))
+					if !fbStable() {
+						markWatchResync()
+						return false
+					}
+					updateOverviewForWatch(wseq, func(st *localOverviewState) {
+						if !fbStable() {
+							if watchSameScope() {
+								st.loading = false
+								st.resync = true
+							}
+							return
+						}
+						st.loading = false
+						st.err = errMsg
+						st.resync = false
+					})
+					return true
 				} else if res != nil {
-					setOverviewErr("")
-					setOverview(res)
+					if !fbStable() {
+						markWatchResync()
+						return false
+					}
+					updateOverviewForWatch(wseq, func(st *localOverviewState) {
+						if !fbStable() {
+							if watchSameScope() {
+								st.loading = false
+								st.resync = true
+							}
+							return
+						}
+						st.loading = false
+						st.err = ""
+						st.resp = res
+						st.resync = false
+					})
+					return true
+				} else {
+					if !fbStable() {
+						markWatchResync()
+						return false
+					}
+					updateOverviewForWatch(wseq, func(st *localOverviewState) {
+						if !fbStable() {
+							if watchSameScope() {
+								st.loading = false
+								st.resync = true
+							}
+							return
+						}
+						st.loading = false
+						st.resync = false
+					})
+					return true
 				}
 			}
 			waitBackoff := func(d time.Duration) bool {
@@ -3394,24 +9535,98 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				case <-streamCtx.Done():
 					return false
 				case <-t.C:
-					return watchSeqRef.Current.Load() == wseq
+					return watchSameScope()
 				}
+			}
+
+			recordOverviewErr := func(oerr error, stable func() bool) bool {
+				if !bumpOvSeqIfStable(stable) {
+					return false
+				}
+				errMsg := cleanLocalGuidance(state.ErrorMessage(oerr))
+				if !stable() {
+					return false
+				}
+				updateOverviewForWatch(wseq, func(st *localOverviewState) {
+					if !stable() {
+						if watchSameScope() {
+							st.loading = false
+							st.resync = true
+						}
+						return
+					}
+					st.loading = false
+					st.err = errMsg
+					st.resync = false
+				})
+				return true
 			}
 
 			backoff := time.Second
 			for {
-				if streamCtx.Err() != nil || watchSeqRef.Current.Load() != wseq {
+				if !watchSameScope() {
 					return
+				}
+				iterSeq, iterRollbackSeq, iterOK := p.app.ProfileSwitchToken()
+				if !iterOK || iterSeq != reqSwitchSeq {
+					if !waitBackoff(100 * time.Millisecond) {
+						return
+					}
+					continue
+				}
+				iterStable := func() bool {
+					return watchSameScope() && p.app.CheckProfileStable(reqSwitchSeq, iterRollbackSeq)
 				}
 				stream, err := svc.WatchOverview(streamCtx, &llamacppv1.OverviewRequest{})
 				if err != nil {
-					if streamCtx.Err() != nil || watchSeqRef.Current.Load() != wseq {
+					if !watchSameScope() {
+						return
+					}
+					if !iterStable() {
+						if !waitBackoff(100 * time.Millisecond) {
+							return
+						}
+						continue
+					}
+					if connect.CodeOf(err) == connect.CodeUnimplemented {
+						if !fallbackOnce() && watchSameScope() {
+							if !waitBackoff(100 * time.Millisecond) {
+								return
+							}
+							continue
+						}
+						return
+					}
+					if isPermanentLocalOverviewError(err) {
+						busyMuRef.Current.Lock()
+						stillCurrent := iterStable()
+						if stillCurrent {
+							overviewWatchStoppedRef.Current.Store(true)
+						}
+						busyMuRef.Current.Unlock()
+						if !stillCurrent {
+							if !watchSameScope() {
+								return
+							}
+							if !waitBackoff(100 * time.Millisecond) {
+								return
+							}
+							continue
+						}
+						if !recordOverviewErr(err, iterStable) && watchSameScope() {
+							busyMuRef.Current.Lock()
+							if watchSameScope() {
+								overviewWatchStoppedRef.Current.Store(false)
+							}
+							busyMuRef.Current.Unlock()
+							if !waitBackoff(100 * time.Millisecond) {
+								return
+							}
+							continue
+						}
 						return
 					}
 					fallbackOnce()
-					if connect.CodeOf(err) == connect.CodeUnimplemented {
-						return
-					}
 					if !waitBackoff(backoff) {
 						return
 					}
@@ -3420,6 +9635,7 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				}
 
 				gotMsg := false
+				retrySoon := false
 				rerr := func() error {
 					defer func() { _ = stream.Close() }()
 					for {
@@ -3427,24 +9643,95 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						if recvErr != nil {
 							return recvErr
 						}
-						if watchSeqRef.Current.Load() != wseq {
+						if !watchSameScope() {
 							return context.Canceled
 						}
+						if !bumpOvSeqIfStable(iterStable) {
+							if !watchSameScope() {
+								return context.Canceled
+							}
+							retrySoon = true
+							return nil
+						}
+						nextMsg := msg
+						if !iterStable() {
+							if !watchSameScope() {
+								return context.Canceled
+							}
+							retrySoon = true
+							return nil
+						}
 						gotMsg = true
-						ovSeqRef.Current.Add(1)
-						setOverviewLoading(false)
-						setOverviewErr("")
-						if msg != nil {
-							setOverview(msg)
+						updateOverviewForWatch(wseq, func(st *localOverviewState) {
+							if !iterStable() {
+								if watchSameScope() {
+									st.loading = false
+									st.resync = true
+								}
+								return
+							}
+							st.loading = false
+							st.err = ""
+							if nextMsg != nil {
+								st.resp = nextMsg
+							}
+							st.resync = false
+						})
+						if !iterStable() {
+							if !watchSameScope() {
+								return context.Canceled
+							}
+							retrySoon = true
+							return nil
 						}
 					}
 				}()
 
-				if streamCtx.Err() != nil || watchSeqRef.Current.Load() != wseq {
+				if !watchSameScope() {
 					return
 				}
+				if retrySoon || !iterStable() {
+					if !waitBackoff(100 * time.Millisecond) {
+						return
+					}
+					continue
+				}
 				if connect.CodeOf(rerr) == connect.CodeUnimplemented {
-					fallbackOnce()
+					if !fallbackOnce() && watchSameScope() {
+						if !waitBackoff(100 * time.Millisecond) {
+							return
+						}
+						continue
+					}
+					return
+				}
+				if isPermanentLocalOverviewError(rerr) {
+					busyMuRef.Current.Lock()
+					stillCurrent := iterStable()
+					if stillCurrent {
+						overviewWatchStoppedRef.Current.Store(true)
+					}
+					busyMuRef.Current.Unlock()
+					if !stillCurrent {
+						if !watchSameScope() {
+							return
+						}
+						if !waitBackoff(100 * time.Millisecond) {
+							return
+						}
+						continue
+					}
+					if !recordOverviewErr(rerr, iterStable) && watchSameScope() {
+						busyMuRef.Current.Lock()
+						if watchSameScope() {
+							overviewWatchStoppedRef.Current.Store(false)
+						}
+						busyMuRef.Current.Unlock()
+						if !waitBackoff(100 * time.Millisecond) {
+							return
+						}
+						continue
+					}
 					return
 				}
 				if rerr != nil {
@@ -3460,105 +9747,293 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			}
 		}()
 
-		loadServers()
-		p.app.EnsureLocalCatalog(p.profile, false)
-
 		return func() {
 			cancel()
+			busyMuRef.Current.Lock()
 			watchSeqRef.Current.CompareAndSwap(wseq, wseq+1)
 			ovSeqRef.Current.Add(1)
-			srvSeqRef.Current.Add(1)
-			addSrvSeqRef.Current.Add(1)
-			hfSeqRef.Current.Add(1)
+			busyMuRef.Current.Unlock()
 		}
-	}, p.linkRev, p.profile)
+	}, p.linkRev, p.profile, link.ProfileSwitchSeq, watchRetryTick)
 
-	runLocalAction := func(actionKey, title string, fn func(context.Context, llamacppv1connect.LocalModelsServiceClient) (string, error)) {
-		cli := p.app.Client()
-		if cli == nil || !tryAcquireBusy(actionKey) {
+	runLocalAction := func(actionKey, title string, fn func(context.Context, llamacppv1connect.LocalModelsServiceClient) (string, error), opts ...localActionOpts) {
+		var resyncServers, resyncCatalog bool
+		for _, opt := range opts {
+			if opt.resyncServers {
+				resyncServers = true
+			}
+			if opt.resyncCatalog {
+				resyncCatalog = true
+			}
+		}
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
 			return
 		}
-		setActionBusy(actionKey, true)
+		cli := p.app.Client()
+		if cli == nil {
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", "Local Models", "Not connected to server.")
+			}
+			return
+		}
+		tok, ok := tryAcquireBusy(actionKey)
+		if !ok {
+			return
+		}
+		gen := tok.gen
+		actionSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				localGenRef.Current.Load() == gen &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		actionStillCurrent := func() bool {
+			return actionSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		actionStable := func() bool {
+			return actionSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		if !actionStable() {
+			releaseActionBusy(actionKey, tok)
+			return
+		}
+		setActionBusy(actionKey, tok)
 		go func() {
-			defer func() {
-				if mountedRef.Current.Load() {
-					setActionBusy(actionKey, false)
-				} else {
-					busyMuRef.Current.Lock()
-					delete(busyRef.Current, actionKey)
-					busyMuRef.Current.Unlock()
-				}
-			}()
+			defer releaseActionBusy(actionKey, tok)
+			if !actionStable() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
 			defer cancel()
 			svc := llamacppv1connect.NewLocalModelsServiceClient(cli.Conn())
-			said, err := fn(ctx, svc)
-			if err != nil {
-				p.app.Notify("error", title, state.ErrorMessage(err))
+			if !actionStable() {
 				return
 			}
-			if msg := state.CleanText(said); msg != "" {
-				p.app.Notify("success", title, msg)
+			said, err := fn(ctx, svc)
+			if err != nil {
+				if actionStable() {
+					p.app.Notify("error", title, cleanLocalGuidance(state.ErrorMessage(err)))
+				}
+				return
 			}
-			if mountedRef.Current.Load() {
-				loadOverviewOnce()
+			markLocalResync := func() {
+				if !actionSameScope() {
+					return
+				}
+				markOverviewResync(gen, reqProfile, reqSwitchSeq)
+				if resyncServers {
+					markServersResync(gen, reqProfile, reqSwitchSeq)
+				}
+				if resyncCatalog {
+					markCatalogResync(gen, reqProfile, reqSwitchSeq)
+				}
+			}
+			if !actionStillCurrent() {
+				markLocalResync()
+				return
+			}
+			loadOverviewOnceIfGen(gen)
+			for _, opt := range opts {
+				if opt.onSuccess != nil {
+					if !actionStillCurrent() {
+						markLocalResync()
+						return
+					}
+					opt.onSuccess(gen)
+				}
+			}
+			if !actionStable() {
+				return
+			}
+			if msg := cleanLocalGuidance(said); msg != "" {
+				p.app.Notify("success", title, msg)
 			}
 		}()
 	}
 
 	submitAddServer := func() {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
 		raw := strings.TrimSpace(addServerInput)
 		if raw == "" || addingServer {
 			return
 		}
 		cli := p.app.Client()
-		if cli == nil || !tryAcquireBusy("add-server") {
+		if cli == nil {
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", "Local Models", "Not connected to server.")
+			}
 			return
 		}
-		seq := addSrvSeqRef.Current.Add(1)
-		setAddingServer(true)
+		gen := localGenRef.Current.Load()
+		seq, ok := addSrvGateRef.Current.tryStart()
+		if !ok {
+			return
+		}
+		addSrvSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				localGenRef.Current.Load() == gen &&
+				addSrvGateRef.Current.isCurrent(seq) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		addSrvStillCurrent := func() bool {
+			return addSrvSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		addSrvStable := func() bool {
+			return addSrvSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		if !addSrvStable() {
+			addSrvGateRef.Current.finish(seq)
+			return
+		}
+		updateAddSrvIfCurrent := func(fn func(*localAddServerState)) {
+			if !addSrvStable() {
+				return
+			}
+			updateAddSrvState(func(prev localAddServerState) localAddServerState {
+				if !addSrvStable() {
+					return prev
+				}
+				next := prev
+				fn(&next)
+				return next
+			})
+		}
+		updateAddSrvIfCurrent(func(st *localAddServerState) {
+			st.adding = true
+		})
+		finishAddState := func(clearInput bool) {
+			if !addSrvSameScope() {
+				return
+			}
+			updateAddSrvState(func(prev localAddServerState) localAddServerState {
+				if !addSrvSameScope() {
+					return prev
+				}
+				prev.adding = false
+				if clearInput && strings.TrimSpace(prev.input) == raw {
+					prev.input = ""
+				}
+				return prev
+			})
+		}
 		go func() {
+			committed := false
 			defer func() {
-				busyMuRef.Current.Lock()
-				delete(busyRef.Current, "add-server")
-				busyMuRef.Current.Unlock()
-				if mountedRef.Current.Load() {
-					setAddingServer(false)
+				if !committed && addSrvGateRef.Current.finish(seq) && addSrvSameScope() {
+					updateAddSrvState(func(prev localAddServerState) localAddServerState {
+						if !addSrvSameScope() {
+							return prev
+						}
+						prev.adding = false
+						return prev
+					})
 				}
 			}()
+			if !addSrvStable() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 20*time.Second)
 			defer cancel()
 			if port, ok := parseLocalServerPort(raw); ok {
 				svc := llamacppv1connect.NewLocalModelsServiceClient(cli.Conn())
+				if !addSrvStable() {
+					return
+				}
 				res, err := svc.AddServer(ctx, &llamacppv1.AddServerRequest{Port: port})
-				if !mountedRef.Current.Load() || addSrvSeqRef.Current.Load() != seq {
-					return
-				}
 				if err != nil {
-					p.app.Notify("error", "Add server", state.ErrorMessage(err))
+					if !addSrvStable() || !addSrvGateRef.Current.finish(seq) {
+						return
+					}
+					committed = true
+					finishAddState(false)
+					if !addSrvStable() {
+						return
+					}
+					p.app.Notify("error", "Add server", cleanLocalGuidance(state.ErrorMessage(err)))
 					return
 				}
-				setAddServerInput("")
-				p.app.Notify("success", "Add server", cmp.Or(state.CleanText(res.GetSaid()), fmt.Sprintf("Added local server on port %d.", port)))
-				loadServers()
+				if !addSrvSameScope() || !addSrvGateRef.Current.finish(seq) {
+					if !addSrvStillCurrent() {
+						markServersResync(gen, reqProfile, reqSwitchSeq)
+					}
+					return
+				}
+				committed = true
+				finishAddState(true)
+				if !addSrvStillCurrent() {
+					markServersResync(gen, reqProfile, reqSwitchSeq)
+					return
+				}
+				if addSrvStable() {
+					p.app.Notify("success", "Add server", cmp.Or(cleanLocalGuidance(res.GetSaid()), fmt.Sprintf("Added local server on port %d.", port)))
+				}
+				if !addSrvStillCurrent() {
+					markServersResync(gen, reqProfile, reqSwitchSeq)
+					return
+				}
+				loadServersIfGen(gen)
 				return
 			}
 			provSvc := providerv1connect.NewProviderServiceClient(cli.Conn())
+			if !addSrvStable() {
+				return
+			}
 			res, err := provSvc.Add(ctx, &providerv1.AddRequest{Spec: "llamacpp", BaseUrl: raw})
-			if !mountedRef.Current.Load() || addSrvSeqRef.Current.Load() != seq {
-				return
-			}
 			if err != nil {
-				p.app.Notify("error", "Add server", state.ErrorMessage(err))
+				if !addSrvStable() || !addSrvGateRef.Current.finish(seq) {
+					return
+				}
+				committed = true
+				finishAddState(false)
+				if !addSrvStable() {
+					return
+				}
+				p.app.Notify("error", "Add server", cleanLocalGuidance(state.ErrorMessage(err)))
 				return
 			}
-			setAddServerInput("")
+			if !addSrvSameScope() || !addSrvGateRef.Current.finish(seq) {
+				if !addSrvStillCurrent() {
+					markServersResync(gen, reqProfile, reqSwitchSeq)
+				}
+				return
+			}
+			committed = true
+			finishAddState(true)
 			addedName := raw
 			if res != nil && res.GetProvider() != nil {
 				addedName = cmp.Or(state.CleanText(res.GetProvider().GetDisplayName()), res.GetProvider().GetName(), raw)
 			}
-			p.app.Notify("success", "Add server", fmt.Sprintf("Added %s (%s). Custom remote URLs are managed in Cloud & Accounts.", addedName, raw))
-			loadServers()
+			if !addSrvStillCurrent() {
+				markServersResync(gen, reqProfile, reqSwitchSeq)
+				return
+			}
+			if addSrvStable() {
+				p.app.Notify("success", "Add server", fmt.Sprintf("Added %s (%s). Custom remote URLs are managed in Providers.", addedName, raw))
+			}
+			if !addSrvStillCurrent() {
+				markServersResync(gen, reqProfile, reqSwitchSeq)
+				return
+			}
+			loadServersIfGen(gen)
 		}()
 	}
 
@@ -3567,50 +10042,228 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		if q == "" {
 			return
 		}
-		cli := p.app.Client()
-		if cli == nil {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!ok || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
 			return
 		}
+		cli := p.app.Client()
 		seq := hfSeqRef.Current.Add(1)
-		setHfSearching(true)
-		setHfErr("")
+		hfSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				hfSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		hfStillCurrent := func() bool {
+			return hfSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		clearHFSearching := func() {
+			if !hfSameScope() {
+				return
+			}
+			updateHFIfCurrent(seq, func(st *localHFState) {
+				if !hfSameScope() {
+					return
+				}
+				st.searching = false
+			})
+		}
+		if cli == nil {
+			cancelHFSearch()
+			if !hfStillCurrent() {
+				clearHFSearching()
+				return
+			}
+			updateHFIfCurrent(seq, func(st *localHFState) {
+				if !hfStillCurrent() {
+					if hfSameScope() {
+						st.searching = false
+					}
+					return
+				}
+				st.searching = false
+			})
+			p.app.Notify("error", "Local Models", "Not connected to server.")
+			return
+		}
+		if !hfStillCurrent() {
+			cancelHFSearch()
+			clearHFSearching()
+			return
+		}
+		ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
+		cancelFn := cancel
+		if prev := hfCancelRef.Current.Swap(&cancelFn); prev != nil && *prev != nil {
+			(*prev)()
+		}
+		if !hfStillCurrent() {
+			hfCancelRef.Current.CompareAndSwap(&cancelFn, nil)
+			cancel()
+			clearHFSearching()
+			return
+		}
+		updateHFIfCurrent(seq, func(st *localHFState) {
+			if !hfStillCurrent() {
+				if hfSameScope() {
+					st.searching = false
+				}
+				return
+			}
+			st.searching = true
+			st.err = ""
+		})
 		go func() {
+			committed := false
 			defer func() {
-				if hfSeqRef.Current.Load() == seq {
-					setHfSearching(false)
+				hfCancelRef.Current.CompareAndSwap(&cancelFn, nil)
+				cancel()
+				if !committed && hfSameScope() {
+					updateHFIfCurrent(seq, func(st *localHFState) {
+						if !hfSameScope() {
+							return
+						}
+						st.searching = false
+					})
 				}
 			}()
-			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
-			defer cancel()
+			if !hfStillCurrent() {
+				return
+			}
 			svc := llamacppv1connect.NewLocalModelsServiceClient(cli.Conn())
 			res, err := svc.Search(ctx, &llamacppv1.SearchRequest{Words: q})
-			if hfSeqRef.Current.Load() != seq {
+			if !hfStillCurrent() {
 				return
 			}
 			if err != nil {
-				setHfErr(state.ErrorMessage(err))
+				if errors.Is(ctx.Err(), context.Canceled) {
+					return
+				}
+				errMsg := cleanLocalGuidance(state.ErrorMessage(err))
+				if !hfStillCurrent() {
+					return
+				}
+				committed = true
+				updateHFIfCurrent(seq, func(st *localHFState) {
+					if !hfStillCurrent() {
+						if hfSameScope() {
+							st.searching = false
+						}
+						return
+					}
+					st.searching = false
+					st.err = errMsg
+				})
 				return
 			}
-			setHfSearchedQuery(q)
+			var repos []*llamacppv1.Repo
 			if res != nil {
-				setHfRepos(res.GetRepos())
-			} else {
-				setHfRepos(nil)
+				repos = res.GetRepos()
 			}
+			if !hfStillCurrent() {
+				return
+			}
+			committed = true
+			updateHFIfCurrent(seq, func(st *localHFState) {
+				if !hfStillCurrent() {
+					if hfSameScope() {
+						st.searching = false
+					}
+					return
+				}
+				st.searching = false
+				st.searchedQuery = q
+				st.repos = repos
+			})
 		}()
 	}
 
-	refreshCatalogFromHF := func() {
+	refreshCatalogFromHF := func(fromRetry bool, source string) {
+		if !p.app.CheckProfileSeq(link.ProfileSwitchSeq) || p.app.Link.Get().ProfileSwitchSeq != link.ProfileSwitchSeq {
+			return
+		}
+		if p.app.Client() != nil && (len(catalog) == 0 || (fromRetry && catalogErr != "")) {
+			target := "lm-cat-filter"
+			if len(catalog) == 0 {
+				target = "lm-cat-loading-search"
+			}
+			pendingFocusRef.Current.Set(target, source, "lm-tab-cat")
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("lm-tab-cat")
+			}
+		}
 		p.app.EnsureLocalCatalog(p.profile, true)
 	}
 
 	reloadAll := func() {
 		loadOverviewOnce()
 		loadServers()
+		if !p.app.CheckProfileSeq(link.ProfileSwitchSeq) || p.app.Link.Get().ProfileSwitchSeq != link.ProfileSwitchSeq {
+			return
+		}
 		p.app.EnsureLocalCatalog(p.profile, false)
+	}
+	explicitReloadAll := func() {
+		if p.app.Client() == nil {
+			p.app.Notify("error", "Local Models", "Not connected to server.")
+			return
+		}
+		if overviewWatchStoppedRef.Current.Load() {
+			if !p.app.CheckProfileSeq(link.ProfileSwitchSeq) || p.app.Link.Get().ProfileSwitchSeq != link.ProfileSwitchSeq {
+				return
+			}
+			bumpWatchRetryTick(func(v uint64) uint64 { return v + 1 })
+			loadServers()
+			if !p.app.CheckProfileSeq(link.ProfileSwitchSeq) || p.app.Link.Get().ProfileSwitchSeq != link.ProfileSwitchSeq {
+				return
+			}
+			p.app.EnsureLocalCatalog(p.profile, false)
+			return
+		}
+		reloadAll()
+	}
+	explicitScanServers := func() {
+		if p.app.Client() == nil {
+			p.app.Notify("error", "Local Models", "Not connected to server.")
+			return
+		}
+		loadServers()
+	}
+	explicitRetryOverview := func() {
+		if p.app.Client() == nil {
+			p.app.Notify("error", "Local Models", "Not connected to server.")
+			return
+		}
+		if overviewWatchStoppedRef.Current.Load() {
+			bumpWatchRetryTick(func(v uint64) uint64 { return v + 1 })
+			return
+		}
+		loadOverviewOnce()
 	}
 
 	downloaded := overview.GetModels()
+	deletingMid := deletingMidRef.Current.Load()
+	deletingMidPresent := false
+	if deletingMid != "" {
+		for _, dm := range downloaded {
+			if dm.GetId() == deletingMid {
+				deletingMidPresent = true
+				break
+			}
+		}
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if deletingMid != "" && !deletingMidPresent {
+			deletingMidRef.Current.ClearIf(deletingMid)
+		}
+		return nil
+	}, deletingMid, deletingMidPresent)
 	jobs := overview.GetJobs()
 	loadedByID := make(map[string]*llamacppv1.Loaded, len(overview.GetLoaded()))
 	for _, ld := range overview.GetLoaded() {
@@ -3619,53 +10272,95 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 	}
 
-	winW := win.W
-	if winW <= 0 {
-		winW = 180
+	layoutMode := "narrow"
+	if sideBySide {
+		layoutMode = "wide"
 	}
-	winH := win.H
-	if winH <= 0 {
-		winH = 28
+	prevLayoutModeRef := m.UseRef(c, layoutMode)
+	prevLayoutEmbeddedRef := m.UseRef(c, p.embedded)
+	wideLeftCap := sideBySide && effW >= 140
+	leftPaneCapW := min(54, max(40, effW/3))
+	availH := max(6, winH-6)
+	leftPaneW := max(24, effW*2/5-1)
+	if wideLeftCap {
+		leftPaneW = leftPaneCapW
+	} else if !sideBySide {
+		leftPaneW = effW
 	}
-	sideBySide := winW >= provSplitBreakpoint
-	availH := max(6, winH-8)
-	leftPaneW := max(24, winW*2/5-1)
+	leftBorderW := 0
+	if sideBySide {
+		leftBorderW = 2 // 1 col for BorderRight + 1 col scrollbar clearance before the divider.
+	}
+	leftTextW := max(16, leftPaneW-leftBorderW-L.PaneX*2)
+	rightPaneW := max(24, effW-leftPaneW)
 	if !sideBySide {
-		leftPaneW = winW
+		rightPaneW = effW
 	}
-	leftTextW := max(16, leftPaneW-L.PaneX*2)
-	rightPaneW := max(24, winW-leftPaneW-1)
-	if !sideBySide {
-		rightPaneW = winW
-	}
-	rightTextW := max(16, rightPaneW-L.PaneX*2)
+	rightFormW := min(rightPaneW, L.MaxFormW)
+	rightTextW := max(16, rightFormW-L.PaneX*2)
 	paneTopPad := L.PaneY
 	if L.PaneX >= 2 {
 		paneTopPad = max(1, L.PaneY)
 	}
 
-	// Build left column: hairline-separated Engine, Jobs, and Servers editorial sections.
-	var leftNodes []m.Node
-	estLeftH := paneTopPad + max(1, L.PaneY)
-	if overviewLoading && overview == nil {
-		leftNodes = append(leftNodes, m.Spinner(m.SpinnerProps{Label: "Checking llama.cpp status…", Role: m.RolePrimary}))
-		estLeftH++
-	}
-	if overviewErr != "" {
-		leftNodes = append(leftNodes, m.HStack(
-			m.Text(overviewErr, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-			uiBtn("lm-retry-ov", "Retry", m.ButtonFlat, m.RolePrimary, false, loadOverviewOnce),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-		estLeftH += estimateWrappedLines(leftTextW, overviewErr)
+	serverPaneFocusID := func() string {
+		if overview != nil && !engineBusy {
+			return "lm-engine-action"
+		}
+		return "lm-add-server-input"
 	}
 
-	// Managed engine & server editorial section.
+	// Build left column: hairline-separated Engine, Jobs, and Servers editorial sections.
+	var leftNodes []m.Node
+	focusedRetryBackendPresent := false
+	focusedJobTogglePresent := false
+	focusedDiscoveredSrvPort := addDiscoveredSrvFocusedRef.Current.Load()
+	focusedDiscoveredSrvPresent := false
+	estLeftH := paneTopPad + max(1, L.PaneY)
+	if connecting && overview == nil {
+		leftNodes = append(leftNodes, keyedNode("lm-status-spin", m.Spinner(m.SpinnerProps{Label: "Connecting to server…", Role: m.RolePrimary})))
+		estLeftH++
+	} else if !offline && overviewLoading && overview == nil {
+		leftNodes = append(leftNodes, keyedNode("lm-status-spin", m.Spinner(m.SpinnerProps{Label: "Checking llama.cpp status…", Role: m.RolePrimary})))
+		estLeftH++
+	}
+	retryOvVisible := overviewErr != "" && !((offline || connecting) && overview == nil)
+	if retryOvVisible {
+		leftNodes = append(leftNodes, m.HStack(
+			m.Text(overviewErr, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+			m.Box(m.Props{
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { retryOvFocusedRef.Current = true },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					retryOvFocusedRef.Current = false
+				},
+			}, uiBtn("lm-retry-ov", "Retry", m.ButtonFlat, m.RolePrimary, false, func() {
+				if p.app.Client() != nil && appHandle.SetFocus != nil {
+					retryOvFocusedRef.Current = false
+					appHandle.SetFocus(serverPaneFocusID())
+				}
+				explicitRetryOverview()
+			})),
+		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("lm-ov-err"))
+		estLeftH += max(1, estimateWrappedLines(max(16, leftTextW-m.StringWidth("Retry")-4-L.GapInline), overviewErr))
+	}
+
+	// Managed engine and server editorial section.
 	{
 		srv := overview.GetServer()
 		engName := state.CleanText(overview.GetEngine())
 		engVer := state.CleanText(overview.GetEngineVersion())
 		var srvStatus m.Node
 		switch {
+		case overview == nil && connecting:
+			srvStatus = statusDotTrunc(th, "◦", "Connecting", th.FGSecondary, th.FGSecondary, m.Color{})
+		case overview == nil && offline:
+			srvStatus = statusDotTrunc(th, "◦", "Disconnected", th.FGSecondary, th.FGSecondary, m.Color{})
+		case overview == nil && overviewErr != "" && !overviewLoading:
+			srvStatus = statusDotTrunc(th, "!", "Unavailable", th.Error, th.Error, m.Color{})
 		case overview == nil:
 			srvStatus = statusDotTrunc(th, "◦", "Connecting", th.FGSecondary, th.FGSecondary, m.Color{})
 		case srv != nil && srv.GetRunning():
@@ -3698,19 +10393,23 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 
 		secRows := []m.Node{
-			microLabel(th, "Engine"),
-			m.HStack(hdrItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter).Clip()),
+			m.HStack(hdrItems...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter).Clip()).Key("lm-eng-hdr"),
 		}
-		engSecH := 2
+		engSecH := 3
+		if overview == nil && offline {
+			offMsg := "Not connected to server."
+			secRows = append(secRows, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("lm-eng-offline"))
+			engSecH += estimateWrappedLines(leftTextW, offMsg)
+		}
 		if hw := localHardwareLine(overview); hw != "" {
-			secRows = append(secRows, m.Text(hw, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+			secRows = append(secRows, m.Text(hw, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("lm-eng-hw"))
 			engSecH += estimateWrappedLines(leftTextW, hw)
 		}
 		if prim := state.CleanText(overview.GetPrimary()); prim != "" {
 			secRows = append(secRows, m.HStack(
 				m.Text("Default:", m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
-				statusTag(th, prim, th.Success),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+				m.Text(prim, m.NewStyle().FGColor(th.Success).Bold().Grow(1).MinW(0).NoWrapText().Truncate()),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter).Clip()).Key("lm-eng-default"))
 			engSecH++
 		}
 		if len(overview.GetLoaded()) > 0 {
@@ -3725,18 +10424,19 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				loadedLabels = append(loadedLabels, lbl)
 			}
 			loadedLine := "Loaded: " + strings.Join(loadedLabels, ", ")
-			secRows = append(secRows, m.Text(loadedLine, m.NewStyle().FGColor(th.Primary).WrapMode(m.WrapWord)))
+			secRows = append(secRows, m.Text(loadedLine, m.NewStyle().FGColor(th.Primary).WrapMode(m.WrapWord)).Key("lm-eng-loaded"))
 			engSecH += estimateWrappedLines(leftTextW, loadedLine)
 		}
-		if unready := state.CleanText(overview.GetUnready()); unready != "" {
-			secRows = append(secRows, m.Text(unready, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
+		if unready := cleanLocalGuidance(overview.GetUnready()); unready != "" {
+			secRows = append(secRows, m.Text(unready, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)).Key("lm-eng-unready"))
 			engSecH += estimateWrappedLines(leftTextW, unready)
 		}
 
 		var srvBtns []m.Node
 		if overview != nil {
+			var engineActionBtn m.Node
 			if engName == "" {
-				srvBtns = append(srvBtns, uiBtnLoading("lm-install", "Install Engine", m.ButtonSolid, m.RolePrimary, engineBusy, isBusy("install"), func() {
+				engineActionBtn = uiBtnLoading("lm-engine-action", "Install Engine", m.ButtonSolid, m.RolePrimary, engineBusy, engineBusy, func() {
 					runLocalAction("install", "Install engine", func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 						res, err := svc.Install(ctx, &llamacppv1.InstallRequest{})
 						if err != nil {
@@ -3744,9 +10444,9 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						}
 						return cmp.Or(res.GetJob().GetTitle(), "Started llama.cpp engine install."), nil
 					})
-				}))
+				})
 			} else if srv != nil && srv.GetRunning() {
-				srvBtns = append(srvBtns, uiBtnLoading("lm-stop", "Stop Server", m.ButtonFlat, m.RoleDanger, engineBusy, isBusy("stop"), func() {
+				engineActionBtn = uiBtnLoading("lm-engine-action", "Stop Server", m.ButtonFlat, m.RoleDanger, engineBusy, engineBusy, func() {
 					runLocalAction("stop", "Stop server", func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 						res, err := svc.Stop(ctx, &llamacppv1.StopRequest{})
 						if err != nil {
@@ -3754,9 +10454,9 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						}
 						return cmp.Or(res.GetSaid(), "Stopped local llama.cpp server."), nil
 					})
-				}))
+				})
 			} else {
-				srvBtns = append(srvBtns, uiBtnLoading("lm-start", "Start Server", m.ButtonSolid, m.RolePrimary, engineBusy, isBusy("start"), func() {
+				engineActionBtn = uiBtnLoading("lm-engine-action", "Start Server", m.ButtonSolid, m.RolePrimary, engineBusy, engineBusy, func() {
 					runLocalAction("start", "Start server", func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 						res, err := svc.Start(ctx, &llamacppv1.StartRequest{})
 						if err != nil {
@@ -3764,14 +10464,51 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						}
 						return cmp.Or(res.GetJob().GetTitle(), "Starting local llama.cpp server."), nil
 					})
-				}))
+				})
 			}
+			srvBtns = append(srvBtns, m.Box(m.Props{
+				Key:            "lm-eng-btn-action",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { engineActionFocusedRef.Current = true },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					engineActionFocusedRef.Current = false
+				},
+			}, engineActionBtn))
+			usedRetryKeys := make(map[string]int)
 			for _, rung := range overview.GetLadder() {
 				if rung.GetFailed() != "" {
 					backend := rung.GetBackend()
 					label := cmp.Or(state.CleanText(rung.GetTitle()), backend)
 					retryKey := "retry-" + backend
-					srvBtns = append(srvBtns, uiBtnLoading("lm-retry-"+backend, "Retry "+label, m.ButtonText, m.RoleWarning, isBusy(retryKey), isBusy(retryKey), func() {
+					if focusedRetryBackendRef.Current == backend {
+						focusedRetryBackendPresent = true
+					}
+					retryBtnBase := "lm-eng-btn-retry-" + backend
+					retryBtnKey := retryBtnBase
+					if n := usedRetryKeys[retryBtnBase]; n > 0 {
+						retryBtnKey = fmt.Sprintf("%s-%d", retryBtnBase, n)
+					}
+					usedRetryKeys[retryBtnBase]++
+					srvBtns = append(srvBtns, m.Box(m.Props{
+						Key:            retryBtnKey,
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedRetryBackendRef.Current = backend },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedRetryBackendRef.Current == backend {
+								focusedRetryBackendRef.Current = ""
+							}
+						},
+					}, uiBtnLoading("lm-retry-"+backend, "Retry "+label, m.ButtonText, m.RoleWarning, isBusy(retryKey), isBusy(retryKey), func() {
+						focusedRetryBackendRef.Current = ""
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus(serverPaneFocusID())
+						}
 						runLocalAction(retryKey, "Retry "+label, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Retry(ctx, &llamacppv1.RetryRequest{Backend: backend})
 							if err != nil {
@@ -3779,34 +10516,46 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetSaid(), "Cleared engine startup failure."), nil
 						})
-					}))
+					})))
 				}
 			}
 		}
 		if len(srvBtns) > 0 {
-			secRows = append(secRows, m.HStack(srvBtns...).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0).GapXY(L.GapInline, 0).WrapItems().Align(m.AlignCenter)))
+			secRows = append(secRows, m.Box(
+				m.Props{Key: "lm-eng-actions", Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
+				wrapActionRow(L, srvBtns...),
+			))
 			engSecH += 2
 		}
-		leftNodes = append(leftNodes, m.VStack(secRows...).Gap(0).Style(m.NewStyle().WPct(100)))
+		leftNodes = append(leftNodes, keyedNode("lm-sec-engine", editorialSection(L,
+			microLabel(th, "Engine"),
+			m.VStack(secRows...).Gap(0).Style(m.NewStyle().WPct(100)),
+		)))
 		estLeftH += engSecH
 	}
 
 	// Background jobs (downloads, installs, loads, checksums) shown newest first.
 	if len(jobs) > 0 {
-		leftNodes = append(leftNodes, m.Divider())
+		leftNodes = append(leftNodes, m.Divider().Key("lm-div-jobs"))
 		estLeftH++
 		jobItems := make([]m.Node, 0, len(jobs)*2)
+		usedJobKeys := make(map[string]int, len(jobs))
 		estLeftH++
 		for i := len(jobs) - 1; i >= 0; i-- {
 			jb := jobs[i]
 			jid := jb.GetId()
+			jobKey := jid
+			if n := usedJobKeys[jid]; n > 0 {
+				jobKey = fmt.Sprintf("%s-%d", jid, n)
+			}
+			usedJobKeys[jid]++
 			jTitle := cmp.Or(state.CleanText(jb.GetTitle()), state.CleanText(jb.GetModel()), jb.GetKind())
 			jState := jb.GetState()
 			jRows := []m.Node{
 				m.HStack(
 					m.Text(jTitle, m.NewStyle().FGColor(th.FGHighlight).Bold().Grow(1).MinW(0).Truncate()),
 					statusTag(th, localJobStateLabel(jState), localJobStateColor(th, jState)),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("lm-job-hdr"),
 			}
 			jobH := 1
 			if (jState == "running" || jState == "paused") && jb.GetTotal() > 0 {
@@ -3821,7 +10570,7 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					ShowPercent: true,
 					Role:        progRole,
 					Style:       m.NewStyle().WPct(100),
-				}))
+				}).Key("lm-job-prog"))
 				var stats []string
 				phase := state.CleanText(jb.GetPhase())
 				if phase != "" {
@@ -3839,44 +10588,81 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						}
 					}
 				default:
-					if detail := state.CleanText(jb.GetDetail()); detail != "" && detail != phase {
+					if detail := cleanLocalGuidance(jb.GetDetail()); detail != "" && detail != phase {
 						stats = append(stats, detail)
 					}
 				}
 				if len(stats) > 0 {
-					jRows = append(jRows, m.Text(strings.Join(stats, " · "), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()))
+					jRows = append(jRows, m.Text(strings.Join(stats, " · "), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()).Key("lm-job-stats"))
 					jobH += 2
 				} else {
 					jobH++
 				}
 			} else if jState == "running" && jb.GetTotal() == 0 {
-				spinLabel := cmp.Or(state.CleanText(jb.GetDetail()), state.CleanText(jb.GetPhase()), "Working…")
-				jRows = append(jRows, m.Spinner(m.SpinnerProps{Label: spinLabel, Role: m.RolePrimary}))
+				spinLabel := cmp.Or(cleanLocalGuidance(jb.GetDetail()), state.CleanText(jb.GetPhase()), "Working…")
+				jRows = append(jRows, m.Box(m.Props{
+					Key:   "lm-job-spin",
+					Style: m.NewStyle().WPct(100).H(1).Fixed().Row().Align(m.AlignCenter).GapAll(1).Clip(),
+				},
+					m.Spinner(m.SpinnerProps{Role: m.RolePrimary, Style: m.NewStyle().Fixed()}),
+					m.Text(spinLabel, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).NoWrapText().Truncate()),
+				))
 				jobH++
-			} else if detail := cmp.Or(state.CleanText(jb.GetError()), state.CleanText(jb.GetDetail()), state.CleanText(jb.GetPhase())); detail != "" {
+			} else if detail := cmp.Or(cleanLocalGuidance(jb.GetError()), cleanLocalGuidance(jb.GetDetail()), state.CleanText(jb.GetPhase())); detail != "" {
 				fg := th.FGSecondary
 				if jState == "failed" {
 					fg = th.Error
 				}
-				jRows = append(jRows, m.Text(detail, m.NewStyle().FGColor(fg).WrapMode(m.WrapWord)))
+				jRows = append(jRows, m.Text(detail, m.NewStyle().FGColor(fg).WrapMode(m.WrapWord)).Key("lm-job-detail"))
 				jobH += estimateWrappedLines(leftTextW, detail)
 			}
 			var jBtns []m.Node
+			jobToggleBusy := isBusy("pause-"+jid) || isBusy("resume-"+jid)
+			jobToggleID := "lm-job-toggle-" + jid
 			if jState == "running" && jb.GetPausable() {
 				pauseKey := "pause-" + jid
-				jBtns = append(jBtns, uiBtnLoading("lm-pause-"+jid, "Pause", m.ButtonText, m.RoleWarning, isBusy(pauseKey), isBusy(pauseKey), func() {
+				if focusedJobToggleRef.Current == jobToggleID {
+					focusedJobTogglePresent = true
+				}
+				jBtns = append(jBtns, m.Box(m.Props{
+					Key:            "lm-job-btn-toggle",
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { focusedJobToggleRef.Current = jobToggleID },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						if focusedJobToggleRef.Current == jobToggleID {
+							focusedJobToggleRef.Current = ""
+						}
+					},
+				}, uiBtnLoading(jobToggleID, "Pause", m.ButtonText, m.RoleWarning, jobToggleBusy, jobToggleBusy, func() {
 					runLocalAction(pauseKey, "Pause job", func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 						res, err := svc.Pause(ctx, &llamacppv1.PauseRequest{Id: jid})
 						if err != nil {
 							return "", err
 						}
-						return cmp.Or(res.GetSaid(), "Job paused."), nil
+						return cmp.Or(cleanLocalGuidance(res.GetSaid()), "Job paused."), nil
 					})
-				}))
-			}
-			if jb.GetResumable() {
+				})))
+			} else if jb.GetResumable() {
 				resumeKey := "resume-" + jid
-				jBtns = append(jBtns, uiBtnLoading("lm-resume-"+jid, "Resume", m.ButtonSolid, m.RolePrimary, isBusy(resumeKey), isBusy(resumeKey), func() {
+				if focusedJobToggleRef.Current == jobToggleID {
+					focusedJobTogglePresent = true
+				}
+				jBtns = append(jBtns, m.Box(m.Props{
+					Key:            "lm-job-btn-toggle",
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { focusedJobToggleRef.Current = jobToggleID },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						if focusedJobToggleRef.Current == jobToggleID {
+							focusedJobToggleRef.Current = ""
+						}
+					},
+				}, uiBtnLoading(jobToggleID, "Resume", m.ButtonSolid, m.RolePrimary, jobToggleBusy, jobToggleBusy, func() {
 					runLocalAction(resumeKey, "Resume job", func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 						res, err := svc.Resume(ctx, &llamacppv1.ResumeRequest{Id: jid})
 						if err != nil {
@@ -3884,57 +10670,75 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						}
 						return cmp.Or(res.GetJob().GetTitle(), "Resumed job."), nil
 					})
-				}))
+				})))
 			}
 			if len(jBtns) > 0 {
-				jRows = append(jRows, m.HStack(jBtns...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter)))
+				jRows = append(jRows, m.HStack(jBtns...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter)).Key("lm-job-actions"))
 				jobH++
 			}
 			if len(jobItems) > 0 {
-				jobItems = append(jobItems, m.Divider())
+				jobItems = append(jobItems, m.Divider().Key("lm-job-div-"+jobKey))
 				estLeftH++
 			}
 			estLeftH += jobH
-			jobItems = append(jobItems, m.VStack(jRows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("lm-job-"+jid))
+			jobItems = append(jobItems, m.VStack(jRows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("lm-job-"+jobKey))
 		}
-		leftNodes = append(leftNodes, m.VStack(
+		leftNodes = append(leftNodes, keyedNode("lm-sec-jobs", editorialSection(L,
 			microLabel(th, fmt.Sprintf("Jobs (%d)", len(jobs))),
 			m.VStack(jobItems...).Gap(0).Style(m.NewStyle().WPct(100)),
-		).Gap(0).Style(m.NewStyle().WPct(100)))
+		)))
+		estLeftH++
 	}
 
-	// Discovered local servers & borderless inline Add Server row.
+	// Discovered local servers and borderless inline Add Server row.
 	{
-		leftNodes = append(leftNodes, m.Divider())
+		leftNodes = append(leftNodes, m.Divider().Key("lm-div-servers"))
 		estLeftH++
-		var scanAction m.Node
-		if serversLoading {
-			scanAction = m.Spinner(m.SpinnerProps{Label: "Scanning…"})
-		} else {
-			scanAction = flushTextBtn("lm-scan-servers", "Scan", th.FGSecondary, loadServers)
-		}
+		scanAction := uiBtnLoading("lm-scan-servers", "Scan", m.ButtonText, m.RoleDefault, serversLoading, serversLoading, explicitScanServers)
 		totalServers := len(servers) + len(customServers)
 		srvHeading := "Servers"
 		if totalServers > 0 {
 			srvHeading = fmt.Sprintf("Servers (%d)", totalServers)
 		}
-		srvSection := []m.Node{
-			m.HStack(
-				microLabel(th, srvHeading),
-				scanAction,
-			).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
-		}
-		estLeftH++
+		srvHeaderRow := m.HStack(
+			microLabel(th, srvHeading),
+			scanAction,
+		).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter))
+		var srvSection []m.Node
+		estLeftH += 2
 
 		if serversErr != "" {
-			srvSection = append(srvSection, m.Text(serversErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			errSt := m.NewStyle().WPct(100)
+			if totalServers > 0 {
+				errSt = errSt.PadTRBL(0, 0, 1, 0)
+				estLeftH++
+			}
+			srvSection = append(srvSection, m.Box(m.Props{Key: "lm-srv-err", Style: errSt},
+				m.Text(serversErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)),
+			))
 			estLeftH += estimateWrappedLines(leftTextW, serversErr)
-		} else if totalServers == 0 && !serversLoading {
-			srvSection = append(srvSection, m.Text("None detected", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
-			estLeftH++
+		}
+		if totalServers == 0 && !serversLoading && serversErr == "" {
+			srvEmptyMsg := "None detected"
+			if connecting {
+				srvEmptyMsg = "Connecting…"
+			} else if offline {
+				srvEmptyMsg = "Not connected to server."
+			}
+			srvSection = append(srvSection, keyedNode("lm-srv-body", m.Text(srvEmptyMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))))
+			estLeftH += estimateWrappedLines(leftTextW, srvEmptyMsg)
 		} else if totalServers > 0 {
 			srvRows := make([]m.Node, 0, totalServers*2)
-			for idx, sv := range servers {
+			usedSrvKeys := make(map[string]int, totalServers)
+			uniqueSrvKey := func(base string) string {
+				n := usedSrvKeys[base]
+				usedSrvKeys[base] = n + 1
+				if n == 0 {
+					return base
+				}
+				return fmt.Sprintf("%s-%d", base, n)
+			}
+			for _, sv := range servers {
 				srv := sv
 				port := srv.GetPort()
 				addr := cmp.Or(state.CleanText(srv.GetAddress()), fmt.Sprintf("http://127.0.0.1:%d", port))
@@ -3948,23 +10752,53 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				if srv.GetProvider() != "" {
 					rightAct = statusTag(th, "Added", th.Success)
 				} else {
+					if focusedDiscoveredSrvPort != 0 && focusedDiscoveredSrvPort == port {
+						focusedDiscoveredSrvPresent = true
+					}
 					addKey := fmt.Sprintf("addsrv-%d", port)
-					rightAct = uiBtnLoading(fmt.Sprintf("lm-add-srv-%d", port), "Add", m.ButtonFlat, m.RolePrimary, isBusy(addKey), isBusy(addKey), func() {
+					rightAct = m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { addDiscoveredSrvFocusedRef.Current.Store(port) },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							addDiscoveredSrvFocusedRef.Current.CompareAndSwap(port, 0)
+						},
+					}, uiBtnLoading(fmt.Sprintf("lm-add-srv-%d", port), "Add", m.ButtonFlat, m.RolePrimary, isBusy(addKey), isBusy(addKey), func() {
+						reqProfile := p.profile
+						reqSwitchSeq := link.ProfileSwitchSeq
 						runLocalAction(addKey, "Add local server", func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.AddServer(ctx, &llamacppv1.AddServerRequest{Port: port})
 							if err != nil {
 								return "", err
 							}
-							loadServers()
 							return cmp.Or(res.GetSaid(), fmt.Sprintf("Added server on port %d.", port)), nil
+						}, localActionOpts{
+							resyncServers: true,
+							onSuccess: func(gen uint64) {
+								if !mountedRef.Current.Load() ||
+									localGenRef.Current.Load() != gen ||
+									curProfileRef.Current.Load() != reqProfile ||
+									curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+									p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+									return
+								}
+								if !p.app.CheckProfileSeq(reqSwitchSeq) {
+									markServersResync(gen, reqProfile, reqSwitchSeq)
+									return
+								}
+								loadServersIfGen(gen)
+							},
 						})
-					})
+					}))
 				}
+				rowKey := uniqueSrvKey("lm-srv-port-" + strconv.Itoa(int(port)))
 				if len(srvRows) > 0 {
-					srvRows = append(srvRows, m.Divider())
+					srvRows = append(srvRows, m.Divider().Key("lm-srv-div-"+rowKey))
 					estLeftH++
 				}
-				srvRows = append(srvRows, m.Box(m.Props{Key: fmt.Sprintf("lm-srv-%d-%d", idx, port), Style: m.NewStyle().WPct(100)},
+				srvRows = append(srvRows, m.Box(m.Props{Key: rowKey, Style: m.NewStyle().WPct(100)},
 					m.HStack(
 						m.VStack(
 							m.Text(addr, m.NewStyle().FGColor(th.FGHighlight).Bold().MinW(0).Truncate()),
@@ -3975,21 +10809,22 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				))
 				estLeftH += 2
 			}
-			for idx, cpr := range customServers {
+			for _, cpr := range customServers {
 				title := cmp.Or(state.CleanText(cpr.GetDisplayName()), cpr.GetName())
 				addr := strings.TrimSpace(cpr.GetBaseUrl())
-				meta := addr + " · Cloud & Accounts"
+				meta := addr + " · Providers"
 				tagLabel, tagColor := "Added", th.Success
 				if cpr.GetDisabled() {
 					tagLabel, tagColor = "Disabled", th.FGSecondary
 				} else if !cpr.GetReady() {
 					tagLabel, tagColor = "Needs setup", th.Warning
 				}
+				rowKey := uniqueSrvKey("lm-custom-srv-" + cpr.GetName())
 				if len(srvRows) > 0 {
-					srvRows = append(srvRows, m.Divider())
+					srvRows = append(srvRows, m.Divider().Key("lm-srv-div-"+rowKey))
 					estLeftH++
 				}
-				srvRows = append(srvRows, m.Box(m.Props{Key: fmt.Sprintf("lm-custom-srv-%d-%s", idx, cpr.GetName()), Style: m.NewStyle().WPct(100)},
+				srvRows = append(srvRows, m.Box(m.Props{Key: rowKey, Style: m.NewStyle().WPct(100)},
 					m.HStack(
 						m.VStack(
 							m.Text(title, m.NewStyle().FGColor(th.FGHighlight).Bold().MinW(0).Truncate()),
@@ -4000,22 +10835,30 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				))
 				estLeftH += 2
 			}
-			srvSection = append(srvSection, m.VStack(srvRows...).Gap(0).Style(m.NewStyle().WPct(100)))
+			srvSection = append(srvSection, m.VStack(srvRows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("lm-srv-body"))
 		}
 		addSrvRow := m.Box(
-			m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
+			m.Props{Key: "lm-srv-add", Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
 			m.HStack(
 				m.Box(m.Props{
 					Style: m.NewStyle().Grow(1).MinW(0),
-					OnFocusCapture: func(*m.FocusEvent) {
+					OnFocusCapture: func(ev *m.FocusEvent) {
+						clearUnrelatedPendingFocus(ev)
 						addSrvFocusedRef.Current = true
+						setAddSrvFocused(true)
 						initFocusStageRef.Current = 2
 					},
-					OnBlurCapture: func(*m.FocusEvent) { addSrvFocusedRef.Current = false },
+					OnBlurCapture: func(*m.FocusEvent) {
+						setAddSrvFocused(false)
+						if anyUIModalOpen() {
+							return
+						}
+						addSrvFocusedRef.Current = false
+					},
 				}, m.Input(m.InputProps{
 					ID:          "lm-add-server-input",
 					Value:       &addServerInput,
-					Placeholder: "Port (8080) or remote URL",
+					Placeholder: "Port (8080) or remote URL…",
 					Rounded:     m.RadiusNone,
 					OnChange:    setAddServerInput,
 					OnSubmit: func(string) {
@@ -4023,14 +10866,52 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							submitAddServer()
 						}
 					},
+					OnKeyDown: func(ev *m.KeyEvent) {
+						if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+							ev.StopPropagation()
+							ev.PreventDefault()
+							if addServerInput != "" {
+								setAddServerInput("")
+								return
+							}
+							if !sideBySide {
+								addSrvFocusedRef.Current = false
+								if openNarrowModelsRef.Current != nil {
+									openNarrowModelsRef.Current()
+								}
+								return
+							}
+							if appHandle.SetFocus != nil {
+								if overview != nil && !engineBusy {
+									appHandle.SetFocus("lm-engine-action")
+								} else {
+									appHandle.SetFocus("lm-scan-servers")
+								}
+							}
+						}
+					},
 					Style: formInputStyle(th).WPct(100),
 				})),
-				uiBtnLoading("lm-add-server-btn", "Add", m.ButtonFlat, m.RolePrimary, strings.TrimSpace(addServerInput) == "" || addingServer, addingServer, submitAddServer),
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { addSrvBtnFocusedRef.Current.Store(true) },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						addSrvBtnFocusedRef.Current.Store(false)
+					},
+				}, uiBtnLoading("lm-add-server-btn", "Add", m.ButtonFlat, m.RolePrimary, strings.TrimSpace(addServerInput) == "" || addingServer, addingServer, func() {
+					submitAddServer()
+				})),
 			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
 		)
 		srvSection = append(srvSection, addSrvRow)
 		estLeftH += 2
-		leftNodes = append(leftNodes, m.VStack(srvSection...).Gap(0).Style(m.NewStyle().WPct(100)))
+		leftNodes = append(leftNodes, keyedNode("lm-sec-servers", editorialSection(L,
+			srvHeaderRow,
+			m.VStack(srvSection...).Gap(0).Style(m.NewStyle().WPct(100)),
+		)))
 	}
 	estLeftH += max(0, len(leftNodes)-1) * L.GapBlock
 	leftScrolls := estLeftH > availH
@@ -4044,38 +10925,162 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			effRightTab = "catalog"
 		}
 	}
+	prevRightTabRef := m.UseRef(c, effRightTab)
+	modelsVisible := sideBySide || narrowPane != "server"
+	serverVisible := sideBySide || narrowPane == "server"
+	showDlFilter := len(downloaded) > 0 || dlFilter != ""
+	showCatFilter := len(catalog) > 0 || catFilter != ""
+
+	// Reset input and action focus refs when pane switches, tab changes, or empty lists unmount controls.
+	m.UseEffect(c, func() m.Cleanup {
+		if anyModalOpen || anyUIModalOpen() {
+			return nil
+		}
+		if !serverVisible {
+			addSrvFocusedRef.Current = false
+			setAddSrvFocused(false)
+			addSrvBtnFocusedRef.Current.Store(false)
+			addDiscoveredSrvFocusedRef.Current.Store(0)
+			focusedRetryBackendRef.Current = ""
+			focusedJobToggleRef.Current = ""
+			engineActionFocusedRef.Current = false
+			retryOvFocusedRef.Current = false
+		}
+		if !modelsVisible {
+			syncCatFocusedRef.Current = false
+		}
+		if sideBySide || narrowPane == "server" {
+			narrowModelsRefreshFocusedRef.Current = false
+		}
+		if !(modelsVisible && effRightTab == "downloaded") {
+			focusedDlUseRef.Current = ""
+			focusedDlChooseRef.Current = ""
+			focusedDlLoadRef.Current = ""
+			focusedDlCheckRef.Current = ""
+			focusedDlClearRef.Current = ""
+			focusedDlDelRef.Current.Store("")
+		}
+		if !(modelsVisible && effRightTab == "downloaded" && len(downloaded) == 0) {
+			emptyDlActionFocusedRef.Current = false
+			emptyInstallFocusedRef.Current = false
+		}
+		if !(modelsVisible && effRightTab == "downloaded" && showDlFilter) {
+			dlFilterFocusedRef.Current = false
+			setDlFilterFocused(false)
+		}
+		if !(modelsVisible && effRightTab == "catalog") {
+			focusedCatUseRef.Current = ""
+			focusedCatActRef.Current = ""
+			focusedCatClearRef.Current = ""
+			catRetryFocusedRef.Current = false
+			catSyncEmptyFocusedRef.Current = false
+		}
+		if !(modelsVisible && effRightTab == "catalog" && showCatFilter) {
+			catFilterFocusedRef.Current = false
+			setCatFilterFocused(false)
+		}
+		if !(modelsVisible && effRightTab == "search") {
+			hfQueryFocusedRef.Current = false
+			setHfQueryFocused(false)
+			hfSearchBtnFocusedRef.Current.Store(false)
+			hfClearFocusedRef.Current.Store(false)
+			focusedHFBtnRef.Current.Store("")
+		}
+		return nil
+	}, anyModalOpen, sideBySide, narrowPane, effRightTab, showDlFilter, showCatFilter, len(downloaded) == 0)
+
+	onSubContextRef := m.UseRef(c, p.onSubContext)
+	onSubContextRef.Current = p.onSubContext
+	localSubCtx := "local:dl"
+	switch {
+	case (modelsVisible && effRightTab == "downloaded" && showDlFilter && dlFilterFocused) ||
+		(modelsVisible && effRightTab == "catalog" && showCatFilter && catFilterFocused) ||
+		(serverVisible && addSrvFocused):
+		localSubCtx = "local:filter"
+	case !sideBySide && narrowPane == "server":
+		localSubCtx = "local:server"
+	case effRightTab == "search" && hfQueryFocused && strings.TrimSpace(hfQuery) != "":
+		localSubCtx = "local:hf:input"
+	case effRightTab == "search" && hfQueryFocused:
+		localSubCtx = "local:hf:focused"
+	case effRightTab == "search" || (len(catalog) == 0 && catFilter == "" && len(downloaded) == 0 && dlFilter == ""):
+		localSubCtx = "local:hf"
+	case effRightTab == "catalog":
+		localSubCtx = "local:cat"
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if onSubContextRef.Current != nil {
+			onSubContextRef.Current(localSubCtx)
+		}
+		return nil
+	}, localSubCtx, p.onSubContext != nil)
 
 	catalogTabLabel := fmt.Sprintf("Catalog (%d)", len(catalog))
-	if catalogLoading && len(catalog) == 0 {
+	if (catalogLoading || connecting) && len(catalog) == 0 {
 		catalogTabLabel = "Catalog"
 	}
 	rightTabs := m.HStack(
-		flushTabBtn("lm-tab-dl", fmt.Sprintf("Downloaded (%d)", len(downloaded)), effRightTab == "downloaded", false, func() { setRightTab("downloaded") }),
-		flushTabBtn("lm-tab-cat", catalogTabLabel, effRightTab == "catalog", false, func() { setRightTab("catalog") }),
-		flushTabBtn("lm-tab-hf", "Hugging Face", effRightTab == "search", false, func() { setRightTab("search") }),
+		flushTabBtn("lm-tab-dl", fmt.Sprintf("Downloaded (%d)", len(downloaded)), effRightTab == "downloaded", false, func() {
+			markPaneFocus()
+			initFocusStageRef.Current = 2
+			pendingFocusRef.Current.Clear()
+			setRightTab("downloaded")
+		}),
+		flushTabBtn("lm-tab-cat", catalogTabLabel, effRightTab == "catalog", false, func() {
+			markPaneFocus()
+			initFocusStageRef.Current = 2
+			pendingFocusRef.Current.Clear()
+			setRightTab("catalog")
+		}),
+		flushTabBtn("lm-tab-hf", "Hugging Face", effRightTab == "search", false, func() {
+			markPaneFocus()
+			initFocusStageRef.Current = 2
+			pendingFocusRef.Current.Clear()
+			setRightTab("search")
+		}),
 	).Gap(L.GapCol).Style(m.NewStyle().Align(m.AlignCenter).MinW(0).Clip())
 
+	syncCatVisible := modelsVisible && effRightTab == "catalog" && (len(catalog) > 0 || (!catalogLoading && !connecting))
 	var rightHeaderAction m.Node
-	if effRightTab == "catalog" {
-		if catalogLoading && len(catalog) > 0 {
-			rightHeaderAction = m.Text("Syncing…", m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Fixed())
-		} else if !catalogLoading {
-			syncLabel := "Sync Catalog"
-			if rightPaneW < 72 {
-				syncLabel = "Sync"
-			}
-			rightHeaderAction = refreshBtn("lm-sync-cat", syncLabel, refreshCatalogFromHF)
+	if syncCatVisible {
+		syncLabel := "Sync Catalog"
+		if rightPaneW < 72 {
+			syncLabel = "Sync"
 		}
+		rightHeaderAction = m.Box(m.Props{
+			Style:          m.NewStyle().Fixed(),
+			OnFocusCapture: func(*m.FocusEvent) { syncCatFocusedRef.Current = true },
+			OnBlurCapture: func(*m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				syncCatFocusedRef.Current = false
+			},
+		}, uiBtnLoading("lm-sync-cat", syncLabel, m.ButtonText, m.RoleDefault, catalogLoading, catalogLoading, func() {
+			if p.app.Client() != nil && len(catalog) == 0 {
+				syncCatFocusedRef.Current = false
+			}
+			refreshCatalogFromHF(false, "lm-sync-cat")
+		}))
 	}
 
 	// Route '/' to the inline filter on Downloaded or Catalog, jumping to Hugging Face search
-	// only when Catalog is empty/syncing and Downloaded is empty.
+	// only when Catalog is empty/syncing and Downloaded is empty, and step back from narrow Server on Esc.
 	m.UseKey(c, func(ev *m.KeyEvent) {
-		if anyUIModalOpen() {
+		if anyModalOpen || anyUIModalOpen() || ev.DefaultPrevented() || ev.PropagationStopped() {
 			return
 		}
+		syncTopBarFocus(false)
 		initFocusStageRef.Current = 2
 		if confirmDel != nil || addSrvFocusedRef.Current || dlFilterFocusedRef.Current || catFilterFocusedRef.Current || hfQueryFocusedRef.Current {
+			return
+		}
+		if paneFocusedRef.Current.Load() && !sideBySide && narrowPane == "server" && ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+			ev.StopPropagation()
+			ev.PreventDefault()
+			if openNarrowModelsRef.Current != nil {
+				openNarrowModelsRef.Current()
+			}
 			return
 		}
 		if ev.Matches("/") && appHandle.SetFocus != nil {
@@ -4083,23 +11088,33 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			ev.PreventDefault()
 			focusModelsTarget := func(targetID string) {
 				if !sideBySide && narrowPane != "models" {
-					pendingFocusIDRef.Current = targetID
+					pendingFocusRef.Current.Set(targetID, "", "lm-pane-models")
+					appHandle.SetFocus("lm-pane-models")
 					setNarrowPane("models")
 					return
 				}
 				appHandle.SetFocus(targetID)
+			}
+			parkModelsTabID := func(tabID string) string {
+				if !sideBySide {
+					return "lm-pane-models"
+				}
+				return tabID
 			}
 			switch effRightTab {
 			case "downloaded":
 				if len(downloaded) > 0 || dlFilter != "" {
 					focusModelsTarget("lm-dl-filter")
 				} else if len(catalog) > 0 || catFilter != "" {
-					pendingFocusIDRef.Current = "lm-cat-filter"
+					parkID := parkModelsTabID("lm-tab-cat")
+					pendingFocusRef.Current.Set("lm-cat-filter", "", parkID)
+					appHandle.SetFocus(parkID)
 					setRightTab("catalog")
 					if !sideBySide {
 						setNarrowPane("models")
 					}
 				} else {
+					appHandle.SetFocus(parkModelsTabID("lm-tab-hf"))
 					pendingSearchFocusRef.Current = true
 					setRightTab("search")
 					if !sideBySide {
@@ -4110,12 +11125,15 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				if len(catalog) > 0 || catFilter != "" {
 					focusModelsTarget("lm-cat-filter")
 				} else if len(downloaded) > 0 || dlFilter != "" {
-					pendingFocusIDRef.Current = "lm-dl-filter"
+					parkID := parkModelsTabID("lm-tab-dl")
+					pendingFocusRef.Current.Set("lm-dl-filter", "", parkID)
+					appHandle.SetFocus(parkID)
 					setRightTab("downloaded")
 					if !sideBySide {
 						setNarrowPane("models")
 					}
 				} else {
+					appHandle.SetFocus(parkModelsTabID("lm-tab-hf"))
 					pendingSearchFocusRef.Current = true
 					setRightTab("search")
 					if !sideBySide {
@@ -4134,37 +11152,68 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	rightBotPad := max(1, L.PaneY)
 	estRightH := paneTopPad + rightBotPad
 	rightCardW := max(16, rightTextW-L.CardX*2-2)
-	estimateBtnRows := func(widths ...int) int {
+	estimateBtnRows := func(gapX, gapY int, widths ...int) int {
+		if len(widths) == 0 {
+			return 0
+		}
 		rows, lineW := 1, 0
 		for _, w := range widths {
-			if lineW > 0 && lineW+L.GapInline+w > rightCardW {
+			if lineW > 0 && lineW+gapX+w > rightCardW {
 				rows++
 				lineW = w
 			} else {
 				if lineW > 0 {
-					lineW += L.GapInline
+					lineW += gapX
 				}
 				lineW += w
 			}
 		}
-		return rows
+		return rows + max(0, rows-1)*gapY
 	}
 	primaryID := overview.GetPrimary()
 	firstDlFocusID := ""
 	firstCatUseID := ""
+	dlUseHandoffTarget := ""
+	dlChooseHandoffTarget := ""
+	dlLoadHandoffTarget := ""
+	focusedDlDel := focusedDlDelRef.Current.Load()
+	focusedDlDelPresent := false
+	focusedDlUsePresent := false
+	focusedDlChoosePresent := false
+	focusedDlLoadPresent := false
+	focusedDlCheckPresent := false
+	focusedDlClearPresent := false
+	focusedCatUsePresent := false
+	focusedCatActPresent := false
+	focusedCatClearPresent := false
+	catRetryPresent := false
+	catSyncEmptyPresent := false
+	catUseHandoffTarget := ""
+	catActHandoffTarget := ""
+	hfClearVisible := false
+	hfSearchBtnHardDisabled := strings.TrimSpace(hfQuery) == "" && !hfSearching
+	focusedHFBtn := focusedHFBtnRef.Current.Load()
+	focusedHFBtnPresent := false
 
 	switch effRightTab {
 	case "downloaded":
-		showDlFilter := len(downloaded) > 0 || dlFilter != ""
 		if showDlFilter {
 			dlControls := []m.Node{
 				m.Box(m.Props{
 					Style: m.NewStyle().Grow(1).MinW(0),
-					OnFocusCapture: func(*m.FocusEvent) {
+					OnFocusCapture: func(ev *m.FocusEvent) {
+						clearUnrelatedPendingFocus(ev)
 						dlFilterFocusedRef.Current = true
+						setDlFilterFocused(true)
 						initFocusStageRef.Current = 2
 					},
-					OnBlurCapture: func(*m.FocusEvent) { dlFilterFocusedRef.Current = false },
+					OnBlurCapture: func(*m.FocusEvent) {
+						setDlFilterFocused(false)
+						if anyUIModalOpen() {
+							return
+						}
+						dlFilterFocusedRef.Current = false
+					},
 				}, m.Input(m.InputProps{
 					ID:          "lm-dl-filter",
 					Value:       &dlFilter,
@@ -4181,11 +11230,17 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							ev.StopPropagation()
 							ev.PreventDefault()
 							if dlFilter != "" {
+								if len(downloaded) == 0 {
+									pendingFocusRef.Current.Set("lm-empty-browse", "lm-dl-filter", "lm-tab-dl")
+									if appHandle.SetFocus != nil {
+										appHandle.SetFocus("lm-tab-dl")
+									}
+								}
 								setDlFilter("")
 							} else if firstDlFocusID != "" && appHandle.SetFocus != nil {
 								appHandle.SetFocus(firstDlFocusID)
-							} else if appHandle.Blur != nil {
-								appHandle.Blur()
+							} else if appHandle.SetFocus != nil {
+								appHandle.SetFocus("lm-tab-dl")
 							}
 						}
 					},
@@ -4193,7 +11248,35 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				})),
 			}
 			if dlFilter != "" {
-				dlControls = append(dlControls, uiBtn("lm-dl-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() { setDlFilter("") }))
+				if focusedDlClearRef.Current == "lm-dl-clear" {
+					focusedDlClearPresent = true
+				}
+				dlControls = append(dlControls, m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { focusedDlClearRef.Current = "lm-dl-clear" },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						if focusedDlClearRef.Current == "lm-dl-clear" {
+							focusedDlClearRef.Current = ""
+						}
+					},
+				}, uiBtn("lm-dl-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
+					focusedDlClearRef.Current = ""
+					if len(downloaded) > 0 {
+						setDlFilter("")
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus("lm-dl-filter")
+						}
+					} else {
+						pendingFocusRef.Current.Set("lm-empty-browse", "lm-dl-clear", "lm-tab-dl")
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus("lm-tab-dl")
+						}
+						setDlFilter("")
+					}
+				})))
 			}
 			pinnedRightFilter = m.HStack(dlControls...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
 		}
@@ -4203,12 +11286,52 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				emptyHint = "Install the engine or pick a catalog model to begin."
 			}
 			ctaBtns := []m.Node{
-				uiBtn("lm-empty-browse", "Browse Catalog", m.ButtonSolid, m.RolePrimary, false, func() { setRightTab("catalog") }),
-				uiBtn("lm-empty-search", "Search Hugging Face →", m.ButtonFlat, m.RoleDefault, false, func() { setRightTab("search") }),
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { emptyDlActionFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						emptyDlActionFocusedRef.Current = false
+					},
+				}, uiBtn("lm-empty-browse", "Browse Catalog", m.ButtonSolid, m.RolePrimary, false, func() {
+					emptyDlActionFocusedRef.Current = false
+					pendingFocusRef.Current.Set("__lm-cat-auto__", "lm-empty-browse", "lm-tab-cat")
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus("lm-tab-cat")
+					}
+					setRightTab("catalog")
+				})),
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { emptyDlActionFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						emptyDlActionFocusedRef.Current = false
+					},
+				}, uiBtn("lm-empty-search", "Search Hugging Face →", m.ButtonFlat, m.RoleDefault, false, func() {
+					emptyDlActionFocusedRef.Current = false
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus("lm-tab-hf")
+					}
+					setRightTab("search")
+				})),
 			}
 			ctaWidths := []int{m.StringWidth("Browse Catalog") + 4, m.StringWidth("Search Hugging Face →") + 4}
 			if overview != nil && overview.GetEngine() == "" {
-				ctaBtns = append(ctaBtns, uiBtnLoading("lm-empty-install", "Install Engine", m.ButtonText, m.RolePrimary, engineBusy, isBusy("install"), func() {
+				ctaBtns = append(ctaBtns, m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { emptyInstallFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						emptyInstallFocusedRef.Current = false
+					},
+				}, uiBtnLoading("lm-empty-install", "Install Engine", m.ButtonText, m.RolePrimary, engineBusy, isBusy("install"), func() {
 					runLocalAction("install", "Install engine", func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 						res, err := svc.Install(ctx, &llamacppv1.InstallRequest{})
 						if err != nil {
@@ -4216,7 +11339,7 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						}
 						return cmp.Or(res.GetJob().GetTitle(), "Started llama.cpp engine install."), nil
 					})
-				}))
+				})))
 				instW := m.StringWidth("Install Engine")
 				if isBusy("install") {
 					instW += 2
@@ -4226,9 +11349,9 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			rightNodes = append(rightNodes, m.VStack(
 				m.Text("No downloaded models", m.NewStyle().FGColor(th.FGHighlightStrong).Bold()),
 				m.Text(emptyHint, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-				m.HStack(ctaBtns...).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0).GapXY(L.GapInline, 0).WrapItems().Align(m.AlignCenter)),
+				m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)}, wrapActionRow(L, ctaBtns...)),
 			).Gap(0).Style(m.NewStyle().WPct(100)))
-			estRightH += 2 + estimateWrappedLines(rightTextW, emptyHint) + estimateBtnRows(ctaWidths...)
+			estRightH += 2 + estimateWrappedLines(rightTextW, emptyHint) + estimateBtnRows(L.GapInline, L.GapWrapY, ctaWidths...)
 		} else {
 			dq := strings.ToLower(strings.TrimSpace(dlFilter))
 			dlCards := make([]m.Node, 0, len(downloaded))
@@ -4242,14 +11365,38 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 						continue
 					}
 				}
+				if focusedDlDel == mid {
+					focusedDlDelPresent = true
+				}
+				if focusedDlUseRef.Current == mid {
+					focusedDlUsePresent = true
+				}
+				if focusedDlChooseRef.Current == mid {
+					focusedDlChoosePresent = true
+				}
+				if focusedDlLoadRef.Current == mid {
+					focusedDlLoadPresent = true
+				}
+				if focusedDlCheckRef.Current == mid {
+					focusedDlCheckPresent = true
+				}
+				useKey := "use-" + mid
 				isPrimary := primaryID != "" && primaryID == mid
 				ld := loadedByID[mid]
-				useDisabled := (isPrimary && ld != nil) || isBusy("use-"+mid)
+				useHardDisabled := isPrimary && ld != nil && !isBusy(useKey)
+				useDisabled := (isPrimary && ld != nil) || isBusy(useKey)
+				if modelsVisible && focusedDlUseRef.Current == mid && useHardDisabled {
+					if ld != nil {
+						dlUseHandoffTarget = "lm-load-toggle-" + mid
+					} else {
+						dlUseHandoffTarget = "lm-check-" + mid
+					}
+				}
 				if firstDlFocusID == "" {
 					if !useDisabled {
 						firstDlFocusID = "lm-use-" + mid
 					} else if ld != nil {
-						firstDlFocusID = "lm-unload-" + mid
+						firstDlFocusID = "lm-load-toggle-" + mid
 					} else {
 						firstDlFocusID = "lm-check-" + mid
 					}
@@ -4293,20 +11440,19 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				}
 
 				cardRows := []m.Node{
-					m.HStack(hdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter).Clip()),
+					m.HStack(hdrParts...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter).Clip()).Key("lm-dl-hdr"),
 				}
 				cardH := 3
 				if len(metaParts) > 0 {
 					metaLine := strings.Join(metaParts, " · ")
-					cardRows = append(cardRows, m.Text(metaLine, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+					cardRows = append(cardRows, m.Text(metaLine, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("lm-dl-meta"))
 					cardH += estimateWrappedLines(rightCardW, metaLine)
 				}
-				if prob := state.CleanText(mdl.GetProblem()); prob != "" {
-					cardRows = append(cardRows, m.Text(prob, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+				if prob := cleanLocalGuidance(mdl.GetProblem()); prob != "" {
+					cardRows = append(cardRows, m.Text(prob, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)).Key("lm-dl-prob"))
 					cardH += estimateWrappedLines(rightCardW, prob)
 				}
 
-				useKey := "use-" + mid
 				chooseKey := "choose-" + mid
 				unloadKey := "unload-" + mid
 				loadKey := "load-" + mid
@@ -4325,8 +11471,24 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					useW += 2
 				}
 				actWidths := []int{useW, textBtnW("Set default", isBusy(chooseKey))}
+				chooseHardDisabled := isPrimary && !isBusy(chooseKey)
+				if modelsVisible && focusedDlChooseRef.Current == mid && chooseHardDisabled {
+					dlChooseHandoffTarget = "lm-check-" + mid
+				}
 				actBtns = append(actBtns,
-					uiBtnLoading("lm-use-"+mid, "Use", m.ButtonFlat, m.RolePrimary, useDisabled, isBusy(useKey), func() {
+					m.Box(m.Props{
+						Key:            "lm-dl-btn-use",
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedDlUseRef.Current = mid },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedDlUseRef.Current == mid {
+								focusedDlUseRef.Current = ""
+							}
+						},
+					}, uiBtnLoading("lm-use-"+mid, "Use", m.ButtonFlat, m.RolePrimary, useDisabled, isBusy(useKey), func() {
 						runLocalAction(useKey, title, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Use(ctx, &llamacppv1.ModelRequest{Model: mid})
 							if err != nil {
@@ -4334,8 +11496,20 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetJob().GetTitle(), "Preparing "+title+" as default model."), nil
 						})
-					}),
-					uiBtnLoading("lm-choose-"+mid, "Set default", m.ButtonText, m.RoleDefault, isPrimary || isBusy(chooseKey), isBusy(chooseKey), func() {
+					})),
+					m.Box(m.Props{
+						Key:            "lm-dl-btn-choose",
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedDlChooseRef.Current = mid },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedDlChooseRef.Current == mid {
+								focusedDlChooseRef.Current = ""
+							}
+						},
+					}, uiBtnLoading("lm-choose-"+mid, "Set default", m.ButtonText, m.RoleDefault, isPrimary || isBusy(chooseKey), isBusy(chooseKey), func() {
 						runLocalAction(chooseKey, title, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Choose(ctx, &llamacppv1.ModelRequest{Model: mid})
 							if err != nil {
@@ -4343,11 +11517,17 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetSaid(), "Set "+title+" as default."), nil
 						})
-					}),
+					})),
 				)
+				loadBusy := isBusy(loadKey) || isBusy(unloadKey)
+				loadHardDisabled := ld == nil && mdl.GetProblem() != "" && !loadBusy
+				if modelsVisible && focusedDlLoadRef.Current == mid && loadHardDisabled {
+					dlLoadHandoffTarget = "lm-check-" + mid
+				}
+				var loadToggleBtn m.Node
 				if ld != nil {
-					actWidths = append(actWidths, textBtnW("Unload", isBusy(unloadKey)))
-					actBtns = append(actBtns, uiBtnLoading("lm-unload-"+mid, "Unload", m.ButtonText, m.RoleWarning, isBusy(unloadKey), isBusy(unloadKey), func() {
+					actWidths = append(actWidths, textBtnW("Unload", loadBusy))
+					loadToggleBtn = uiBtnLoading("lm-load-toggle-"+mid, "Unload", m.ButtonText, m.RoleWarning, loadBusy, loadBusy, func() {
 						runLocalAction(unloadKey, title, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Unload(ctx, &llamacppv1.ModelRequest{Model: mid})
 							if err != nil {
@@ -4355,10 +11535,10 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetSaid(), "Unloaded "+title+"."), nil
 						})
-					}))
+					})
 				} else {
-					actWidths = append(actWidths, textBtnW("Load", isBusy(loadKey)))
-					actBtns = append(actBtns, uiBtnLoading("lm-load-"+mid, "Load", m.ButtonText, m.RoleDefault, mdl.GetProblem() != "" || isBusy(loadKey), isBusy(loadKey), func() {
+					actWidths = append(actWidths, textBtnW("Load", loadBusy))
+					loadToggleBtn = uiBtnLoading("lm-load-toggle-"+mid, "Load", m.ButtonText, m.RoleDefault, mdl.GetProblem() != "" || loadBusy, loadBusy, func() {
 						runLocalAction(loadKey, title, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Load(ctx, &llamacppv1.ModelRequest{Model: mid})
 							if err != nil {
@@ -4366,11 +11546,36 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetJob().GetTitle(), "Loading "+title+"."), nil
 						})
-					}))
+					})
 				}
+				actBtns = append(actBtns, m.Box(m.Props{
+					Key:            "lm-dl-btn-load",
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { focusedDlLoadRef.Current = mid },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						if focusedDlLoadRef.Current == mid {
+							focusedDlLoadRef.Current = ""
+						}
+					},
+				}, loadToggleBtn))
 				actWidths = append(actWidths, textBtnW("Verify", isBusy(checkKey)), textBtnW("Delete", isBusy(delKey)))
 				actBtns = append(actBtns,
-					uiBtnLoading("lm-check-"+mid, "Verify", m.ButtonText, m.RoleDefault, isBusy(checkKey), isBusy(checkKey), func() {
+					m.Box(m.Props{
+						Key:            "lm-dl-btn-check",
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedDlCheckRef.Current = mid },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedDlCheckRef.Current == mid {
+								focusedDlCheckRef.Current = ""
+							}
+						},
+					}, uiBtnLoading("lm-check-"+mid, "Verify", m.ButtonText, m.RoleDefault, isBusy(checkKey), isBusy(checkKey), func() {
 						runLocalAction(checkKey, title, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Check(ctx, &llamacppv1.ModelRequest{Model: mid})
 							if err != nil {
@@ -4378,28 +11583,119 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetJob().GetTitle(), "Verifying "+title+" checksums."), nil
 						})
-					}),
-					uiBtnLoading("lm-del-"+mid, "Delete", m.ButtonText, m.RoleDanger, isBusy(delKey), isBusy(delKey), func() {
+					})),
+					m.Box(m.Props{
+						Key:            "lm-dl-btn-del",
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedDlDelRef.Current.Store(mid) },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedDlDelRef.Current.ClearIf(mid) {
+								pendingFocusRef.Current.ClearIf("__lm-dl-after-del__")
+							}
+						},
+					}, uiBtnLoading("lm-del-"+mid, "Delete", m.ButtonText, m.RoleDanger, isBusy(delKey), isBusy(delKey), func() {
+						if anyModalOpen || anyUIModalOpen() {
+							return
+						}
 						setConfirmDel(&confirmAction{
 							Title:   "Delete local model",
 							Message: fmt.Sprintf("Unload and delete %s (%s) from disk?", title, localFormatBytes(mdl.GetSize())),
 							Confirm: "Delete files",
 							Role:    m.RoleDanger,
 							Run: func() {
+								reqProfile := p.profile
+								reqSwitchSeq := link.ProfileSwitchSeq
+								tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+								if !mountedRef.Current.Load() ||
+									curProfileRef.Current.Load() != reqProfile ||
+									curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+									!tokOK || tokSeq != reqSwitchSeq ||
+									p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+									return
+								}
+								if rightTab == "" {
+									setRightTab("downloaded")
+								}
 								runLocalAction(delKey, title, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 									res, err := svc.Delete(ctx, &llamacppv1.ModelRequest{Model: mid})
 									if err != nil {
 										return "", err
 									}
-									p.app.EnsureLocalCatalog(p.profile, false)
 									return cmp.Or(res.GetSaid(), "Deleted "+title+"."), nil
+								}, localActionOpts{
+									resyncCatalog: true,
+									onSuccess: func(gen uint64) {
+										delSameScope := func() bool {
+											return mountedRef.Current.Load() &&
+												localGenRef.Current.Load() == gen &&
+												curProfileRef.Current.Load() == reqProfile &&
+												curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+												p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+										}
+										delStillCurrent := func() bool {
+											return delSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+										}
+										delStable := func() bool {
+											return delSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+										}
+										if !delStillCurrent() {
+											if delSameScope() {
+												markCatalogResync(gen, reqProfile, reqSwitchSeq)
+											}
+											return
+										}
+										if delStable() && focusedDlDelRef.Current.Load() == mid {
+											deletingMidRef.Current.Store(mid)
+											pendingFocusRef.Current.Set("__lm-dl-after-del__", "lm-del-"+mid, "")
+											if !delStable() || focusedDlDelRef.Current.Load() != mid {
+												deletingMidRef.Current.ClearIf(mid)
+												pendingFocusRef.Current.ClearIf("__lm-dl-after-del__")
+												if !delStillCurrent() {
+													if delSameScope() {
+														markCatalogResync(gen, reqProfile, reqSwitchSeq)
+													}
+													return
+												}
+											} else {
+												bumpFocusTick(func(n uint64) uint64 {
+													if !delStable() {
+														deletingMidRef.Current.ClearIf(mid)
+														pendingFocusRef.Current.ClearIf("__lm-dl-after-del__")
+														return n
+													}
+													return n + 1
+												})
+											}
+										}
+										if !delStillCurrent() {
+											if delSameScope() {
+												markCatalogResync(gen, reqProfile, reqSwitchSeq)
+											}
+											return
+										}
+										nextReq := lmPendingCatalogRefresh{
+											seq:       pendingCatalogRefreshSeqRef.Current.Add(1),
+											gen:       gen,
+											profile:   reqProfile,
+											switchSeq: reqSwitchSeq,
+										}
+										updatePendingCatalogRefresh(func(prev lmPendingCatalogRefresh) lmPendingCatalogRefresh {
+											if !delSameScope() {
+												return prev
+											}
+											return nextReq
+										})
+									},
 								})
 							},
 						})
-					}),
+					})),
 				)
-				cardRows = append(cardRows, m.HStack(actBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapInline, 0).WrapItems().Align(m.AlignCenter)))
-				cardH += estimateBtnRows(actWidths...)
+				cardRows = append(cardRows, m.HStack(actBtns...).Gap(0).Style(m.NewStyle().GapXY(L.GapTextBtn, L.GapWrapY).WrapItems().Align(m.AlignCenter)).Key("lm-dl-actions"))
+				cardH += estimateBtnRows(L.GapTextBtn, L.GapWrapY, actWidths...)
 				estRightH += cardH
 				dlCards = append(dlCards, m.Box(m.Props{Key: "lm-dl-" + mid, Style: m.NewStyle().WPct(100)}, cardBox(L, th, true, cardRows...)))
 			}
@@ -4407,26 +11703,53 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				estRightH += max(0, len(dlCards)-1) * L.GapBlock
 				rightNodes = append(rightNodes, m.VStack(dlCards...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)))
 			} else {
+				if focusedDlClearRef.Current == "lm-dl-clear-empty" {
+					focusedDlClearPresent = true
+				}
 				msg := fmt.Sprintf("No downloaded models match %q.", strings.TrimSpace(dlFilter))
 				rightNodes = append(rightNodes, m.HStack(
 					m.Text(msg, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					uiBtn("lm-dl-clear-empty", "Clear", m.ButtonFlat, m.RoleDefault, false, func() { setDlFilter("") }),
+					m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedDlClearRef.Current = "lm-dl-clear-empty" },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedDlClearRef.Current == "lm-dl-clear-empty" {
+								focusedDlClearRef.Current = ""
+							}
+						},
+					}, uiBtn("lm-dl-clear-empty", "Clear", m.ButtonFlat, m.RoleDefault, false, func() {
+						focusedDlClearRef.Current = ""
+						setDlFilter("")
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus("lm-dl-filter")
+						}
+					})),
 				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-				estRightH += estimateWrappedLines(rightTextW, msg)
+				estRightH += max(1, estimateWrappedLines(max(16, rightTextW-m.StringWidth("Clear")-4-L.GapInline), msg))
 			}
 		}
 
 	case "catalog":
-		showFilter := len(catalog) > 0 || catFilter != ""
-		if showFilter {
+		if showCatFilter {
 			catControls := []m.Node{
 				m.Box(m.Props{
 					Style: m.NewStyle().Grow(1).MinW(0),
-					OnFocusCapture: func(*m.FocusEvent) {
+					OnFocusCapture: func(ev *m.FocusEvent) {
+						clearUnrelatedPendingFocus(ev)
 						catFilterFocusedRef.Current = true
+						setCatFilterFocused(true)
 						initFocusStageRef.Current = 2
 					},
-					OnBlurCapture: func(*m.FocusEvent) { catFilterFocusedRef.Current = false },
+					OnBlurCapture: func(*m.FocusEvent) {
+						setCatFilterFocused(false)
+						if anyUIModalOpen() {
+							return
+						}
+						catFilterFocusedRef.Current = false
+					},
 				}, m.Input(m.InputProps{
 					ID:          "lm-cat-filter",
 					Value:       &catFilter,
@@ -4443,11 +11766,17 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							ev.StopPropagation()
 							ev.PreventDefault()
 							if catFilter != "" {
+								if len(catalog) == 0 {
+									pendingFocusRef.Current.Set("lm-tab-cat", "lm-cat-filter", "lm-tab-cat")
+									if appHandle.SetFocus != nil {
+										appHandle.SetFocus("lm-tab-cat")
+									}
+								}
 								setCatFilter("")
 							} else if firstCatUseID != "" && appHandle.SetFocus != nil {
 								appHandle.SetFocus(firstCatUseID)
-							} else if appHandle.Blur != nil {
-								appHandle.Blur()
+							} else if appHandle.SetFocus != nil {
+								appHandle.SetFocus("lm-tab-cat")
 							}
 						}
 					},
@@ -4455,47 +11784,141 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				})),
 			}
 			if catFilter != "" {
-				catControls = append(catControls, uiBtn("lm-cat-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() { setCatFilter("") }))
+				if focusedCatClearRef.Current == "lm-cat-clear" {
+					focusedCatClearPresent = true
+				}
+				catControls = append(catControls, m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { focusedCatClearRef.Current = "lm-cat-clear" },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						if focusedCatClearRef.Current == "lm-cat-clear" {
+							focusedCatClearRef.Current = ""
+						}
+					},
+				}, uiBtn("lm-cat-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
+					focusedCatClearRef.Current = ""
+					if len(catalog) > 0 {
+						setCatFilter("")
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus("lm-cat-filter")
+						}
+					} else {
+						pendingFocusRef.Current.Set("lm-tab-cat", "lm-cat-clear", "lm-tab-cat")
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus("lm-tab-cat")
+						}
+						setCatFilter("")
+					}
+				})))
 			}
 			pinnedRightFilter = m.HStack(catControls...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
 		}
 		if overview != nil && len(downloaded) == 0 && len(catalog) > 0 {
 			intro := "No local models yet. Pick a model below."
-			rightNodes = append(rightNodes, m.Text(intro, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+			rightNodes = append(rightNodes, m.Text(intro, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("lm-cat-intro"))
 			estRightH += estimateWrappedLines(rightTextW, intro)
 		}
 
-		if catalogLoading && len(catalog) == 0 {
+		if connecting && len(catalog) == 0 {
+			rightNodes = append(rightNodes, m.Spinner(m.SpinnerProps{Label: "Connecting to server…", Role: m.RolePrimary}).Key("lm-cat-loading"))
+			estRightH++
+		} else if !offline && catalogLoading && len(catalog) == 0 {
 			syncNote := "First sync queries Hugging Face."
 			rightNodes = append(rightNodes, m.VStack(
 				m.Spinner(m.SpinnerProps{Label: "Syncing catalog…", Role: m.RolePrimary}),
 				m.Text(syncNote, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-				m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
+				m.Box(m.Props{
+					Style:          m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0),
+					OnFocusCapture: func(*m.FocusEvent) { catLoadingSearchFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						catLoadingSearchFocusedRef.Current = false
+					},
+				},
 					m.HStack(
-						uiBtn("lm-cat-loading-search", "Search Hugging Face →", m.ButtonFlat, m.RoleDefault, false, func() { setRightTab("search") }),
+						uiBtn("lm-cat-loading-search", "Search Hugging Face →", m.ButtonFlat, m.RoleDefault, false, func() {
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("lm-tab-hf")
+							}
+							setRightTab("search")
+						}),
 					).Style(m.NewStyle().Align(m.AlignCenter)),
 				),
-			).Gap(0).Style(m.NewStyle().WPct(100)))
+			).Gap(0).Style(m.NewStyle().WPct(100)).Key("lm-cat-loading"))
 			estRightH += 3 + estimateWrappedLines(rightTextW, syncNote)
+		} else if offline && len(catalog) == 0 {
+			offMsg := "Not connected to server."
+			rightNodes = append(rightNodes, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("lm-cat-offline"))
+			estRightH += estimateWrappedLines(rightTextW, offMsg)
 		} else if catalogErr != "" && len(catalog) == 0 {
+			catRetryPresent = true
 			rightNodes = append(rightNodes, m.HStack(
 				m.Text("Catalog error: "+catalogErr, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-				uiBtn("lm-cat-retry", "Retry", m.ButtonFlat, m.RolePrimary, false, refreshCatalogFromHF),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-			estRightH += estimateWrappedLines(rightTextW, "Catalog error: "+catalogErr)
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { catRetryFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						catRetryFocusedRef.Current = false
+					},
+				}, uiBtn("lm-cat-retry", "Retry", m.ButtonFlat, m.RolePrimary, false, func() {
+					if p.app.Client() != nil {
+						catRetryFocusedRef.Current = false
+					}
+					refreshCatalogFromHF(true, "lm-cat-retry")
+				})),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("lm-cat-err"))
+			estRightH += max(1, estimateWrappedLines(max(16, rightTextW-m.StringWidth("Retry")-4-L.GapInline), "Catalog error: "+catalogErr))
 		} else {
 			if catalogErr != "" {
+				catRetryPresent = true
 				rightNodes = append(rightNodes, m.HStack(
 					m.Text("Catalog sync error: "+catalogErr, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					uiBtn("lm-cat-retry", "Retry", m.ButtonFlat, m.RolePrimary, false, refreshCatalogFromHF),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-				estRightH += 2
+					m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { catRetryFocusedRef.Current = true },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							catRetryFocusedRef.Current = false
+						},
+					}, uiBtn("lm-cat-retry", "Retry", m.ButtonFlat, m.RolePrimary, false, func() {
+						if p.app.Client() != nil {
+							catRetryFocusedRef.Current = false
+						}
+						refreshCatalogFromHF(true, "lm-cat-retry")
+					})),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("lm-cat-err"))
+				estRightH += max(1, estimateWrappedLines(max(16, rightTextW-m.StringWidth("Retry")-4-L.GapInline), "Catalog sync error: "+catalogErr))
 			}
 			q := strings.ToLower(strings.TrimSpace(catFilter))
 			var catCards []m.Node
+			usedCatKeys := make(map[string]bool, len(catalog))
 			for i, f := range catalog {
 				fit := f
 				fid := fit.GetId()
+				catKey := fid
+				if catKey == "" {
+					catKey = strconv.Itoa(i)
+				}
+				if usedCatKeys[catKey] {
+					for suffix := 1; ; suffix++ {
+						cand := fmt.Sprintf("%s-%d", catKey, suffix)
+						if !usedCatKeys[cand] {
+							catKey = cand
+							break
+						}
+					}
+				}
+				usedCatKeys[catKey] = true
 				fname := cmp.Or(state.CleanText(fit.GetName()), fid)
 				if q != "" {
 					hay := strings.ToLower(fname + " " + fid + " " + fit.GetQuant() + " " + fit.GetWhy() + " " + fit.GetDescription())
@@ -4552,26 +11975,44 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				if fit.GetRecommended() {
 					useVar = m.ButtonSolid
 				}
-				useKey := "use-" + fid
-				pullKey := "pull-" + fid
 				dlID := fit.GetDownloaded()
+				useTarget := cmp.Or(dlID, fid)
+				useKey := "use-" + useTarget
+				pullKey := "pull-" + fid
+				catUseID := "lm-cat-use-" + catKey
+				catActID := "lm-cat-act-" + catKey
+				if focusedCatUseRef.Current == catUseID {
+					focusedCatUsePresent = true
+				}
+				if focusedCatActRef.Current == catActID {
+					focusedCatActPresent = true
+				}
+				catUseHardDisabled := dlID != "" && dlID == primaryID && loadedByID[dlID] != nil && !isBusy(useKey)
 				catUseDisabled := (dlID != "" && dlID == primaryID && loadedByID[dlID] != nil) || isBusy(useKey)
+				if modelsVisible && focusedCatUseRef.Current == catUseID && catUseHardDisabled {
+					if showCatFilter {
+						catUseHandoffTarget = "lm-cat-filter"
+					} else {
+						catUseHandoffTarget = "lm-tab-cat"
+					}
+				}
 				if firstCatUseID == "" && !catUseDisabled {
-					firstCatUseID = fmt.Sprintf("lm-cat-use-%d", i)
+					firstCatUseID = catUseID
 				}
-				btns := []m.Node{
-					uiBtnLoading(fmt.Sprintf("lm-cat-use-%d", i), "Use", useVar, m.RolePrimary, catUseDisabled, isBusy(useKey), func() {
-						runLocalAction(useKey, fname, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
-							res, err := svc.Use(ctx, &llamacppv1.ModelRequest{Model: fid})
-							if err != nil {
-								return "", err
-							}
-							return cmp.Or(res.GetJob().GetTitle(), "Preparing "+fname+"."), nil
-						})
-					}),
-				}
+				var btns []m.Node
 				if dlID == "" {
-					btns = append(btns, uiBtnLoading(fmt.Sprintf("lm-cat-pull-%d", i), "Download", m.ButtonText, m.RoleDefault, isBusy(pullKey), isBusy(pullKey), func() {
+					btns = append(btns, m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedCatActRef.Current = catActID },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedCatActRef.Current == catActID {
+								focusedCatActRef.Current = ""
+							}
+						},
+					}, uiBtnLoading(catActID, "Download", m.ButtonText, m.RoleDefault, isBusy(pullKey), isBusy(pullKey), func() {
 						runLocalAction(pullKey, fname, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Download(ctx, &llamacppv1.DownloadRequest{Entry: fid})
 							if err != nil {
@@ -4579,10 +12020,32 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetJob().GetTitle(), "Downloading "+fname+"."), nil
 						})
-					}))
+					})))
 				} else {
 					chooseKey := "choose-" + dlID
-					btns = append(btns, uiBtnLoading(fmt.Sprintf("lm-cat-choose-%d", i), "Set default", m.ButtonText, m.RoleDefault, dlID == primaryID || isBusy(chooseKey), isBusy(chooseKey), func() {
+					catActHardDisabled := dlID == primaryID && !isBusy(chooseKey)
+					if modelsVisible && focusedCatActRef.Current == catActID && catActHardDisabled {
+						switch {
+						case !catUseDisabled:
+							catActHandoffTarget = catUseID
+						case showCatFilter:
+							catActHandoffTarget = "lm-cat-filter"
+						default:
+							catActHandoffTarget = "lm-tab-cat"
+						}
+					}
+					btns = append(btns, m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedCatActRef.Current = catActID },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedCatActRef.Current == catActID {
+								focusedCatActRef.Current = ""
+							}
+						},
+					}, uiBtnLoading(catActID, "Set default", m.ButtonText, m.RoleDefault, dlID == primaryID || isBusy(chooseKey), isBusy(chooseKey), func() {
 						runLocalAction(chooseKey, fname, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 							res, err := svc.Choose(ctx, &llamacppv1.ModelRequest{Model: dlID})
 							if err != nil {
@@ -4590,8 +12053,28 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							}
 							return cmp.Or(res.GetSaid(), "Selected "+fname+" as default."), nil
 						})
-					}))
+					})))
 				}
+				btns = append(btns, m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { focusedCatUseRef.Current = catUseID },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						if focusedCatUseRef.Current == catUseID {
+							focusedCatUseRef.Current = ""
+						}
+					},
+				}, uiBtnLoading(catUseID, "Use", useVar, m.RolePrimary, catUseDisabled, isBusy(useKey), func() {
+					runLocalAction(useKey, fname, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
+						res, err := svc.Use(ctx, &llamacppv1.ModelRequest{Model: useTarget})
+						if err != nil {
+							return "", err
+						}
+						return cmp.Or(res.GetJob().GetTitle(), "Preparing "+fname+"."), nil
+					})
+				})))
 
 				cardLines := []m.Node{
 					m.HStack(
@@ -4602,7 +12085,7 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				cardH := 3
 				if stackBadges && len(badges) > 0 {
 					cardLines = append(cardLines, m.HStack(badges...).Gap(0).Style(m.NewStyle().WPct(100).GapXY(L.GapInline, 0).WrapItems().Align(m.AlignCenter)))
-					cardH += estimateBtnRows(badgeWidths...)
+					cardH += estimateBtnRows(L.GapInline, 0, badgeWidths...)
 				}
 				if len(meta) > 0 {
 					cardLines = append(cardLines, m.Text(strings.Join(meta, " · "), m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()))
@@ -4610,11 +12093,11 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				}
 				var fitNote string
 				if !fit.GetFits() {
-					fitNote = cmp.Or(state.CleanText(fit.GetWhy()), state.CleanText(fit.GetReason()))
+					fitNote = cmp.Or(cleanLocalGuidance(fit.GetWhy()), cleanLocalGuidance(fit.GetReason()))
 				} else if fit.GetRecommended() {
-					fitNote = state.CleanText(fit.GetReason())
+					fitNote = cleanLocalGuidance(fit.GetReason())
 				} else if len(meta) == 0 {
-					fitNote = cmp.Or(state.CleanText(fit.GetWhy()), state.CleanText(fit.GetDescription()))
+					fitNote = cmp.Or(cleanLocalGuidance(fit.GetWhy()), cleanLocalGuidance(fit.GetDescription()))
 				}
 				if fitNote != "" {
 					noteColor := th.FGSecondary
@@ -4626,33 +12109,95 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				}
 
 				estRightH += cardH
-				catCards = append(catCards, m.Box(m.Props{Key: fmt.Sprintf("lm-cat-%d-%s", i, fid), Style: m.NewStyle().WPct(100)}, cardBox(L, th, true, cardLines...)))
+				catCards = append(catCards, m.Box(m.Props{Key: "lm-cat-" + catKey, Style: m.NewStyle().WPct(100)}, cardBox(L, th, true, cardLines...)))
 			}
 			if len(catCards) > 0 {
 				estRightH += max(0, len(catCards)-1) * L.GapBlock
-				rightNodes = append(rightNodes, m.VStack(catCards...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)))
-			} else {
-				msg := "No catalog entries."
-				if q != "" {
-					msg = fmt.Sprintf("No models match %q.", strings.TrimSpace(catFilter))
+				rightNodes = append(rightNodes, m.VStack(catCards...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)).Key("lm-cat-list"))
+			} else if q != "" {
+				if focusedCatClearRef.Current == "lm-cat-clear-empty" {
+					focusedCatClearPresent = true
 				}
+				msg := fmt.Sprintf("No models match %q.", strings.TrimSpace(catFilter))
 				rightNodes = append(rightNodes, m.HStack(
 					m.Text(msg, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					uiBtn("lm-cat-sync-empty", "Sync Catalog", m.ButtonFlat, m.RolePrimary, false, refreshCatalogFromHF),
-				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
+					m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { focusedCatClearRef.Current = "lm-cat-clear-empty" },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							if focusedCatClearRef.Current == "lm-cat-clear-empty" {
+								focusedCatClearRef.Current = ""
+							}
+						},
+					}, uiBtn("lm-cat-clear-empty", "Clear", m.ButtonFlat, m.RoleDefault, false, func() {
+						focusedCatClearRef.Current = ""
+						if len(catalog) > 0 {
+							setCatFilter("")
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("lm-cat-filter")
+							}
+						} else {
+							pendingFocusRef.Current.Set("lm-tab-cat", "lm-cat-clear-empty", "lm-tab-cat")
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus("lm-tab-cat")
+							}
+							setCatFilter("")
+						}
+					})),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("lm-cat-empty-match"))
+				estRightH += max(1, estimateWrappedLines(max(16, rightTextW-m.StringWidth("Clear")-4-L.GapInline), msg))
+			} else {
+				catSyncEmptyPresent = true
+				msg := "No catalog entries."
+				rightNodes = append(rightNodes, m.HStack(
+					m.Text(msg, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+					m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { catSyncEmptyFocusedRef.Current = true },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							catSyncEmptyFocusedRef.Current = false
+						},
+					}, uiBtn("lm-cat-sync-empty", "Sync Catalog", m.ButtonFlat, m.RolePrimary, false, func() {
+						if p.app.Client() != nil {
+							catSyncEmptyFocusedRef.Current = false
+						}
+						refreshCatalogFromHF(false, "lm-cat-sync-empty")
+					})),
+				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("lm-cat-empty"))
 				estRightH++
 			}
 		}
 
 	case "search":
-		pinnedRightFilter = m.HStack(
+		clearHFSearch := func() {
+			hfSeqRef.Current.Add(1)
+			cancelHFSearch()
+			setHfQuery("")
+			updateHFState(func(localHFState) localHFState { return localHFState{} })
+		}
+		hfControls := []m.Node{
 			m.Box(m.Props{
+				Key:   "lm-hf-query-wrap",
 				Style: m.NewStyle().Grow(1).MinW(0),
-				OnFocusCapture: func(*m.FocusEvent) {
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					clearUnrelatedPendingFocus(ev)
 					hfQueryFocusedRef.Current = true
+					setHfQueryFocused(true)
 					initFocusStageRef.Current = 2
 				},
-				OnBlurCapture: func(*m.FocusEvent) { hfQueryFocusedRef.Current = false },
+				OnBlurCapture: func(*m.FocusEvent) {
+					setHfQueryFocused(false)
+					if anyUIModalOpen() {
+						return
+					}
+					hfQueryFocusedRef.Current = false
+				},
 			}, m.Input(m.InputProps{
 				ID:          "lm-hf-query",
 				Value:       &hfQuery,
@@ -4664,19 +12209,48 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					if ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
 						ev.StopPropagation()
 						ev.PreventDefault()
-						if hfQuery != "" {
-							setHfQuery("")
-						} else if len(hfRepos) > 0 && appHandle.SetFocus != nil {
-							appHandle.SetFocus("lm-hf-pull-0")
-						} else if appHandle.Blur != nil {
-							appHandle.Blur()
+						if hfQuery != "" || hfSearchedQuery != "" || hfErr != "" || hfSearching {
+							clearHFSearch()
+						} else if appHandle.SetFocus != nil {
+							appHandle.SetFocus("lm-tab-hf")
 						}
 					}
 				},
 				Style: formInputStyle(th).WPct(100),
 			})),
-			uiBtnLoading("lm-hf-search-btn", "Search", m.ButtonSolid, m.RolePrimary, strings.TrimSpace(hfQuery) == "" || hfSearching, hfSearching, runHFSearch),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
+		}
+		hfClearVisible = hfQuery != "" || hfSearchedQuery != "" || hfErr != "" || hfSearching
+		if hfClearVisible {
+			hfControls = append(hfControls, m.Box(m.Props{
+				Key:            "lm-hf-clear-wrap",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { hfClearFocusedRef.Current.Store(true) },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					hfClearFocusedRef.Current.Store(false)
+				},
+			}, uiBtn("lm-hf-clear", "Clear", m.ButtonText, m.RoleDefault, false, func() {
+				hfClearFocusedRef.Current.Store(false)
+				clearHFSearch()
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus("lm-hf-query")
+				}
+			})))
+		}
+		hfControls = append(hfControls, m.Box(m.Props{
+			Key:            "lm-hf-search-wrap",
+			Style:          m.NewStyle().Fixed(),
+			OnFocusCapture: func(*m.FocusEvent) { hfSearchBtnFocusedRef.Current.Store(true) },
+			OnBlurCapture: func(*m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				hfSearchBtnFocusedRef.Current.Store(false)
+			},
+		}, uiBtnLoading("lm-hf-search-btn", "Search", m.ButtonSolid, m.RolePrimary, strings.TrimSpace(hfQuery) == "" || hfSearching, hfSearching, runHFSearch)))
+		pinnedRightFilter = m.HStack(hfControls...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter))
 
 		if hfErr != "" {
 			rightNodes = append(rightNodes, m.Text(hfErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
@@ -4685,12 +12259,19 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			rightNodes = append(rightNodes, m.Spinner(m.SpinnerProps{Label: "Searching Hugging Face…", Role: m.RolePrimary}))
 			estRightH++
 		} else if len(hfRepos) == 0 {
-			emptyMsg := "Search Hugging Face for GGUF models."
 			if hfSearchedQuery != "" {
-				emptyMsg = fmt.Sprintf("No GGUF models found for %q.", hfSearchedQuery)
+				emptyMsg := fmt.Sprintf("No GGUF models found for %q.", hfSearchedQuery)
+				rightNodes = append(rightNodes, m.Text(emptyMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
+				estRightH += estimateWrappedLines(rightTextW, emptyMsg)
+			} else {
+				emptyTitle := "Search Hugging Face for GGUF models."
+				emptyHint := `Try "qwen", "llama", "gemma", or "deepseek" and press Enter.`
+				rightNodes = append(rightNodes, m.VStack(
+					m.Text(emptyTitle, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)),
+					m.Text(emptyHint, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+				).Gap(0).Style(m.NewStyle().WPct(100)))
+				estRightH += estimateWrappedLines(rightTextW, emptyTitle) + estimateWrappedLines(rightTextW, emptyHint)
 			}
-			rightNodes = append(rightNodes, m.Text(emptyMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
-			estRightH += estimateWrappedLines(rightTextW, emptyMsg)
 		} else {
 			hfCards := make([]m.Node, 0, len(hfRepos))
 			for i, rp := range hfRepos {
@@ -4705,6 +12286,11 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				meta := fmt.Sprintf("%s downloads · %s likes", localFormatCount(repo.GetDownloads()), localFormatCount(repo.GetLikes()))
 				pullKey := "pull-" + rid
 				useKey := "use-" + rid
+				pullID := fmt.Sprintf("lm-hf-pull-%d", i)
+				useID := fmt.Sprintf("lm-hf-use-%d", i)
+				if focusedHFBtn == pullID || focusedHFBtn == useID {
+					focusedHFBtnPresent = true
+				}
 				hfCards = append(hfCards, m.Box(m.Props{Key: fmt.Sprintf("lm-hf-%d-%s", i, rid), Style: m.NewStyle().WPct(100)}, cardBox(L, th, true,
 					m.HStack(
 						m.VStack(
@@ -4712,7 +12298,16 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 							m.Text(meta, m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()),
 						).Gap(0).Style(m.NewStyle().Grow(1).MinW(0)),
 						m.HStack(
-							uiBtnLoading(fmt.Sprintf("lm-hf-pull-%d", i), "Download", m.ButtonText, m.RoleDefault, isBusy(pullKey), isBusy(pullKey), func() {
+							m.Box(m.Props{
+								Style:          m.NewStyle().Fixed(),
+								OnFocusCapture: func(*m.FocusEvent) { focusedHFBtnRef.Current.Store(pullID) },
+								OnBlurCapture: func(*m.FocusEvent) {
+									if anyUIModalOpen() {
+										return
+									}
+									focusedHFBtnRef.Current.ClearIf(pullID)
+								},
+							}, uiBtnLoading(pullID, "Download", m.ButtonText, m.RoleDefault, isBusy(pullKey), isBusy(pullKey), func() {
 								runLocalAction(pullKey, rid, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 									res, err := svc.Download(ctx, &llamacppv1.DownloadRequest{Repo: rid})
 									if err != nil {
@@ -4720,8 +12315,17 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 									}
 									return cmp.Or(res.GetJob().GetTitle(), "Downloading "+rid+"."), nil
 								})
-							}),
-							uiBtnLoading(fmt.Sprintf("lm-hf-use-%d", i), "Use", m.ButtonFlat, m.RolePrimary, isBusy(useKey), isBusy(useKey), func() {
+							})),
+							m.Box(m.Props{
+								Style:          m.NewStyle().Fixed(),
+								OnFocusCapture: func(*m.FocusEvent) { focusedHFBtnRef.Current.Store(useID) },
+								OnBlurCapture: func(*m.FocusEvent) {
+									if anyUIModalOpen() {
+										return
+									}
+									focusedHFBtnRef.Current.ClearIf(useID)
+								},
+							}, uiBtnLoading(useID, "Use", m.ButtonFlat, m.RolePrimary, isBusy(useKey), isBusy(useKey), func() {
 								runLocalAction(useKey, rid, func(ctx context.Context, svc llamacppv1connect.LocalModelsServiceClient) (string, error) {
 									res, err := svc.Use(ctx, &llamacppv1.ModelRequest{Model: rid})
 									if err != nil {
@@ -4729,7 +12333,7 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 									}
 									return cmp.Or(res.GetJob().GetTitle(), "Preparing "+rid+"."), nil
 								})
-							}),
+							})),
 						).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 					).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
 				)))
@@ -4746,10 +12350,20 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	}
 	estRightH += max(0, len(rightNodes)-1) * L.GapBlock
 	rightScrolls := estRightH > rightScrollAvailH
+	narrowTabsTopPad := 0
+	modelsPinnedH := narrowTabsTopPad + 2
+	narrowContentTopPad := 1
+	if pinnedRightFilter != nil {
+		modelsPinnedH = narrowTabsTopPad + 5
+		narrowContentTopPad = 0
+	}
+	narrowModelsAvailH := max(4, availH-modelsPinnedH)
+	narrowRightBodyH := max(0, estRightH-paneTopPad) + narrowContentTopPad
+	narrowModelsScrolls := narrowRightBodyH > narrowModelsAvailH
 
 	// Focus a visible primary control on mount so keyboard focus is always clear and Enter activates immediately.
-	modelsVisible := sideBySide || narrowPane != "server"
-	serverVisible := sideBySide || narrowPane == "server"
+	// Do not finalize stage-2 focus on Install Engine while Catalog is still syncing on mount.
+	catalogSyncing := modelsVisible && effRightTab == "catalog" && !connecting && !offline && catalogLoading && len(catalog) == 0
 	var strongFocusTarget, fallbackFocusTarget string
 	switch {
 	case modelsVisible && effRightTab == "search":
@@ -4758,45 +12372,860 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		strongFocusTarget = firstCatUseID
 	case modelsVisible && effRightTab == "downloaded" && firstDlFocusID != "":
 		strongFocusTarget = firstDlFocusID
-	case serverVisible && overview != nil && !engineBusy:
-		if overview.GetEngine() == "" {
-			strongFocusTarget = "lm-install"
-		} else if overview.GetServer() != nil && overview.GetServer().GetRunning() {
-			strongFocusTarget = "lm-stop"
-		} else {
-			strongFocusTarget = "lm-start"
-		}
+	case !catalogSyncing && serverVisible && overview != nil && !engineBusy:
+		strongFocusTarget = "lm-engine-action"
 	}
-	if strongFocusTarget == "" && modelsVisible {
+	if strongFocusTarget == "" {
 		switch {
-		case effRightTab == "catalog" && catalogLoading && len(catalog) == 0:
+		case catalogSyncing:
 			fallbackFocusTarget = "lm-cat-loading-search"
-		case effRightTab == "catalog" && catalogErr != "":
+		case modelsVisible && effRightTab == "catalog" && !connecting && !offline && catalogErr != "":
 			fallbackFocusTarget = "lm-cat-retry"
-		case effRightTab == "downloaded" && len(downloaded) == 0:
+		case modelsVisible && effRightTab == "catalog" && !connecting && !offline && !catalogLoading && len(catalog) == 0 && catFilter == "":
+			fallbackFocusTarget = "lm-cat-sync-empty"
+		case modelsVisible && effRightTab == "downloaded" && len(downloaded) == 0:
 			fallbackFocusTarget = "lm-empty-browse"
 		}
 	}
-	m.UseEffect(c, func() m.Cleanup {
-		if confirmDel != nil || appHandle.SetFocus == nil {
+	modelsPaneFocusID := func() string {
+		switch effRightTab {
+		case "search":
+			return "lm-hf-query"
+		case "catalog":
+			if firstCatUseID != "" {
+				return firstCatUseID
+			}
+			if len(catalog) > 0 || catFilter != "" {
+				return "lm-cat-filter"
+			}
+			if connecting {
+				return "lm-tab-cat"
+			}
+			if catalogLoading {
+				return "lm-cat-loading-search"
+			}
+			if offline {
+				return "lm-tab-cat"
+			}
+			if catalogErr != "" {
+				return "lm-cat-retry"
+			}
+			return "lm-cat-sync-empty"
+		default:
+			if firstDlFocusID != "" {
+				return firstDlFocusID
+			}
+			if len(downloaded) > 0 || dlFilter != "" {
+				return "lm-dl-filter"
+			}
+			return "lm-empty-browse"
+		}
+	}
+	openNarrowServer := func() {
+		markPaneFocus()
+		initFocusStageRef.Current = 2
+		target := serverPaneFocusID()
+		if narrowPane == "server" {
+			pendingFocusRef.Current.Clear()
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus(target)
+			}
+			return
+		}
+		if overview == nil && overviewLoading {
+			target = "lm-engine-action"
+		}
+		pendingFocusRef.Current.Set(target, "lm-pane-server", "lm-pane-server")
+		if appHandle.SetFocus != nil {
+			appHandle.SetFocus("lm-pane-server")
+		}
+		setNarrowPane("server")
+	}
+	markCatTargetFocused := func(target string) {
+		switch target {
+		case "lm-cat-loading-search":
+			catLoadingSearchFocusedRef.Current = true
+		case "lm-cat-retry":
+			catRetryFocusedRef.Current = true
+		case "lm-cat-sync-empty":
+			catSyncEmptyFocusedRef.Current = true
+		}
+	}
+	openNarrowModels := func() {
+		markPaneFocus()
+		initFocusStageRef.Current = 2
+		if narrowPane != "server" {
+			target := modelsPaneFocusID()
+			pendingFocusRef.Current.Clear()
+			if appHandle.SetFocus != nil {
+				markCatTargetFocused(target)
+				appHandle.SetFocus(target)
+			}
+			return
+		}
+		pendingFocusRef.Current.Set("__lm-models-auto__", "lm-pane-models", "lm-pane-models")
+		if appHandle.SetFocus != nil {
+			appHandle.SetFocus("lm-pane-models")
+		}
+		setNarrowPane("models")
+	}
+	openNarrowModelsRef.Current = openNarrowModels
+
+	// Hand off focus before focus repair whenever a focused action button or filter becomes hard-disabled
+	// or unmounts (Add server, Use, Load, Verify, Delete row, Set default, Catalog row, empty filter,
+	// job Pause/Resume, overview/backend/catalog Retry, empty catalog Sync, empty-state Install Engine,
+	// catalog sync completion, or automatic catalog/downloaded tab switch).
+	engineActionHandoff := serverVisible && engineActionFocusedRef.Current && overview == nil
+	retryOvHandoff := serverVisible && retryOvFocusedRef.Current && !retryOvVisible
+	retryBackendHandoff := serverVisible && focusedRetryBackendRef.Current != "" && !focusedRetryBackendPresent
+	jobToggleHandoff := serverVisible && focusedJobToggleRef.Current != "" && !focusedJobTogglePresent
+	addSrvBtnHandoff := serverVisible && addSrvBtnFocusedRef.Current.Load() && strings.TrimSpace(addServerInput) == "" && !addingServer
+	addDiscoveredSrvHandoff := serverVisible && focusedDiscoveredSrvPort != 0 && !focusedDiscoveredSrvPresent
+	dlRowUnmountHandoff := modelsVisible && effRightTab == "downloaded" &&
+		((focusedDlDel != "" && !focusedDlDelPresent) ||
+			(focusedDlUseRef.Current != "" && !focusedDlUsePresent) ||
+			(focusedDlChooseRef.Current != "" && !focusedDlChoosePresent) ||
+			(focusedDlLoadRef.Current != "" && !focusedDlLoadPresent) ||
+			(focusedDlCheckRef.Current != "" && !focusedDlCheckPresent))
+	dlFilterUnmountHandoff := modelsVisible && effRightTab == "downloaded" && !showDlFilter && dlFilterFocusedRef.Current
+	dlClearUnmountHandoff := modelsVisible && effRightTab == "downloaded" && focusedDlClearRef.Current != "" && !focusedDlClearPresent
+	catRowUnmountHandoff := modelsVisible && effRightTab == "catalog" &&
+		((focusedCatUseRef.Current != "" && !focusedCatUsePresent) ||
+			(focusedCatActRef.Current != "" && !focusedCatActPresent))
+	catFilterUnmountHandoff := modelsVisible && effRightTab == "catalog" && !showCatFilter && catFilterFocusedRef.Current
+	catClearUnmountHandoff := modelsVisible && effRightTab == "catalog" && focusedCatClearRef.Current != "" && !focusedCatClearPresent
+	catRetryUnmountHandoff := modelsVisible && effRightTab == "catalog" && catRetryFocusedRef.Current && !catRetryPresent
+	catSyncEmptyUnmountHandoff := modelsVisible && effRightTab == "catalog" && catSyncEmptyFocusedRef.Current && !catSyncEmptyPresent
+	syncCatUnmountHandoff := modelsVisible && syncCatFocusedRef.Current && !syncCatVisible
+	narrowModelsRefreshHandoff := !sideBySide && narrowPane != "server" && syncCatVisible && narrowModelsRefreshFocusedRef.Current
+	emptyInstallHandoff := modelsVisible && effRightTab == "downloaded" && len(downloaded) == 0 && (overview == nil || overview.GetEngine() != "" || (engineBusy && !isBusy("install"))) && emptyInstallFocusedRef.Current
+	emptyDlActionHandoff := modelsVisible && effRightTab == "downloaded" && len(downloaded) > 0 && (emptyDlActionFocusedRef.Current || emptyInstallFocusedRef.Current)
+	hfSearchBtnHandoff := modelsVisible && effRightTab == "search" && hfSearchBtnFocusedRef.Current.Load() && hfSearchBtnHardDisabled
+	hfClearUnmountHandoff := modelsVisible && effRightTab == "search" && hfClearFocusedRef.Current.Load() && !hfClearVisible
+	hfRowUnmountHandoff := modelsVisible && effRightTab == "search" && focusedHFBtn != "" && !focusedHFBtnPresent
+	prevLayoutModalOpenRef := m.UseRef(c, anyModalOpen)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevLayoutModalOpenRef.Current
+		prevLayoutModalOpenRef.Current = modalNow
+		if modalNow {
+			postModalPendingRef.Current = false
 			return nil
 		}
-		if target := pendingFocusIDRef.Current; target != "" {
-			if !sideBySide && narrowPane != "models" {
+		layoutChanged := layoutMode != prevLayoutModeRef.Current
+		prevLayoutModeRef.Current = layoutMode
+		if isNavRailFocused() {
+			postModalPendingRef.Current = false
+			syncTopBarFocus(wasModalOpen)
+			return nil
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		preservePostModal := (wasModalOpen || postModalPendingRef.Current) && !isNavRailFocused() && (pendingFocusRef.Current.Target() != "" || (layoutChanged && paneFocusedRef.Current.Load()) || modelsPaneFocusedRef.Current.Load())
+		if !preservePostModal {
+			syncTopBarFocus(wasModalOpen)
+			if !wasModalOpen && topBarFocused.Load() {
 				return nil
 			}
-			if (target == "lm-dl-filter" && effRightTab != "downloaded") ||
-				(target == "lm-cat-filter" && effRightTab != "catalog") ||
-				(target == "lm-hf-query" && effRightTab != "search") {
+		}
+		if appHandle.SetFocus == nil {
+			return nil
+		}
+		claimFocus := func(id string) {
+			if wasModalOpen {
+				pendingFocusRef.Current.Set(id, "", "")
+				postModalPendingRef.Current = true
+				markPaneFocus()
+				return
+			}
+			appHandle.SetFocus(id)
+		}
+		if !serverVisible {
+			engineActionFocusedRef.Current = false
+		}
+		if !modelsVisible {
+			syncCatFocusedRef.Current = false
+		}
+		if sideBySide || narrowPane == "server" {
+			narrowModelsRefreshFocusedRef.Current = false
+		}
+		wasCatalogSyncing := prevCatalogSyncingRef.Current
+		prevCatalogSyncingRef.Current = catalogSyncing
+		wasCatLoadingFocused := catLoadingSearchFocusedRef.Current
+		if !catalogSyncing {
+			catLoadingSearchFocusedRef.Current = false
+		}
+		if layoutChanged && paneFocusedRef.Current.Load() && pendingFocusRef.Current.Target() == "" {
+			if narrowPane == "server" {
+				target := serverPaneFocusID()
+				if addSrvFocusedRef.Current {
+					target = "lm-add-server-input"
+				}
+				if target != "lm-engine-action" {
+					engineActionFocusedRef.Current = false
+				}
+				initFocusStageRef.Current = 2
+				claimFocus(target)
 				return nil
 			}
-			pendingFocusIDRef.Current = ""
+			target := modelsPaneFocusID()
+			if effRightTab == "downloaded" && dlFilterFocusedRef.Current && showDlFilter {
+				target = "lm-dl-filter"
+			} else if effRightTab == "catalog" && catFilterFocusedRef.Current && showCatFilter {
+				target = "lm-cat-filter"
+			}
 			prevRightTabRef.Current = effRightTab
 			initFocusStageRef.Current = 2
+			markCatTargetFocused(target)
+			claimFocus(target)
+			return nil
+		}
+		if engineActionHandoff {
+			engineActionFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if overviewLoading && overviewErr == "" {
+					parkID := "lm-refresh"
+					if !sideBySide {
+						parkID = "lm-pane-server"
+					}
+					pendingFocusRef.Current.Set("lm-engine-action", "", parkID)
+					if wasModalOpen {
+						postModalPendingRef.Current = true
+						markPaneFocus()
+					} else {
+						appHandle.SetFocus(parkID)
+					}
+				} else {
+					claimFocus(serverPaneFocusID())
+				}
+				return nil
+			}
+		}
+		if retryOvHandoff {
+			retryOvFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(serverPaneFocusID())
+				return nil
+			}
+		}
+		if retryBackendHandoff {
+			focusedRetryBackendRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(serverPaneFocusID())
+				return nil
+			}
+		}
+		if jobToggleHandoff {
+			focusedJobToggleRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(serverPaneFocusID())
+				return nil
+			}
+		}
+		if addSrvBtnHandoff {
+			addSrvBtnFocusedRef.Current.Store(false)
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-add-server-input")
+				return nil
+			}
+		}
+		if addDiscoveredSrvHandoff {
+			addDiscoveredSrvFocusedRef.Current.Store(0)
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-scan-servers")
+				return nil
+			}
+		}
+		if dlRowUnmountHandoff {
+			focusedDlDelRef.Current.Store("")
+			focusedDlUseRef.Current = ""
+			focusedDlChooseRef.Current = ""
+			focusedDlLoadRef.Current = ""
+			focusedDlCheckRef.Current = ""
+			deletingMidRef.Current.Store("")
+			if pt := pendingFocusRef.Current.Target(); pt == "" || pt == "__lm-dl-after-del__" {
+				pendingFocusRef.Current.ClearIf("__lm-dl-after-del__")
+				if len(downloaded) > 0 {
+					claimFocus("lm-dl-filter")
+				} else {
+					if dlFilter != "" {
+						setDlFilter("")
+					}
+					claimFocus("lm-empty-browse")
+				}
+				return nil
+			}
+		}
+		if dlFilterUnmountHandoff {
+			dlFilterFocusedRef.Current = false
+			setDlFilterFocused(false)
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(modelsPaneFocusID())
+				return nil
+			}
+		}
+		if dlClearUnmountHandoff {
+			focusedDlClearRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				if showDlFilter {
+					claimFocus("lm-dl-filter")
+				} else {
+					claimFocus(modelsPaneFocusID())
+				}
+				return nil
+			}
+		}
+		if dlUseHandoffTarget != "" {
+			focusedDlUseRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(dlUseHandoffTarget)
+				return nil
+			}
+		}
+		if dlChooseHandoffTarget != "" {
+			focusedDlChooseRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(dlChooseHandoffTarget)
+				return nil
+			}
+		}
+		if dlLoadHandoffTarget != "" {
+			focusedDlLoadRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(dlLoadHandoffTarget)
+				return nil
+			}
+		}
+		if catRowUnmountHandoff {
+			focusedCatUseRef.Current = ""
+			focusedCatActRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				if showCatFilter {
+					claimFocus("lm-cat-filter")
+				} else {
+					claimFocus("lm-tab-cat")
+				}
+				return nil
+			}
+		}
+		if catFilterUnmountHandoff {
+			catFilterFocusedRef.Current = false
+			setCatFilterFocused(false)
+			if pendingFocusRef.Current.Target() == "" {
+				target := modelsPaneFocusID()
+				markCatTargetFocused(target)
+				claimFocus(target)
+				return nil
+			}
+		}
+		if catClearUnmountHandoff {
+			focusedCatClearRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				if showCatFilter {
+					claimFocus("lm-cat-filter")
+				} else {
+					target := modelsPaneFocusID()
+					markCatTargetFocused(target)
+					claimFocus(target)
+				}
+				return nil
+			}
+		}
+		if catRetryUnmountHandoff {
+			catRetryFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-tab-cat")
+				return nil
+			}
+		}
+		if catSyncEmptyUnmountHandoff {
+			catSyncEmptyFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-tab-cat")
+				return nil
+			}
+		}
+		if syncCatUnmountHandoff {
+			syncCatFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if effRightTab != "catalog" {
+					prevRightTabRef.Current = effRightTab
+					initFocusStageRef.Current = 2
+					target := modelsPaneFocusID()
+					markCatTargetFocused(target)
+					claimFocus(target)
+				} else {
+					claimFocus("lm-tab-cat")
+				}
+				return nil
+			}
+		}
+		if narrowModelsRefreshHandoff {
+			narrowModelsRefreshFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				prevRightTabRef.Current = effRightTab
+				initFocusStageRef.Current = 2
+				if !catalogLoading {
+					claimFocus("lm-sync-cat")
+				} else {
+					claimFocus("lm-tab-cat")
+				}
+				return nil
+			}
+		}
+		if catUseHandoffTarget != "" {
+			focusedCatUseRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(catUseHandoffTarget)
+				return nil
+			}
+		}
+		if catActHandoffTarget != "" {
+			focusedCatActRef.Current = ""
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus(catActHandoffTarget)
+				return nil
+			}
+		}
+		if emptyInstallHandoff {
+			emptyInstallFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-empty-browse")
+				return nil
+			}
+		}
+		if emptyDlActionHandoff {
+			emptyDlActionFocusedRef.Current = false
+			emptyInstallFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				initFocusStageRef.Current = 2
+				claimFocus(modelsPaneFocusID())
+				return nil
+			}
+		}
+		if hfSearchBtnHandoff {
+			hfSearchBtnFocusedRef.Current.Store(false)
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-hf-query")
+				return nil
+			}
+		}
+		if hfClearUnmountHandoff {
+			hfClearFocusedRef.Current.Store(false)
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-hf-query")
+				return nil
+			}
+		}
+		if hfRowUnmountHandoff {
+			focusedHFBtnRef.Current.Store("")
+			if pendingFocusRef.Current.Target() == "" {
+				claimFocus("lm-hf-query")
+				return nil
+			}
+		}
+		if wasCatalogSyncing && !catalogSyncing && wasCatLoadingFocused && modelsVisible && effRightTab == "catalog" &&
+			pendingFocusRef.Current.Target() == "" &&
+			(p.focusSeq == 0 || p.focusSeq == lastFocusSeqRef.Current) {
+			prevRightTabRef.Current = effRightTab
+			initFocusStageRef.Current = 2
+			target := modelsPaneFocusID()
+			markCatTargetFocused(target)
+			claimFocus(target)
+			return nil
+		}
+		if modelsVisible && rightTab == "" && prevRightTabRef.Current == "catalog" && effRightTab == "downloaded" &&
+			(modelsPaneFocusedRef.Current.Load() ||
+				focusedCatUseRef.Current != "" ||
+				focusedCatActRef.Current != "" ||
+				focusedCatClearRef.Current != "" ||
+				catFilterFocusedRef.Current ||
+				catRetryFocusedRef.Current ||
+				catSyncEmptyFocusedRef.Current ||
+				wasCatLoadingFocused) &&
+			pendingFocusRef.Current.Target() == "" &&
+			(p.focusSeq == 0 || p.focusSeq == lastFocusSeqRef.Current) {
+			prevRightTabRef.Current = effRightTab
+			initFocusStageRef.Current = 2
+			focusedCatUseRef.Current = ""
+			focusedCatActRef.Current = ""
+			focusedCatClearRef.Current = ""
+			catLoadingSearchFocusedRef.Current = false
+			catRetryFocusedRef.Current = false
+			catSyncEmptyFocusedRef.Current = false
+			syncCatFocusedRef.Current = false
+			catFilterFocusedRef.Current = false
+			setCatFilterFocused(false)
+			claimFocus(modelsPaneFocusID())
+			return nil
+		}
+		if modelsVisible && rightTab == "" && prevRightTabRef.Current == "downloaded" && effRightTab == "catalog" &&
+			(modelsPaneFocusedRef.Current.Load() ||
+				focusedDlDel != "" ||
+				focusedDlUseRef.Current != "" ||
+				focusedDlChooseRef.Current != "" ||
+				focusedDlLoadRef.Current != "" ||
+				focusedDlCheckRef.Current != "" ||
+				focusedDlClearRef.Current != "" ||
+				dlFilterFocusedRef.Current ||
+				emptyDlActionFocusedRef.Current ||
+				emptyInstallFocusedRef.Current) &&
+			pendingFocusRef.Current.Target() == "" &&
+			(p.focusSeq == 0 || p.focusSeq == lastFocusSeqRef.Current) {
+			prevRightTabRef.Current = effRightTab
+			initFocusStageRef.Current = 2
+			focusedDlDelRef.Current.Store("")
+			focusedDlUseRef.Current = ""
+			focusedDlChooseRef.Current = ""
+			focusedDlLoadRef.Current = ""
+			focusedDlCheckRef.Current = ""
+			focusedDlClearRef.Current = ""
+			deletingMidRef.Current.Store("")
+			dlFilterFocusedRef.Current = false
+			setDlFilterFocused(false)
+			emptyDlActionFocusedRef.Current = false
+			emptyInstallFocusedRef.Current = false
+			target := modelsPaneFocusID()
+			markCatTargetFocused(target)
+			claimFocus(target)
+			return nil
+		}
+		if modelsVisible && rightTab == "" && prevRightTabRef.Current == "search" && effRightTab != "search" &&
+			(modelsPaneFocusedRef.Current.Load() ||
+				hfQueryFocusedRef.Current ||
+				hfSearchBtnFocusedRef.Current.Load() ||
+				hfClearFocusedRef.Current.Load() ||
+				focusedHFBtnRef.Current.Load() != "") &&
+			pendingFocusRef.Current.Target() == "" &&
+			(p.focusSeq == 0 || p.focusSeq == lastFocusSeqRef.Current) {
+			prevRightTabRef.Current = effRightTab
+			initFocusStageRef.Current = 2
+			hfQueryFocusedRef.Current = false
+			setHfQueryFocused(false)
+			hfSearchBtnFocusedRef.Current.Store(false)
+			hfClearFocusedRef.Current.Store(false)
+			focusedHFBtnRef.Current.Store("")
+			target := modelsPaneFocusID()
+			markCatTargetFocused(target)
+			claimFocus(target)
+			return nil
+		}
+		if preservePostModal && pendingFocusRef.Current.Target() != "" && topBarFocused.Load() {
+			topBarFocused.Store(false)
+			lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		}
+		return nil
+	}, layoutMode, sideBySide, narrowPane, syncCatVisible, narrowModelsRefreshHandoff, engineActionHandoff, retryOvHandoff, focusedRetryBackendRef.Current, retryBackendHandoff, focusedJobToggleRef.Current, jobToggleHandoff, addSrvBtnHandoff, focusedDiscoveredSrvPort, addDiscoveredSrvHandoff, focusedDlDel, focusedDlUseRef.Current, focusedDlChooseRef.Current, focusedDlLoadRef.Current, focusedDlCheckRef.Current, dlRowUnmountHandoff, dlFilterUnmountHandoff, focusedDlClearRef.Current, dlClearUnmountHandoff, showDlFilter, len(downloaded) > 0, dlUseHandoffTarget, dlChooseHandoffTarget, dlLoadHandoffTarget, focusedCatUseRef.Current, focusedCatActRef.Current, catRowUnmountHandoff, catFilterUnmountHandoff, focusedCatClearRef.Current, catClearUnmountHandoff, catRetryUnmountHandoff, catSyncEmptyUnmountHandoff, syncCatUnmountHandoff, showCatFilter, catUseHandoffTarget, catActHandoffTarget, emptyInstallHandoff, emptyDlActionHandoff, hfSearchBtnHandoff, hfClearUnmountHandoff, focusedHFBtn, hfRowUnmountHandoff, catalogSyncing, modelsVisible, rightTab, effRightTab, anyModalOpen, overview != nil, overviewLoading, overviewErr != "", engineBusy, isBusy("install"), firstDlFocusID, firstCatUseID, len(catalog) > 0, dlFilter != "", catFilter != "", connecting, offline, catalogLoading, catalogErr != "", p.focusSeq)
+
+	// Hand off focus before focus repair if a focused conditional ScrollView stops being focusable.
+	prevScrollModalOpenRef := m.UseRef(c, anyModalOpen)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevScrollModalOpenRef.Current
+		prevScrollModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		wasLeft := prevLeftScrollsRef.Current
+		prevLeftScrollsRef.Current = sideBySide && leftScrolls
+		wasRight := prevRightScrollsRef.Current
+		prevRightScrollsRef.Current = sideBySide && rightScrolls
+		wasNarrowServer := prevNarrowServerScrollsRef.Current
+		prevNarrowServerScrollsRef.Current = !sideBySide && narrowPane == "server" && leftScrolls
+		wasNarrowModels := prevNarrowModelsScrollsRef.Current
+		prevNarrowModelsScrollsRef.Current = !sideBySide && narrowPane != "server" && narrowModelsScrolls
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+
+		if !sideBySide {
+			leftScrollFocusedRef.Current = false
+			rightScrollFocusedRef.Current = false
+		}
+		if sideBySide || narrowPane != "server" {
+			narrowServerScrollFocusedRef.Current = false
+		}
+		if sideBySide || narrowPane == "server" {
+			narrowModelsScrollFocusedRef.Current = false
+		}
+
+		if sideBySide && wasLeft && !leftScrolls && leftScrollFocusedRef.Current {
+			leftScrollFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(serverPaneFocusID())
+				}
+				return nil
+			}
+		}
+		if sideBySide && wasRight && !rightScrolls && rightScrollFocusedRef.Current {
+			rightScrollFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					target := modelsPaneFocusID()
+					markCatTargetFocused(target)
+					appHandle.SetFocus(target)
+				}
+				return nil
+			}
+		}
+		if !sideBySide && narrowPane == "server" && wasNarrowServer && !leftScrolls && narrowServerScrollFocusedRef.Current {
+			narrowServerScrollFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(serverPaneFocusID())
+				}
+				return nil
+			}
+		}
+		if !sideBySide && narrowPane != "server" && wasNarrowModels && !narrowModelsScrolls && narrowModelsScrollFocusedRef.Current {
+			narrowModelsScrollFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					target := modelsPaneFocusID()
+					markCatTargetFocused(target)
+					appHandle.SetFocus(target)
+				}
+				return nil
+			}
+		}
+		if !leftScrolls {
+			leftScrollFocusedRef.Current = false
+			narrowServerScrollFocusedRef.Current = false
+		}
+		if !rightScrolls {
+			rightScrollFocusedRef.Current = false
+		}
+		if !narrowModelsScrolls {
+			narrowModelsScrollFocusedRef.Current = false
+		}
+		return nil
+	}, sideBySide, narrowPane, leftScrolls, rightScrolls, narrowModelsScrolls, anyModalOpen, overview != nil, engineBusy, effRightTab, firstDlFocusID, firstCatUseID, len(downloaded) > 0, dlFilter != "", len(catalog) > 0, catFilter != "", connecting, offline, catalogLoading, catalogErr != "", p.focusSeq)
+
+	prevUseEffectModalOpenRef := m.UseRef(c, anyModalOpen)
+	m.UseEffect(c, func() m.Cleanup {
+		modalNow := anyModalOpen || anyUIModalOpen()
+		wasModalOpen := prevUseEffectModalOpenRef.Current
+		prevUseEffectModalOpenRef.Current = modalNow
+		if modalNow {
+			postModalPendingRef.Current = false
+			return nil
+		}
+		wasPostModalPending := postModalPendingRef.Current
+		postModalPendingRef.Current = false
+		enteredEmbedded := p.embedded && !prevLayoutEmbeddedRef.Current
+		prevLayoutEmbeddedRef.Current = p.embedded
+		if enteredEmbedded {
+			initFocusStageRef.Current = 2
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			lastFocusSeqRef.Current = p.focusSeq
+			clearModalPreservedFocusRefs()
+			topBarFocused.Store(false)
+			lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+			initFocusStageRef.Current = 2
+			pendingFocusRef.Current.Clear()
+			pendingSearchFocusRef.Current = false
+			prevRightTabRef.Current = effRightTab
+			if appHandle.SetFocus != nil {
+				var target string
+				if !sideBySide && narrowPane == "server" {
+					if overview == nil && overviewLoading {
+						pendingFocusRef.Current.Set("lm-engine-action", "", "lm-pane-server")
+						appHandle.SetFocus("lm-pane-server")
+						return nil
+					}
+					target = serverPaneFocusID()
+				} else {
+					target = modelsPaneFocusID()
+				}
+				markCatTargetFocused(target)
+				appHandle.SetFocus(target)
+			}
+			return nil
+		}
+		preservePostModal := (wasModalOpen || wasPostModalPending) && pendingFocusRef.Current.Target() != "" && !isNavRailFocused()
+		if !preservePostModal {
+			syncTopBarFocus(wasModalOpen)
+		}
+		if appHandle.SetFocus == nil {
+			return nil
+		}
+		if pf := pendingFocusRef.Current.Load(); pf != nil && pf.target != "" {
+			target := pf.target
+			isServerTarget := target == "lm-engine-action" ||
+				target == "lm-add-server-input" || target == "lm-scan-servers" || target == "lm-refresh-sm"
+			parkPostModalWait := func() {
+				if !preservePostModal {
+					return
+				}
+				parkID := "lm-tab-cat"
+				if !sideBySide {
+					if narrowPane == "server" {
+						parkID = "lm-pane-server"
+					} else {
+						parkID = "lm-pane-models"
+					}
+				} else if isServerTarget {
+					parkID = "lm-refresh"
+				} else if effRightTab == "downloaded" {
+					parkID = "lm-tab-dl"
+				} else if effRightTab == "search" {
+					parkID = "lm-tab-hf"
+				}
+				pendingFocusRef.Current.Set(target, pf.source, parkID)
+				markPaneFocus()
+				appHandle.SetFocus(parkID)
+			}
+			if !sideBySide {
+				if isServerTarget && narrowPane != "server" {
+					if preservePostModal {
+						pendingFocusRef.Current.Set(target, pf.source, "lm-pane-server")
+						markPaneFocus()
+						initFocusStageRef.Current = 2
+						appHandle.SetFocus("lm-pane-server")
+						setNarrowPane("server")
+					}
+					return nil
+				}
+				if !isServerTarget && narrowPane == "server" {
+					if preservePostModal {
+						modelsTargetValid := !(((target == "lm-dl-filter" || target == "lm-empty-browse" || target == "__lm-dl-after-del__") && effRightTab != "downloaded") ||
+							((target == "lm-cat-filter" || target == "__lm-cat-auto__" || target == "lm-cat-loading-search" || target == "lm-cat-retry" || target == "lm-cat-sync-empty") && effRightTab != "catalog") ||
+							(target == "lm-hf-query" && effRightTab != "search"))
+						if modelsTargetValid {
+							pendingFocusRef.Current.Set(target, pf.source, "lm-pane-models")
+							markPaneFocus()
+							initFocusStageRef.Current = 2
+							appHandle.SetFocus("lm-pane-models")
+							setNarrowPane("models")
+						} else {
+							pendingFocusRef.Current.ClearIf(target)
+							if target == "__lm-dl-after-del__" {
+								focusedDlDelRef.Current.Store("")
+								deletingMidRef.Current.Store("")
+							}
+							initFocusStageRef.Current = 2
+							markPaneFocus()
+							if overview == nil && overviewLoading && overviewErr == "" {
+								pendingFocusRef.Current.Set("lm-engine-action", "", "lm-pane-server")
+								appHandle.SetFocus("lm-pane-server")
+							} else {
+								appHandle.SetFocus(serverPaneFocusID())
+							}
+						}
+					}
+					return nil
+				}
+			}
+			if ((target == "lm-dl-filter" || target == "lm-empty-browse" || target == "__lm-dl-after-del__") && effRightTab != "downloaded") ||
+				((target == "lm-cat-filter" || target == "__lm-cat-auto__" || target == "lm-cat-loading-search" || target == "lm-cat-retry" || target == "lm-cat-sync-empty") && effRightTab != "catalog") ||
+				(target == "lm-hf-query" && effRightTab != "search") {
+				if preservePostModal {
+					pendingFocusRef.Current.ClearIf(target)
+					if target == "__lm-dl-after-del__" {
+						focusedDlDelRef.Current.Store("")
+						deletingMidRef.Current.Store("")
+					}
+					markPaneFocus()
+					prevRightTabRef.Current = effRightTab
+					initFocusStageRef.Current = 2
+					next := modelsPaneFocusID()
+					markCatTargetFocused(next)
+					appHandle.SetFocus(next)
+				}
+				return nil
+			}
+			origTarget := target
+			if target == "lm-engine-action" {
+				if overview == nil && overviewLoading && overviewErr == "" {
+					parkPostModalWait()
+					return nil
+				}
+				target = serverPaneFocusID()
+			}
+			if target == "__lm-dl-after-del__" {
+				if overviewLoading || (deletingMidPresent && overviewErr == "") {
+					parkPostModalWait()
+					return nil
+				}
+				if focusedDlDelRef.Current.Load() == "" || (deletingMid != "" && focusedDlDelRef.Current.Load() != deletingMid) {
+					pendingFocusRef.Current.ClearIf(origTarget)
+					deletingMidRef.Current.ClearIf(deletingMid)
+					return nil
+				}
+				focusedDlDelRef.Current.Store("")
+				deletingMidRef.Current.Store("")
+				if len(downloaded) > 0 {
+					target = "lm-dl-filter"
+				} else {
+					if dlFilter != "" {
+						setDlFilter("")
+					}
+					target = "lm-empty-browse"
+				}
+			}
+			if target == "lm-dl-filter" && !showDlFilter {
+				target = "lm-empty-browse"
+			}
+			if target == "lm-empty-browse" && len(downloaded) > 0 {
+				if overviewLoading || (deletingMidPresent && overviewErr == "") {
+					parkPostModalWait()
+					return nil
+				}
+				if showDlFilter {
+					target = "lm-dl-filter"
+				} else {
+					pendingFocusRef.Current.ClearIf(origTarget)
+					return nil
+				}
+			}
+			if target == "lm-cat-filter" && !showCatFilter {
+				target = "lm-tab-cat"
+			}
+			if target == "__lm-models-auto__" {
+				if effRightTab == "downloaded" && overview == nil && overviewLoading && overviewErr == "" {
+					parkPostModalWait()
+					return nil
+				}
+				target = modelsPaneFocusID()
+			} else if target == "__lm-cat-auto__" {
+				target = modelsPaneFocusID()
+			} else if target == "lm-cat-loading-search" && !catalogSyncing {
+				target = modelsPaneFocusID()
+			} else if target == "lm-cat-retry" && !(catalogErr != "" && len(catalog) == 0 && !catalogLoading && !connecting && !offline) {
+				target = modelsPaneFocusID()
+			} else if target == "lm-cat-sync-empty" && !(len(catalog) == 0 && catFilter == "" && !connecting && !catalogLoading && !offline && catalogErr == "") {
+				target = modelsPaneFocusID()
+			}
+			pendingFocusRef.Current.ClearIf(origTarget)
+			prevRightTabRef.Current = effRightTab
+			initFocusStageRef.Current = 2
+			markCatTargetFocused(target)
+			if preservePostModal {
+				markPaneFocus()
+			}
 			appHandle.SetFocus(target)
 			return nil
 		}
-		if modelsVisible && effRightTab == "search" && (pendingSearchFocusRef.Current || (prevRightTabRef.Current != "" && prevRightTabRef.Current != "search")) {
+		if modelsVisible && effRightTab == "search" && !topBarFocused.Load() && !isNavRailFocused() && (pendingSearchFocusRef.Current || (prevRightTabRef.Current != "" && prevRightTabRef.Current != "search")) {
 			pendingSearchFocusRef.Current = false
 			prevRightTabRef.Current = effRightTab
 			initFocusStageRef.Current = 2
@@ -4809,87 +13238,269 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 		if strongFocusTarget != "" {
 			initFocusStageRef.Current = 2
+			lastFallbackFocusRef.Current = ""
 			appHandle.SetFocus(strongFocusTarget)
-		} else if fallbackFocusTarget != "" && initFocusStageRef.Current == 0 {
+		} else if fallbackFocusTarget != "" && (initFocusStageRef.Current == 0 || lastFallbackFocusRef.Current != fallbackFocusTarget) {
 			initFocusStageRef.Current = 1
+			lastFallbackFocusRef.Current = fallbackFocusTarget
+			markCatTargetFocused(fallbackFocusTarget)
 			appHandle.SetFocus(fallbackFocusTarget)
 		}
 		return nil
-	}, strongFocusTarget, fallbackFocusTarget, effRightTab, confirmDel != nil, sideBySide, narrowPane)
+	}, strongFocusTarget, fallbackFocusTarget, rightTab, effRightTab, anyModalOpen, sideBySide, narrowPane, overview != nil, overviewLoading, overviewErr != "", deletingMidPresent, catalogLoading, catalogSyncing, catalogErr != "", connecting, offline, showDlFilter, showCatFilter, len(downloaded), focusTick, p.embedded, p.focusSeq)
 
 	var confirmModal m.Node
+	confirmModalScrolls := false
 	if confirmDel != nil {
 		ca := confirmDel
-		confirmModal = uiModal(
+		confirmW, confirmHint := confirmModalMetrics(L, winW, "Cancel", ca.Confirm)
+		confirmInnerW := modalInnerW(confirmW, winW)
+		modalBodyH := modalMaxBodyH(winH, false, true)
+		estH := estimateWrappedLines(confirmInnerW, ca.Message)
+		confirmScrolls := estH > modalBodyH
+		confirmModalScrolls = confirmScrolls
+		confirmBody := m.Text(ca.Message, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))
+		if confirmScrolls {
+			scrollH := max(1, modalBodyH)
+			rightPad := 0
+			if scrollH >= 2 {
+				rightPad = L.ScrollGap
+			}
+			confirmBody = m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Fixed(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "lm-confirm-scroll" {
+						setConfirmDelScrollFocused(true)
+					} else {
+						setConfirmDelScrollFocused(false)
+					}
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "lm-confirm-scroll" {
+						setConfirmDelScrollFocused(false)
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        "lm-confirm-scroll",
+				Focusable: true,
+				Style:     m.NewStyle().WPct(100).H(scrollH).MaxH(scrollH).Fixed(),
+			}, m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(0, rightPad, 0, 0)}, confirmBody)))
+		}
+		if confirmScrolls && confirmDelScrollFocused {
+			confirmBtnsW := m.StringWidth("Cancel") + 4 + L.GapInline + m.StringWidth(ca.Confirm) + 4
+			confirmHintBudget := confirmInnerW - L.GapCol - confirmBtnsW
+			confirmHint = pickFitHint(confirmHintBudget, "↑↓ scroll · esc close", "↑↓ scroll · esc", "esc close", "esc", "")
+		}
+		confirmModal = keyedNode("lm-confirm-modal", uiModal(
 			true,
 			ca.Title,
 			"",
-			L.DialogFormW,
+			confirmW,
 			winW,
 			winH,
-			dialogFooter(L, th, "Esc to cancel",
-				uiBtnAutoFocus("lm-confirm-cancel", "Cancel", m.ButtonText, m.RoleDefault, false, func() { setConfirmDel(nil) }),
+			modalFooter(L, th, confirmHint,
+				uiBtnAutoFocus("lm-confirm-cancel", "Cancel", m.ButtonFlat, m.RoleDefault, false, func() { setConfirmDel(nil) }),
 				uiBtn("lm-confirm-ok", ca.Confirm, m.ButtonSolid, ca.Role, false, func() {
 					setConfirmDel(nil)
 					ca.Run()
 				}),
 			),
 			func() { setConfirmDel(nil) },
-			m.Text(ca.Message, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-		)
+			confirmBody,
+		))
 	}
+	m.UseEffect(c, func() m.Cleanup {
+		setConfirmDelScrollFocused(false)
+		return nil
+	}, confirmDel != nil)
+	m.UseEffect(c, func() m.Cleanup {
+		if !confirmModalScrolls && confirmDelScrollFocused {
+			setConfirmDelScrollFocused(false)
+		}
+		return nil
+	}, confirmModalScrolls, confirmDelScrollFocused)
+
+	// Reset models ScrollView offsets when switching tabs, filters, HF search query, or profile.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if h := rightScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		if h := narrowModelsScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		return nil
+	}, effRightTab, dlFilter, catFilter, hfSearchedQuery, p.profile, link.ProfileSwitchSeq)
+
+	// Reset server ScrollView offsets when the active profile changes.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if h := leftScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		if h := narrowServerScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		return nil
+	}, p.profile, link.ProfileSwitchSeq)
 
 	if sideBySide {
-		leftContent := L.paneWrapStatic(leftNodes...)
-		if leftScrolls {
-			leftContent = L.paneWrap(leftNodes...)
-		}
-		var rightContent m.Node
+		leftContent := m.VStack(leftNodes...).Gap(L.GapBlock).Style(
+			m.NewStyle().WPct(100).PadTRBL(paneTopPad, wsScrollRightPad(L, leftScrolls, 1), rightBotPad, L.PaneX),
+		)
+		rightTopPad := paneTopPad
 		if pinnedRightFilter != nil {
-			padR := L.PaneX
-			if rightScrolls {
-				padR = L.ScrollGap
-			}
-			rightContent = m.VStack(rightNodes...).Gap(L.GapBlock).Style(
-				m.NewStyle().WPct(100).PadTRBL(0, padR, rightBotPad, L.PaneX),
-			)
-		} else if rightScrolls {
-			rightContent = L.paneWrap(rightNodes...)
-		} else {
-			rightContent = L.paneWrapStatic(rightNodes...)
+			rightTopPad = 0
+		}
+		rightPadR := L.PaneX
+		scrollBarW := 0
+		if rightScrolls {
+			rightPadR = L.ScrollGap
+			scrollBarW = 1
+		}
+		rightContent := m.VStack(rightNodes...).Gap(L.GapBlock).Style(
+			m.NewStyle().WPct(100).MaxW(L.MaxFormW).PadTRBL(rightTopPad, rightPadR, rightBotPad, L.PaneX),
+		)
+		leftPaneStyle := m.NewStyle().Grow(2).MinW(0).Basis(m.Cells(0)).HPct(100).Col().
+			WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border)
+		rightPaneStyle := m.NewStyle().Grow(3).MinW(0).Basis(m.Cells(0)).HPct(100).Col()
+		if wideLeftCap {
+			leftPaneStyle = m.NewStyle().W(leftPaneCapW).Fixed().HPct(100).Col().
+				WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border)
+			rightPaneStyle = m.NewStyle().Grow(1).MinW(0).Basis(m.Cells(0)).HPct(100).Col()
 		}
 		leftPane := m.Box(m.Props{
-			Style: m.NewStyle().Grow(2).MinW(0).Basis(m.Cells(0)).HPct(100).Col().
-				WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border),
+			Style: leftPaneStyle,
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				modelsPaneFocusedRef.Current.Store(false)
+				clearUnrelatedPendingFocus(ev)
+				initFocusStageRef.Current = 2
+				if dlFilterFocusedRef.Current || dlFilterFocused {
+					dlFilterFocusedRef.Current = false
+					setDlFilterFocused(false)
+				}
+				if catFilterFocusedRef.Current || catFilterFocused {
+					catFilterFocusedRef.Current = false
+					setCatFilterFocused(false)
+				}
+				if hfQueryFocusedRef.Current || hfQueryFocused {
+					hfQueryFocusedRef.Current = false
+					setHfQueryFocused(false)
+				}
+				hfSearchBtnFocusedRef.Current.Store(false)
+				hfClearFocusedRef.Current.Store(false)
+				focusedHFBtnRef.Current.Store("")
+				syncCatFocusedRef.Current = false
+				narrowModelsRefreshFocusedRef.Current = false
+				emptyDlActionFocusedRef.Current = false
+				emptyInstallFocusedRef.Current = false
+				focusedDlUseRef.Current = ""
+				focusedDlChooseRef.Current = ""
+				focusedDlLoadRef.Current = ""
+				focusedDlCheckRef.Current = ""
+				focusedDlClearRef.Current = ""
+				focusedDlDelRef.Current.Store("")
+				catLoadingSearchFocusedRef.Current = false
+				catRetryFocusedRef.Current = false
+				focusedCatActRef.Current = ""
+				focusedCatUseRef.Current = ""
+				focusedCatClearRef.Current = ""
+				catSyncEmptyFocusedRef.Current = false
+				rightScrollFocusedRef.Current = false
+				narrowModelsScrollFocusedRef.Current = false
+			},
 		},
-			paneHeader(L, th, m.Text("Local Server & Hardware", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText()), refreshBtn("lm-refresh", "Refresh", reloadAll)),
-			m.ScrollView(m.ScrollViewProps{
-				ID:        "lm-left-scroll",
+			paneHeader(L, th, m.Text("Local Server", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText()), refreshBtn("lm-refresh", "Refresh", explicitReloadAll)),
+			wsScrollWrapPad(1, 0, m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).Col(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					leftScrollFocusedRef.Current = ev != nil && ev.Target != nil && ev.Target.ID() == "lm-left-scroll"
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "lm-left-scroll" {
+						leftScrollFocusedRef.Current = false
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        focusableID("lm-left-scroll", leftScrolls),
+				HandleRef: leftScrollRef,
 				Focusable: leftScrolls,
-				Style:     m.NewStyle().WPct(100).Grow(1),
-			}, leftContent),
+				Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
+			}, leftContent))),
 		)
 		rightPaneChildren := []m.Node{
-			paneHeader(L, th, rightTabs, rightHeaderAction),
+			keyedNode("lm-right-hdr", paneHeader(L, th, rightTabs, rightHeaderAction)),
 		}
 		if pinnedRightFilter != nil {
-			filterRightPad := L.PaneX
-			if rightScrolls {
-				filterRightPad = L.ScrollGap + 1
-			}
+			filterBoxW := min(rightPaneW, L.MaxFormW)
+			rightContentW := max(0, filterBoxW-scrollBarW)
+			filterRightPad := rightPadR + max(0, filterBoxW-rightContentW)
 			rightPaneChildren = append(rightPaneChildren, m.Box(m.Props{
-				Style: m.NewStyle().WPct(100).Fixed().PadTRBL(paneTopPad, filterRightPad, 1, L.PaneX),
+				Key:   "lm-filter-" + effRightTab,
+				Style: m.NewStyle().WPct(100).MaxW(L.MaxFormW).Fixed().PadTRBL(paneTopPad, filterRightPad, 1, L.PaneX),
 			}, pinnedRightFilter))
 		}
-		rightPaneChildren = append(rightPaneChildren, m.ScrollView(m.ScrollViewProps{
-			ID:        "lm-right-scroll",
+		rightPaneChildren = append(rightPaneChildren, m.Box(m.Props{
+			Key:   "lm-right-scroll-" + effRightTab,
+			Style: m.NewStyle().WPct(100).MaxW(L.MaxFormW).Grow(1).MinH(0).Basis(m.Cells(0)).Col(),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				rightScrollFocusedRef.Current = ev != nil && ev.Target != nil && ev.Target.ID() == "lm-right-scroll"
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				if ev != nil && ev.Target != nil && ev.Target.ID() == "lm-right-scroll" {
+					rightScrollFocusedRef.Current = false
+				}
+			},
+		}, m.ScrollView(m.ScrollViewProps{
+			ID:        focusableID("lm-right-scroll", rightScrolls),
+			HandleRef: rightScrollRef,
 			Focusable: rightScrolls,
-			Style:     m.NewStyle().WPct(100).Grow(1),
-		}, rightContent))
+			Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
+		}, rightContent)))
 		rightPane := m.Box(m.Props{
-			Style: m.NewStyle().Grow(3).MinW(0).Basis(m.Cells(0)).HPct(100).Col(),
+			Style: rightPaneStyle,
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				modelsPaneFocusedRef.Current.Store(true)
+				clearUnrelatedPendingFocus(ev)
+				if addSrvFocusedRef.Current || addSrvFocused {
+					addSrvFocusedRef.Current = false
+					setAddSrvFocused(false)
+				}
+				engineActionFocusedRef.Current = false
+				retryOvFocusedRef.Current = false
+				focusedRetryBackendRef.Current = ""
+				focusedJobToggleRef.Current = ""
+				addDiscoveredSrvFocusedRef.Current.Store(0)
+				addSrvBtnFocusedRef.Current.Store(false)
+				leftScrollFocusedRef.Current = false
+				narrowServerScrollFocusedRef.Current = false
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					modelsPaneFocusedRef.Current.Store(false)
+				}
+			},
 		}, rightPaneChildren...)
-		return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Row()},
+		return m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).HPct(100).Row(),
+			OnFocusCapture: func(*m.FocusEvent) {
+				markPaneFocus()
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					paneFocusedRef.Current.Store(false)
+					if ev != nil && ev.RelatedTarget != nil {
+						initFocusStageRef.Current = 2
+						pendingFocusRef.Current.Clear()
+						pendingSearchFocusRef.Current = false
+					}
+				}
+			},
+		},
 			leftPane,
 			rightPane,
 			confirmModal,
@@ -4897,72 +13508,159 @@ var localModelsComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	}
 
 	narrowSwitcher := m.HStack(
-		segmentedChip("lm-pane-server", "Server", m.Color{}, narrowPane == "server", func() {
-			setNarrowPane("server")
-		}),
-		segmentedChip("lm-pane-models", "Models", m.Color{}, narrowPane != "server", func() {
-			setNarrowPane("models")
-		}),
+		segmentedChip("lm-pane-server", "Server", m.Color{}, narrowPane == "server", openNarrowServer),
+		segmentedChip("lm-pane-models", "Models", m.Color{}, narrowPane != "server", openNarrowModels),
 	).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
 
 	if narrowPane == "server" {
-		narrowServerContent := L.paneWrapStatic(leftNodes...)
+		narrowServerPadR := L.PaneX
 		if leftScrolls {
-			narrowServerContent = L.paneWrap(leftNodes...)
+			narrowServerPadR = L.ScrollGap
 		}
-		return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col()},
-			paneHeader(L, th, narrowSwitcher, refreshBtn("lm-refresh-sm", "Refresh", reloadAll)),
-			m.Box(m.Props{Key: "lm-narrow-server", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()},
-				m.ScrollView(m.ScrollViewProps{
-					ID:        "lm-narrow-server-scroll",
+		narrowServerContent := m.VStack(leftNodes...).Gap(L.GapBlock).Style(
+			m.NewStyle().WPct(100).MaxW(L.MaxFormW).PadTRBL(paneTopPad, narrowServerPadR, rightBotPad, L.PaneX),
+		)
+		return m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).HPct(100).Col(),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				markPaneFocus()
+				clearUnrelatedPendingFocus(ev)
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					paneFocusedRef.Current.Store(false)
+					if ev != nil && ev.RelatedTarget != nil {
+						initFocusStageRef.Current = 2
+						pendingFocusRef.Current.Clear()
+						pendingSearchFocusRef.Current = false
+					}
+				}
+			},
+		},
+			paneHeader(L, th, narrowSwitcher, refreshBtn("lm-refresh-sm", "Refresh", explicitReloadAll)),
+			m.Box(m.Props{
+				Key:   "lm-narrow-server",
+				Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col(),
+				OnFocusCapture: func(*m.FocusEvent) {
+					modelsPaneFocusedRef.Current.Store(false)
+					initFocusStageRef.Current = 2
+				},
+			},
+				m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col(),
+					OnFocusCapture: func(ev *m.FocusEvent) {
+						narrowServerScrollFocusedRef.Current = ev != nil && ev.Target != nil && ev.Target.ID() == "lm-narrow-server-scroll"
+					},
+					OnBlurCapture: func(ev *m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						if ev != nil && ev.Target != nil && ev.Target.ID() == "lm-narrow-server-scroll" {
+							narrowServerScrollFocusedRef.Current = false
+						}
+					},
+				}, m.ScrollView(m.ScrollViewProps{
+					ID:        focusableID("lm-narrow-server-scroll", leftScrolls),
+					HandleRef: narrowServerScrollRef,
 					Focusable: leftScrolls,
 					Style:     m.NewStyle().WPct(100).Grow(1),
-				}, narrowServerContent),
+				}, narrowServerContent)),
 			),
 			confirmModal,
 		)
 	}
 
-	narrowHdrRight := refreshBtn("lm-refresh-sm", "Refresh", reloadAll)
+	var narrowHdrRight m.Node
 	if effRightTab == "catalog" && rightHeaderAction != nil {
 		narrowHdrRight = rightHeaderAction
+	} else {
+		narrowHdrRight = m.Box(m.Props{
+			Style:          m.NewStyle().Fixed(),
+			OnFocusCapture: func(*m.FocusEvent) { narrowModelsRefreshFocusedRef.Current = true },
+			OnBlurCapture: func(*m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				narrowModelsRefreshFocusedRef.Current = false
+			},
+		}, refreshBtn("lm-refresh-sm", "Refresh", explicitReloadAll))
 	}
-	tabsBotPad := 1
-	modelsPinnedH := paneTopPad + 2
-	if pinnedRightFilter != nil {
-		tabsBotPad = 0
-		modelsPinnedH = paneTopPad + 4
-	}
-	narrowModelsAvailH := max(4, availH-modelsPinnedH)
-	narrowRightBodyH := max(0, estRightH-paneTopPad)
-	narrowModelsScrolls := narrowRightBodyH > narrowModelsAvailH
 	narrowPadR := L.PaneX
-	narrowFilterPadR := L.PaneX
+	narrowScrollBarW := 0
 	if narrowModelsScrolls {
 		narrowPadR = L.ScrollGap
-		narrowFilterPadR = L.ScrollGap + 1
+		narrowScrollBarW = 1
 	}
+	narrowContentW := min(max(0, rightPaneW-narrowScrollBarW), L.MaxFormW)
+	narrowFilterBoxW := min(rightPaneW, L.MaxFormW)
+	narrowFilterPadR := narrowPadR + max(0, narrowFilterBoxW-narrowContentW)
 	narrowModelsChildren := []m.Node{
-		m.Box(m.Props{
-			Style: m.NewStyle().WPct(100).Fixed().PadTRBL(paneTopPad, L.PaneX, tabsBotPad, L.PaneX),
-		}, rightTabs),
+		m.VStack(
+			m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Fixed().PadTRBL(narrowTabsTopPad, L.PaneX, 0, L.PaneX),
+			}, rightTabs),
+			m.Divider(),
+		).Gap(0).Style(m.NewStyle().WPct(100).Fixed()).Key("lm-narrow-models-tabs"),
 	}
 	if pinnedRightFilter != nil {
 		narrowModelsChildren = append(narrowModelsChildren, m.Box(m.Props{
-			Style: m.NewStyle().WPct(100).Fixed().PadTRBL(1, narrowFilterPadR, 1, L.PaneX),
+			Key:   "lm-filter-" + effRightTab,
+			Style: m.NewStyle().WPct(100).MaxW(L.MaxFormW).Fixed().PadTRBL(1, narrowFilterPadR, 1, L.PaneX),
 		}, pinnedRightFilter))
 	}
-	narrowModelsChildren = append(narrowModelsChildren, m.ScrollView(m.ScrollViewProps{
-		ID:        "lm-narrow-models-scroll",
+	narrowModelsChildren = append(narrowModelsChildren, m.Box(m.Props{
+		Key:   "lm-narrow-models-scroll-" + effRightTab,
+		Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			narrowModelsScrollFocusedRef.Current = ev != nil && ev.Target != nil && ev.Target.ID() == "lm-narrow-models-scroll"
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if anyUIModalOpen() {
+				return
+			}
+			if ev != nil && ev.Target != nil && ev.Target.ID() == "lm-narrow-models-scroll" {
+				narrowModelsScrollFocusedRef.Current = false
+			}
+		},
+	}, m.ScrollView(m.ScrollViewProps{
+		ID:        focusableID("lm-narrow-models-scroll", narrowModelsScrolls),
+		HandleRef: narrowModelsScrollRef,
 		Focusable: narrowModelsScrolls,
 		Style:     m.NewStyle().WPct(100).Grow(1),
 	}, m.VStack(rightNodes...).Gap(L.GapBlock).Style(
-		m.NewStyle().WPct(100).PadTRBL(0, narrowPadR, rightBotPad, L.PaneX),
-	)))
+		m.NewStyle().WPct(100).MaxW(L.MaxFormW).PadTRBL(narrowContentTopPad, narrowPadR, rightBotPad, L.PaneX),
+	))))
 
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col()},
+	return m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).Col(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			markPaneFocus()
+			clearUnrelatedPendingFocus(ev)
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				paneFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil {
+					initFocusStageRef.Current = 2
+					pendingFocusRef.Current.Clear()
+					pendingSearchFocusRef.Current = false
+				}
+			}
+		},
+	},
 		paneHeader(L, th, narrowSwitcher, narrowHdrRight),
-		m.Box(m.Props{Key: "lm-narrow-models", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()}, narrowModelsChildren...),
+		m.Box(m.Props{
+			Key:   "lm-narrow-models",
+			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col(),
+			OnFocusCapture: func(*m.FocusEvent) {
+				modelsPaneFocusedRef.Current.Store(true)
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if !anyUIModalOpen() && !anyModalOpen && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					modelsPaneFocusedRef.Current.Store(false)
+				}
+			},
+		}, narrowModelsChildren...),
 		confirmModal,
 	)
 })
@@ -4991,14 +13689,30 @@ func voiceStageLabel(st speechv1.VoiceStage) string {
 	}
 }
 
-// sentenceCase capitalizes the first rune and ensures trailing terminal punctuation.
+// sentenceCase capitalizes the first rune while preserving intentional camelCase brand names
+// (such as xAI, iOS, macOS, eSpeak) and ensures trailing terminal punctuation.
 func sentenceCase(raw string) string {
 	s := strings.TrimSpace(state.CleanText(raw))
 	if s == "" {
 		return ""
 	}
 	runes := []rune(s)
-	runes[0] = unicode.ToUpper(runes[0])
+	preserveLeadingCase := false
+	for i := 1; i < len(runes); i++ {
+		if unicode.IsSpace(runes[i]) {
+			break
+		}
+		if unicode.IsUpper(runes[i]) {
+			preserveLeadingCase = true
+			break
+		}
+		if !unicode.IsLetter(runes[i]) && !unicode.IsDigit(runes[i]) {
+			break
+		}
+	}
+	if !preserveLeadingCase {
+		runes[0] = unicode.ToUpper(runes[0])
+	}
 	s = string(runes)
 	last := runes[len(runes)-1]
 	if last != '.' && last != '!' && last != '?' && last != '…' {
@@ -5036,26 +13750,93 @@ func formatVoiceInstallHint(raw string) string {
 	return "Install with: " + s
 }
 
+// indexFoldASCII finds the first ASCII case-insensitive occurrence of phrase in s[from:],
+// returning its byte offset in s or -1 if not found. Matching bytes directly on s avoids
+// UTF-8 byte-offset shifts when non-ASCII runes change byte length under strings.ToLower.
+func indexFoldASCII(s, phrase string, from int) int {
+	n := len(phrase)
+	if n == 0 {
+		if from >= 0 && from <= len(s) {
+			return from
+		}
+		return -1
+	}
+	if from < 0 {
+		from = 0
+	}
+	limit := len(s) - n
+	if from > limit {
+		return -1
+	}
+	foldByte := func(b byte) byte {
+		if b >= 'A' && b <= 'Z' {
+			return b + ('a' - 'A')
+		}
+		return b
+	}
+	first := foldByte(phrase[0])
+	for i := from; i <= limit; i++ {
+		if foldByte(s[i]) != first {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			if foldByte(s[i+j]) != foldByte(phrase[j]) {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
 // replaceSlashPhrase replaces case-insensitive occurrences of phrase (plus up to argCount
 // trailing argument tokens) with replacement while ignoring slashes inside URLs or paths.
 func replaceSlashPhrase(s, phrase string, argCount int, replacement string) string {
-	lowPhrase := strings.ToLower(phrase)
+	if phrase == "" {
+		return s
+	}
 	searchFrom := 0
 	for searchFrom < len(s) {
-		low := strings.ToLower(s[searchFrom:])
-		rel := strings.Index(low, lowPhrase)
-		if rel < 0 {
+		idx := indexFoldASCII(s, phrase, searchFrom)
+		if idx < 0 {
 			return s
 		}
-		idx := searchFrom + rel
-		if strings.HasPrefix(phrase, "/") && idx > 0 {
+		if idx > 0 {
 			prev := s[idx-1]
-			if prev != ' ' && prev != '\t' && prev != '(' && prev != '[' && prev != '"' && prev != '\'' && prev != '`' {
+			if strings.HasPrefix(phrase, "/") {
+				if prev != ' ' && prev != '\t' && prev != '\n' && prev != '\r' && prev != '(' && prev != '[' && prev != '"' && prev != '\'' && prev != '`' {
+					searchFrom = idx + 1
+					continue
+				}
+			} else if (phrase[0] >= 'a' && phrase[0] <= 'z') || (phrase[0] >= 'A' && phrase[0] <= 'Z') {
+				if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == '/' {
+					searchFrom = idx + 1
+					continue
+				}
+			}
+		}
+		end := idx + len(phrase)
+		if end < len(s) {
+			next := s[end]
+			if next == '/' || next == '_' || next == '-' ||
+				(next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9') {
 				searchFrom = idx + 1
 				continue
 			}
 		}
-		end := idx + len(phrase)
+		var wrapClose byte
+		if idx > 0 {
+			switch s[idx-1] {
+			case '[':
+				wrapClose = ']'
+			case '"', '\'', '`':
+				wrapClose = s[idx-1]
+			}
+		}
 		for range argCount {
 			rest := s[end:]
 			if len(rest) == 0 || rest[0] != ' ' {
@@ -5065,12 +13846,21 @@ func replaceSlashPhrase(s, phrase string, argCount int, replacement string) stri
 			for j < len(rest) && rest[j] == ' ' {
 				j++
 			}
-			if j >= len(rest) {
+			if j >= len(rest) || rest[j] == '(' {
 				break
 			}
 			k := j
-			for k < len(rest) && rest[k] != ' ' && rest[k] != '.' && rest[k] != ',' && rest[k] != ';' && rest[k] != ')' {
+			for k < len(rest) && rest[k] != ' ' && rest[k] != '\t' && rest[k] != '\n' && rest[k] != '\r' {
 				k++
+			}
+			for k > j {
+				b := rest[k-1]
+				if b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' || b == ')' ||
+					(wrapClose != 0 && b == wrapClose && rest[j] != s[idx-1]) {
+					k--
+					continue
+				}
+				break
 			}
 			if k == j {
 				break
@@ -5087,21 +13877,54 @@ func replaceSlashPhrase(s, phrase string, argCount int, replacement string) stri
 	return s
 }
 
+// isOnlyWakeDisabledHint reports whether raw only states that the wake word is turned off,
+// without any leading or trailing audio, device, engine, or runtime problem.
+func isOnlyWakeDisabledHint(raw string) bool {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	if low == "" || strings.Contains(low, "/wake off") {
+		return false
+	}
+	if !strings.Contains(low, "/wake on") && !strings.Contains(low, "wake word is off") {
+		return false
+	}
+	rest := low
+	for _, part := range []string{
+		"the wake word is off",
+		"wake word is off",
+		"turn it on with /wake on",
+		"turn it on using /wake on",
+		"enable it with /wake on",
+		"enable wake word with /wake on",
+		"run /wake on",
+		"with /wake on",
+		"/wake on",
+	} {
+		rest = strings.ReplaceAll(rest, part, "")
+	}
+	return strings.Trim(rest, " \t\r\n.,;:!?-") == ""
+}
+
+// voiceErrorMessage formats a voice RPC error for display, scrubbing CLI slash commands
+// while preserving the raw error message if normalization returns empty.
+func voiceErrorMessage(err error) string {
+	raw := state.ErrorMessage(err)
+	return cmp.Or(cleanVoiceGuidance(raw), raw)
+}
+
 // cleanVoiceGuidance normalizes backend voice hints into TUI-native sentence-cased copy.
 func cleanVoiceGuidance(raw string) string {
 	s := strings.TrimSpace(state.CleanText(raw))
 	if s == "" {
 		return ""
 	}
-	low := strings.ToLower(s)
-	if strings.Contains(low, "/wake on") && !strings.Contains(low, "/wake off") {
-		if strings.Contains(low, "host voice") || strings.Contains(low, "voice.here") {
-			return "Enable Wake Word to use host voice."
-		}
+	if isOnlyWakeDisabledHint(s) {
 		return "Enable Wake Word using the Wake enabled toggle."
 	}
 	s = replaceSlashPhrase(s, "with /wake off and /wake on", 0, "using the Wake enabled toggle")
 	s = replaceSlashPhrase(s, "/wake off and /wake on", 0, "the Wake enabled toggle")
+	s = replaceSlashPhrase(s, "Run /wake on", 0, "Enable Wake Word using the Wake enabled toggle")
+	s = replaceSlashPhrase(s, "with /wake on", 0, "using the Wake enabled toggle")
+	s = replaceSlashPhrase(s, "/wake on", 0, "the Wake enabled toggle")
 	s = replaceSlashPhrase(s, "Run /wake install", 1, "Use the Install button")
 	s = replaceSlashPhrase(s, "with /wake install", 1, "using the Install button")
 	s = replaceSlashPhrase(s, "/wake install", 1, "Use the Install button")
@@ -5121,18 +13944,36 @@ func cleanVoiceGuidance(raw string) string {
 	s = replaceSlashPhrase(s, "Run /wake", 1, "Use the Wake Word controls")
 	s = replaceSlashPhrase(s, "with /wake", 1, "using the Wake Word controls")
 	s = replaceSlashPhrase(s, "/wake", 1, "Wake Word")
-	s = replaceSlashPhrase(s, "with /programs install", 1, "from System > Tools & Programs")
-	s = replaceSlashPhrase(s, "/programs install", 1, "Install from System > Tools & Programs")
+	s = replaceSlashPhrase(s, "with /programs install", 1, "from System > Programs")
+	s = replaceSlashPhrase(s, "/programs install", 1, "Install from System > Programs")
+	s = replaceSlashPhrase(s, "in /programs", 0, "in System > Programs")
+	s = replaceSlashPhrase(s, "with /programs", 0, "in System > Programs")
+	s = replaceSlashPhrase(s, "/programs", 0, "System > Programs")
+	s = replaceSlashPhrase(s, "Run /setup", 0, "Open Setup")
+	s = replaceSlashPhrase(s, "in /setup", 0, "in Setup")
+	s = replaceSlashPhrase(s, "with /setup", 0, "in Setup")
+	s = replaceSlashPhrase(s, "using /setup", 0, "in Setup")
+	s = replaceSlashPhrase(s, "/setup", 0, "Setup")
+	s = replaceSlashPhrase(s, "or type /model", 0, "or open the Model picker")
+	s = replaceSlashPhrase(s, "type /model", 0, "Open the Model picker")
+	s = replaceSlashPhrase(s, "or run /model", 0, "or open the Model picker")
+	s = replaceSlashPhrase(s, "run /model", 0, "Open the Model picker")
+	s = replaceSlashPhrase(s, "using /model", 0, "in the Model picker")
+	s = replaceSlashPhrase(s, "in /model", 0, "in the Model picker")
+	s = replaceSlashPhrase(s, "with /model", 0, "in the Model picker")
+	s = replaceSlashPhrase(s, "/model", 0, "Model picker")
 	s = replaceSlashPhrase(s, "/settings tts or /settings stt", 0, "Settings")
 	s = replaceSlashPhrase(s, "/settings", 1, "Settings")
-	s = replaceSlashPhrase(s, "with /providers", 0, "in Cloud & Accounts")
-	s = replaceSlashPhrase(s, "/providers", 0, "Cloud & Accounts")
+	s = replaceSlashPhrase(s, "with /providers", 0, "in Providers")
+	s = replaceSlashPhrase(s, "/providers", 0, "Providers")
+	s = replaceSlashPhrase(s, "Run /recognition on", 0, "Turn on the Speech-to-Text Enabled toggle")
 	s = replaceSlashPhrase(s, "with /recognition on", 0, "using the Speech-to-Text Enabled toggle")
+	s = replaceSlashPhrase(s, "/recognition on", 0, "the Speech-to-Text Enabled toggle")
 	s = replaceSlashPhrase(s, "with /recognition", 1, "using Engine")
 	s = replaceSlashPhrase(s, "/recognition", 1, "Speech-to-Text settings")
 	s = replaceSlashPhrase(s, "with /speech", 1, "using Engine")
 	s = replaceSlashPhrase(s, "/speech", 1, "Text-to-Speech settings")
-	s = replaceSlashPhrase(s, "with /voice here on", 0, "using Start Host Voice")
+	s = replaceSlashPhrase(s, "with /voice here on", 0, "using Host Voice")
 	s = replaceSlashPhrase(s, "with /voice live", 1, "in Settings")
 	s = replaceSlashPhrase(s, "/voice", 2, "Voice settings")
 	s = strings.NewReplacer(
@@ -5141,6 +13982,81 @@ func cleanVoiceGuidance(raw string) string {
 		"speech to text", "speech-to-text",
 	).Replace(s)
 	return sentenceCase(s)
+}
+
+// cleanLocalGuidance rewrites backend llama.cpp CLI slash hints into TUI-native wording.
+func cleanLocalGuidance(raw string) string {
+	s := strings.TrimSpace(state.CleanText(raw))
+	if s == "" {
+		return ""
+	}
+	s = replaceSlashPhrase(s, "a server /llamacpp servers found", 0, "a local server in Local Models")
+	s = replaceSlashPhrase(s, "See /llamacpp servers", 0, "Scan Servers in Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp servers", 0, "Local Models")
+	s = replaceSlashPhrase(s, "and /llamacpp resume", 1, "and Resume")
+	s = replaceSlashPhrase(s, "Run /llamacpp resume", 1, "Use Resume")
+	s = replaceSlashPhrase(s, "/llamacpp resume", 1, "Resume")
+	s = replaceSlashPhrase(s, "See /llamacpp jobs", 0, "Check Jobs in Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp jobs", 0, "Jobs in Local Models")
+	s = replaceSlashPhrase(s, "then run /llamacpp install", 0, "then use Install Engine")
+	s = replaceSlashPhrase(s, "then /llamacpp install", 0, "then use Install Engine")
+	s = replaceSlashPhrase(s, "Run /llamacpp install", 0, "Use Install Engine")
+	s = replaceSlashPhrase(s, "/llamacpp install", 0, "Install Engine")
+	s = replaceSlashPhrase(s, "Run /llamacpp start", 0, "Use Start Server")
+	s = replaceSlashPhrase(s, "/llamacpp start", 0, "Start Server")
+	s = replaceSlashPhrase(s, "Run /llamacpp stop", 0, "Use Stop Server")
+	s = replaceSlashPhrase(s, "/llamacpp stop", 0, "Stop Server")
+	s = replaceSlashPhrase(s, "Run /llamacpp delete", 1, "Delete it in Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp delete", 1, "Delete in Local Models")
+	s = replaceSlashPhrase(s, "Run /llamacpp use", 1, "Use it in Local Models")
+	s = replaceSlashPhrase(s, "with /llamacpp use", 1, "in Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp use", 1, "Use in Local Models")
+	s = replaceSlashPhrase(s, "with /llamacpp download", 1, "in Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp download", 1, "Local Models")
+	s = replaceSlashPhrase(s, "with /llamacpp engine", 1, "in Settings")
+	s = replaceSlashPhrase(s, "run /llamacpp engine", 1, "choose an engine in Settings")
+	s = replaceSlashPhrase(s, "/llamacpp engine", 1, "Settings")
+	s = replaceSlashPhrase(s, "Run /llamacpp models", 0, "Check Local Models")
+	s = replaceSlashPhrase(s, "See /llamacpp models", 0, "Check Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp models", 0, "Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp catalog", 0, "the Catalog tab")
+	s = replaceSlashPhrase(s, "/llamacpp search", 0, "Hugging Face search")
+	s = replaceSlashPhrase(s, "/llamacpp status", 0, "Local Models")
+	s = replaceSlashPhrase(s, "/llamacpp", 1, "Local Models")
+	s = replaceSlashPhrase(s, "with /programs update", 0, "in System -> Programs")
+	s = replaceSlashPhrase(s, "/programs update", 1, "System -> Programs")
+	s = replaceSlashPhrase(s, "with /programs check", 1, "in System -> Programs")
+	s = replaceSlashPhrase(s, "/programs check", 1, "Checking in System -> Programs")
+	s = replaceSlashPhrase(s, "with /programs pin", 2, "in System -> Programs")
+	s = replaceSlashPhrase(s, "/programs pin", 2, "System -> Programs")
+	s = replaceSlashPhrase(s, "with /programs install", 1, "from System -> Programs")
+	s = replaceSlashPhrase(s, "/programs install", 1, "Install from System -> Programs")
+	s = replaceSlashPhrase(s, "/programs", 1, "System -> Programs")
+	s = replaceSlashPhrase(s, "or type /model", 0, "or open the Model picker")
+	s = replaceSlashPhrase(s, "type /model", 0, "Open the Model picker")
+	s = replaceSlashPhrase(s, "or run /model", 0, "or open the Model picker")
+	s = replaceSlashPhrase(s, "run /model", 0, "Open the Model picker")
+	s = replaceSlashPhrase(s, "using /model", 0, "in the Model picker")
+	s = replaceSlashPhrase(s, "in /model", 0, "in the Model picker")
+	s = replaceSlashPhrase(s, "with /model", 0, "in the Model picker")
+	s = replaceSlashPhrase(s, "/model", 0, "Model picker")
+	s = replaceSlashPhrase(s, "/settings llamacpp", 0, "Settings")
+	s = replaceSlashPhrase(s, "/settings", 1, "Settings")
+	s = replaceSlashPhrase(s, "or type /providers", 0, "or open Providers")
+	s = replaceSlashPhrase(s, "type /providers", 0, "Open Providers")
+	s = replaceSlashPhrase(s, "under /providers", 0, "in Providers")
+	s = replaceSlashPhrase(s, "with /providers enable", 1, "in Providers")
+	s = replaceSlashPhrase(s, "with /providers connect", 3, "in Providers")
+	s = replaceSlashPhrase(s, "with /providers add", 2, "in Providers")
+	s = replaceSlashPhrase(s, "in /providers", 0, "in Providers")
+	s = replaceSlashPhrase(s, "with /providers", 0, "in Providers")
+	s = replaceSlashPhrase(s, "/providers", 0, "Providers")
+	s = replaceSlashPhrase(s, "Run /setup", 0, "Open Setup")
+	s = replaceSlashPhrase(s, "in /setup", 0, "in Setup")
+	s = replaceSlashPhrase(s, "with /setup", 0, "in Setup")
+	s = replaceSlashPhrase(s, "using /setup", 0, "in Setup")
+	s = replaceSlashPhrase(s, "/setup", 0, "Setup")
+	return s
 }
 
 // cleanAudioDeviceDesc shortens verbose OS default audio descriptions into concise labels.
@@ -5175,17 +14091,34 @@ func isRedundantSpeechHindrance(cause, install string) bool {
 	return false
 }
 
-// compactHostHint formats a concise 1-line note explaining why host voice is unavailable.
-func compactHostHint(here *speechv1.HereState) string {
-	if here == nil || here.GetAvailable() {
-		return ""
+// compactHostHint formats a concise note for a running silent host-voice microphone
+// or an unavailable host-voice state, returning warn=true for active silent-mic warnings.
+func compactHostHint(here *speechv1.HereState) (string, bool) {
+	if here == nil {
+		return "", false
+	}
+	if here.GetRunning() && here.GetSilent() {
+		s := strings.TrimSpace(cleanVoiceGuidance(here.GetHint()))
+		if s == "" {
+			return "Microphone input is silent.", true
+		}
+		if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "!") && !strings.HasSuffix(s, "?") && !strings.HasSuffix(s, "…") {
+			s += "."
+		}
+		return s, true
+	}
+	if here.GetAvailable() {
+		return "", false
 	}
 	raw := strings.TrimSpace(state.CleanText(here.GetHint()))
-	low := strings.ToLower(raw)
-	if raw == "" || strings.Contains(low, "/wake") || strings.Contains(low, "wake word") {
-		return "Enable Wake Word for host voice"
+	if raw == "" || isOnlyWakeDisabledHint(raw) {
+		return "Enable Wake Word for host voice.", false
 	}
-	return strings.TrimSuffix(cleanVoiceGuidance(raw), ".")
+	s := strings.TrimSpace(cleanVoiceGuidance(raw))
+	if s != "" && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "!") && !strings.HasSuffix(s, "?") && !strings.HasSuffix(s, "…") {
+		s += "."
+	}
+	return s, false
 }
 
 // compactWakeHint returns a concise inline status hint for the Wake Word section.
@@ -5222,6 +14155,19 @@ func compactWakeHint(ws *speechv1.WakeStatusReply, eng *speechv1.WakeEngine, can
 	return string(runes)
 }
 
+// speechOptionDetail formats a concise description for TTS/STT engine chooser options,
+// replacing verbose missing-key notices so they stay readable on narrow screens.
+func speechOptionDetail(stateLabel, missing, about string) string {
+	if strings.EqualFold(strings.TrimSpace(state.CleanText(stateLabel)), "Needs an API key") {
+		lowMissing := strings.ToLower(state.CleanText(missing))
+		if strings.Contains(lowMissing, "cannot synthesize speech with the current settings") ||
+			strings.Contains(lowMissing, "cannot transcribe") {
+			return "Add an API key in Providers."
+		}
+	}
+	return cleanVoiceGuidance(cmp.Or(missing, about))
+}
+
 // voiceProviderName selects the first usable display name, mapping raw "none" to "Not configured".
 func voiceProviderName(fallback string, candidates ...string) string {
 	sawNone := false
@@ -5242,94 +14188,573 @@ func voiceProviderName(fallback string, candidates ...string) string {
 	return fallback
 }
 
-// voiceSpeechComp renders the Voice & Speech sub-tab backed by SpeechService, VoiceService, and ConfigService.Options.
+type voiceEngineOption struct {
+	ID          string
+	Title       string
+	StatusLabel string
+	Detail      string
+	Active      bool
+	Ready       bool
+	CanInstall  bool
+	Installing  bool
+	InstallName string
+	OnSelect    func()
+	OnInstall   func()
+}
+
+type pointerRowBtnProps struct {
+	id       string
+	label    string
+	disabled bool
+	loading  bool
+	selected bool
+	onClick  func()
+}
+
+// pointerRowBtn renders a non-focusable pointer-only flat primary action inside VirtualList rows
+// so Tab exits the list instead of trapping keyboard focus across every row's action button.
+var pointerRowBtn = m.Component(func(c *m.Ctx, p pointerRowBtnProps) m.Node {
+	th := m.UseTheme(c)
+	hovered, setHovered := m.UseState(c, false)
+	var bg, fg m.Color
+	bold := false
+	if p.loading {
+		bg = th.BGInset
+		fg = th.FGSecondary
+		if p.selected {
+			bg = m.Mix(th.BGInset, th.Primary, 0.20)
+			fg = th.FGHighlight
+		}
+	} else if p.disabled {
+		bg = th.BGInset
+		fg = th.FGDisabled
+	} else {
+		fg = th.Primary
+		bg = m.Mix(th.BG, th.Primary, 0.16)
+		if th.Mode == m.ModeLight {
+			bg = m.Mix(th.BG, th.Primary, 0.12)
+			fg = m.Mix(th.FGHighlightStrong, th.Primary, 0.72)
+		}
+		if p.selected {
+			bg = m.Mix(th.FGHighlightBG, th.Primary, 0.24)
+			fg = th.FGHighlightStrong
+			bold = true
+			if hovered {
+				bg = m.Mix(th.FGHighlightBG, th.Primary, 0.36)
+			}
+		} else if hovered {
+			bg = m.Mix(th.BGSecondaryHover, th.Primary, 0.18)
+			fg = th.FGHighlightStrong
+		}
+	}
+	st := m.NewStyle().Fixed().H(1).Row().Align(m.AlignCenter).Justify(m.JustifyCenter).
+		GapAll(1).PadXY(2, 0).BGColor(bg).FGColor(fg)
+	if !p.disabled && !p.loading {
+		st.MouseShape = m.MouseShapePointer
+	}
+	lblSt := m.NewStyle().FGColor(fg).BGColor(bg).NoWrapText()
+	if bold {
+		lblSt = lblSt.Bold()
+	}
+	var parts []m.Node
+	if p.loading {
+		spinSt := m.NewStyle()
+		if bg.IsSet() {
+			spinSt = spinSt.BGColor(bg)
+		}
+		parts = append(parts, m.Spinner(m.SpinnerProps{Style: spinSt}))
+	}
+	parts = append(parts, m.Text(p.label, lblSt))
+	return m.Surface(m.SurfaceProps{
+		ID:         p.id,
+		Focusable:  false,
+		Borderless: true,
+		Rounded:    m.RadiusNone,
+		Hovered:    hovered && !p.disabled && !p.loading,
+		Focused:    false,
+		Style:      st,
+		OnClick: func(ev *m.MouseEvent) {
+			ev.StopPropagation()
+			if !p.disabled && !p.loading && p.onClick != nil {
+				p.onClick()
+			}
+		},
+		OnMouseEnter: func(*m.MouseEvent) { setHovered(true) },
+		OnMouseLeave: func(*m.MouseEvent) { setHovered(false) },
+	}, parts...)
+})
+
+type stagedDeviceChoice struct {
+	val string
+}
+
+type voiceSpeechState struct {
+	voice    *speechv1.VoiceReply
+	wake     *speechv1.WakeStatusReply
+	services *speechv1.ServicesReply
+	here     *speechv1.HereState
+	loaded   bool
+	loading  bool
+	err      string
+	resync   bool
+}
+
+type voiceDevicesState struct {
+	micOpts     []*configv1.Option
+	micNote     string
+	micDiverged bool
+	micIdx      int
+	spkOpts     []*configv1.Option
+	spkNote     string
+	spkIdx      int
+	loaded      bool
+	loading     bool
+	err         string
+	resync      bool
+}
+
+type voicePhraseState struct {
+	open     bool
+	saving   bool
+	saveKind string // "", "save", or "reset"
+	err      string
+}
+
+// voiceSpeechComp renders the Voice view backed by SpeechService, VoiceService, and ConfigService.Options.
 var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 	th := m.UseTheme(c)
 	win := m.UseWindowSize(c)
+	appHandle := m.UseApp(c)
 	L := p.layout
+	link := m.UseStore(c, p.app.Link)
+	connecting := link.Phase == state.PhaseConnecting && p.app.Client() == nil
+	offline := p.app.Client() == nil && link.Phase != state.PhaseConnecting
 	ptt := m.UseStore(c, p.app.Voice)
 	wakeInst := m.UseStore(c, p.app.WakeInstall)
+	globalModalOpen := useAnyUIModalOpen(c)
+	winW := win.W
+	if winW <= 0 {
+		winW = 180
+	}
+	effW := p.paneW
+	if effW <= 0 {
+		effW = winW
+	}
+	winH := win.H
+	if winH <= 0 {
+		winH = 28
+	}
+	sideBySide := effW >= provSplitBreakpoint
 
-	voiceReply, setVoiceReply := m.UseState(c, (*speechv1.VoiceReply)(nil))
-	wakeStatus, setWakeStatus := m.UseState(c, (*speechv1.WakeStatusReply)(nil))
-	servicesReply, setServicesReply := m.UseState(c, (*speechv1.ServicesReply)(nil))
-	hereState, setHereState := m.UseState(c, (*speechv1.HereState)(nil))
-	speechLoading, setSpeechLoading := m.UseState(c, false)
-	speechErr, setSpeechErr := m.UseState(c, "")
+	narrowPane, setNarrowPane := m.UseState(c, "voice") // "voice" or "devices"
+	speechState, updateSpeechState := m.UseUpdater(c, voiceSpeechState{
+		loading: !offline,
+	})
+	voiceReply := speechState.voice
+	wakeStatus := speechState.wake
+	servicesReply := speechState.services
+	hereState := speechState.here
+	speechLoading := speechState.loading
+	speechErr := speechState.err
 
-	micOpts, setMicOpts := m.UseState(c, []*configv1.Option(nil))
-	micNote, setMicNote := m.UseState(c, "")
-	micDiverged, setMicDiverged := m.UseState(c, false)
-	micIdx, setMicIdx := m.UseState(c, 0)
+	devState, updateDevState := m.UseUpdater(c, voiceDevicesState{
+		loading: !offline,
+	})
+	micOpts := devState.micOpts
+	micNote := devState.micNote
+	micDiverged := devState.micDiverged
+	micIdx := devState.micIdx
+	spkOpts := devState.spkOpts
+	spkNote := devState.spkNote
+	spkIdx := devState.spkIdx
+	devLoading := devState.loading
+	devErr := devState.err
+	setMicIdx := func(i int) {
+		updateDevState(func(prev voiceDevicesState) voiceDevicesState {
+			prev.micIdx = i
+			return prev
+		})
+	}
+	setSpkIdx := func(i int) {
+		updateDevState(func(prev voiceDevicesState) voiceDevicesState {
+			prev.spkIdx = i
+			return prev
+		})
+	}
+	voiceToggleFocus, updateVoiceToggleFocus := m.UseUpdater(c, "")
+	setVoiceToggleFocus := func(id string) {
+		updateVoiceToggleFocus(func(string) string { return id })
+	}
+	clearVoiceToggleFocus := func(id string) {
+		updateVoiceToggleFocus(func(cur string) string {
+			if cur == id {
+				return ""
+			}
+			return cur
+		})
+	}
 	micFocused, setMicFocused := m.UseState(c, false)
-	spkOpts, setSpkOpts := m.UseState(c, []*configv1.Option(nil))
-	spkNote, setSpkNote := m.UseState(c, "")
-	spkIdx, setSpkIdx := m.UseState(c, 0)
+	micApplyFocused, setMicApplyFocused := m.UseState(c, false)
 	spkFocused, setSpkFocused := m.UseState(c, false)
-	devLoading, setDevLoading := m.UseState(c, false)
-	devErr, setDevErr := m.UseState(c, "")
+	spkApplyFocused, setSpkApplyFocused := m.UseState(c, false)
 
 	savingKeys, updateSavingKeys := m.UseUpdater(c, map[string]bool{})
 	savingMuRef := m.UseRef(c, &sync.Mutex{})
 	savingMapRef := m.UseRef(c, map[string]bool{})
-	setSaving := func(key string, active bool) {
-		savingMuRef.Current.Lock()
-		if active {
-			savingMapRef.Current[key] = true
-		} else {
-			delete(savingMapRef.Current, key)
+	savingKeySeqRef := m.UseRef(c, map[string]*atomic.Uint64{})
+	voiceGenRef := m.UseRef(c, &atomic.Uint64{})
+	mountedRef := m.UseRef(c, &atomic.Bool{})
+	hostVoiceSaving, updateHostVoiceSaving := m.UseUpdater(c, false)
+	setHostVoiceSaving := func(v bool) {
+		updateHostVoiceSaving(func(bool) bool { return v })
+	}
+	hostVoiceGateRef := m.UseRef(c, &seqBusyGate{})
+	setSaving := func(key string, tok busyToken) {
+		if !mountedRef.Current.Load() {
+			return
 		}
-		savingMuRef.Current.Unlock()
 		updateSavingKeys(func(prev map[string]bool) map[string]bool {
+			if !mountedRef.Current.Load() || voiceGenRef.Current.Load() != tok.gen || !tok.keyCurrent() {
+				return prev
+			}
+			if prev[key] {
+				return prev
+			}
 			next := make(map[string]bool, len(prev)+1)
 			for k, v := range prev {
 				if v {
 					next[k] = true
 				}
 			}
-			if active {
-				next[key] = true
-			} else {
-				delete(next, key)
-			}
+			next[key] = true
 			return next
 		})
 	}
-	tryAcquireSaving := func(key string) bool {
+	tryAcquireSaving := func(key string) (busyToken, bool) {
 		savingMuRef.Current.Lock()
 		defer savingMuRef.Current.Unlock()
 		if savingMapRef.Current[key] {
-			return false
+			return busyToken{}, false
 		}
 		savingMapRef.Current[key] = true
-		return true
+		keyAtom := savingKeySeqRef.Current[key]
+		if keyAtom == nil {
+			keyAtom = &atomic.Uint64{}
+			savingKeySeqRef.Current[key] = keyAtom
+		}
+		return busyToken{
+			gen:     voiceGenRef.Current.Load(),
+			keySeq:  keyAtom.Add(1),
+			keyAtom: keyAtom,
+		}, true
+	}
+	releaseSaving := func(key string, tok busyToken) {
+		savingMuRef.Current.Lock()
+		stillCurrent := voiceGenRef.Current.Load() == tok.gen && tok.keyCurrent()
+		if stillCurrent {
+			delete(savingMapRef.Current, key)
+		}
+		savingMuRef.Current.Unlock()
+		if stillCurrent && mountedRef.Current.Load() {
+			updateSavingKeys(func(prev map[string]bool) map[string]bool {
+				if !mountedRef.Current.Load() || voiceGenRef.Current.Load() != tok.gen || !tok.keyCurrent() {
+					return prev
+				}
+				if !prev[key] {
+					return prev
+				}
+				next := make(map[string]bool, len(prev))
+				for k, v := range prev {
+					if v && k != key {
+						next[k] = true
+					}
+				}
+				return next
+			})
+		}
 	}
 	isSaving := func(key string) bool { return savingKeys[key] }
+	isSavingBusy := func(key string) bool {
+		savingMuRef.Current.Lock()
+		busy := savingMapRef.Current[key]
+		savingMuRef.Current.Unlock()
+		return busy
+	}
+	engineBusyKey := func(kind string) string {
+		switch kind {
+		case "tts":
+			return fmt.Sprintf("choose-%d", speechv1.Kind_KIND_VOICE)
+		case "stt":
+			return fmt.Sprintf("choose-%d", speechv1.Kind_KIND_RECOGNIZER)
+		case "wake":
+			return "wake-engine"
+		default:
+			return ""
+		}
+	}
 
 	engineModal, setEngineModal := m.UseState(c, "") // "", "tts", "stt", "wake"
-	phraseModal, setPhraseModal := m.UseState(c, false)
+	engineSelIdx, setEngineSelIdx := m.UseState(c, 0)
+	phraseGateRef := m.UseRef(c, &seqBusyGate{})
+	phraseState, updatePhraseState := m.UseUpdater(c, voicePhraseState{})
+	phraseModal := phraseState.open
+	phraseSaving := phraseState.saving
+	phraseSaveKind := phraseState.saveKind
+	phraseErr := phraseState.err
+	setPhraseModal := func(open bool) {
+		updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+			prev.open = open
+			prev.err = ""
+			if !open {
+				prev.saving = false
+				prev.saveKind = ""
+			}
+			return prev
+		})
+	}
 	phraseDraft, setPhraseDraft := m.UseState(c, "")
+	phraseFocusKind, updatePhraseFocusKind := m.UseUpdater(c, "")
+	setPhraseFocusKind := func(kind string) {
+		updatePhraseFocusKind(func(string) string { return kind })
+	}
+	clearPhraseFocusKind := func(kind string) {
+		updatePhraseFocusKind(func(cur string) string {
+			if cur == kind {
+				return ""
+			}
+			return cur
+		})
+	}
+
+	pttBtnLabel := "Start"
+	pttBtnRole := m.RolePrimary
+	pttShowEnd := false
+	if ptt.Active {
+		switch ptt.Stage {
+		case "Listening", "Hearing speech":
+			pttBtnLabel = "Send"
+			pttBtnRole = m.RolePrimary
+			pttShowEnd = true
+		case "Idle", "Waiting for wake word":
+			pttBtnLabel = "Talk"
+			pttBtnRole = m.RolePrimary
+			pttShowEnd = true
+		case "Speaking", "Thinking":
+			pttBtnLabel = "Interrupt"
+			pttBtnRole = m.RoleWarning
+			pttShowEnd = true
+		case "Paused":
+			pttBtnLabel = "Resume"
+			pttBtnRole = m.RolePrimary
+			pttShowEnd = true
+		default:
+			pttBtnLabel = "Stop"
+			pttBtnRole = m.RoleWarning
+		}
+	}
+
+	pttDisabled := offline && !ptt.Active
+	voicePrimaryFocusID := func() string {
+		if !pttDisabled {
+			return "voice-ptt-toggle"
+		}
+		if sideBySide {
+			return "voice-refresh"
+		}
+		return "voice-refresh-sm"
+	}
 
 	speechSeqRef := m.UseRef(c, &atomic.Uint64{})
+	devMuRef := m.UseRef(c, &sync.Mutex{})
 	devSeqRef := m.UseRef(c, &atomic.Uint64{})
-	mountedRef := m.UseRef(c, &atomic.Bool{})
 	prevProfileRef := m.UseRef(c, p.profile)
+	prevProfileSwitchSeqRef := m.UseRef(c, link.ProfileSwitchSeq)
+	prevLinkRevRef := m.UseRef(c, p.linkRev)
+	curProfileRef := m.UseRef(c, &uiAtomicString{})
+	curProfileRef.Current.Store(p.profile)
+	curProfileSwitchSeqRef := m.UseRef(c, &atomic.Uint64{})
+	curProfileSwitchSeqRef.Current.Store(link.ProfileSwitchSeq)
 	externalInstallRef := m.UseRef(c, wakeInst.Active)
+	prevWakeInstActiveRef := m.UseRef(c, wakeInst.Active)
+	prevCanInstallWakeRef := m.UseRef(c, false)
+	prevPTTEndVisibleRef := m.UseRef(c, pttShowEnd)
+	wakeInstallBtnFocusedRef := m.UseRef(c, false)
+	hostToggleFocusedRef := m.UseRef(c, false)
+	speakRepliesFocusedRef := m.UseRef(c, false)
+	sttEnabledFocusedRef := m.UseRef(c, false)
+	wakeToggleFocusedRef := m.UseRef(c, false)
+	chooseTTSFocusedRef := m.UseRef(c, false)
+	chooseSTTFocusedRef := m.UseRef(c, false)
+	chooseWakeFocusedRef := m.UseRef(c, false)
+	editPhraseFocusedRef := m.UseRef(c, false)
+	pttToggleFocusedRef := m.UseRef(c, false)
+	pttEndFocusedRef := m.UseRef(c, false)
+	micListFocusedRef := m.UseRef(c, false)
+	spkListFocusedRef := m.UseRef(c, false)
+	micApplyFocusedRef := m.UseRef(c, false)
+	spkApplyFocusedRef := m.UseRef(c, false)
+	micRetryFocusedRef := m.UseRef(c, false)
+	spkRetryFocusedRef := m.UseRef(c, false)
+	speechRetryFocusedRef := m.UseRef(c, false)
+	devScrollFocusedRef := m.UseRef(c, false)
+	prevDevOverflowsRef := m.UseRef(c, false)
+	leftScrollFocusedRef := m.UseRef(c, false)
+	prevLeftScrollsRef := m.UseRef(c, false)
+	narrowScrollFocusedRef := m.UseRef(c, false)
+	prevNarrowScrollsRef := m.UseRef(c, false)
+	stagedMicRef := m.UseRef(c, &atomic.Pointer[stagedDeviceChoice]{})
+	stagedSpkRef := m.UseRef(c, &atomic.Pointer[stagedDeviceChoice]{})
+	micJustSavedRef := m.UseRef(c, &atomic.Bool{})
+	spkJustSavedRef := m.UseRef(c, &atomic.Bool{})
+	micPickSeqRef := m.UseRef(c, &atomic.Uint64{})
+	spkPickSeqRef := m.UseRef(c, &atomic.Uint64{})
 	userFocusMovedRef := m.UseRef(c, false)
-	micAutoFocus, setMicAutoFocus := m.UseState(c, true)
-	voiceModalOpen := engineModal != "" || phraseModal
+	initFocusedRef := m.UseRef(c, p.embedded || topBarFocused.Load() || isNavRailFocused())
+	paneFocusedRef := m.UseRef(c, &atomic.Bool{})
+	lastFocusSeqRef := m.UseRef(c, uint64(0))
+	pendingFocusRef := m.UseRef(c, &uiPendingFocus{})
+	postModalPendingRef := m.UseRef(c, false)
+	lastTopBarSeqRef := m.UseRef(c, &atomic.Uint64{})
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		return nil
+	}, m.OnMount)
+	wakeCombinedScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	wakeCombinedScrollYRef := m.UseRef(c, 0)
+	voiceLeftScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	voiceNarrowScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	voiceDevScrollRef := m.UseRef(c, (*m.ScrollHandle)(nil))
+	voiceLocalModalCount := int32(0)
+	if engineModal != "" && servicesReply != nil {
+		voiceLocalModalCount++
+	}
+	if phraseModal {
+		voiceLocalModalCount++
+	}
+	voiceModalOpen := voiceLocalModalCount > 0
+	anyVoiceModal := voiceModalOpen || globalModalOpen || anyUIModalOpen()
+	markPaneFocus := func() {
+		topBarFocused.Store(false)
+		lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+		paneFocusedRef.Current.Store(true)
+	}
+	clearModalPreservedFocusRefs := func() {
+		speechRetryFocusedRef.Current = false
+		pttToggleFocusedRef.Current = false
+		pttEndFocusedRef.Current = false
+		hostToggleFocusedRef.Current = false
+		chooseTTSFocusedRef.Current = false
+		speakRepliesFocusedRef.Current = false
+		chooseSTTFocusedRef.Current = false
+		sttEnabledFocusedRef.Current = false
+		wakeInstallBtnFocusedRef.Current = false
+		chooseWakeFocusedRef.Current = false
+		editPhraseFocusedRef.Current = false
+		wakeToggleFocusedRef.Current = false
+		micListFocusedRef.Current = false
+		spkListFocusedRef.Current = false
+		micApplyFocusedRef.Current = false
+		spkApplyFocusedRef.Current = false
+		micRetryFocusedRef.Current = false
+		spkRetryFocusedRef.Current = false
+		devScrollFocusedRef.Current = false
+		leftScrollFocusedRef.Current = false
+		narrowScrollFocusedRef.Current = false
+	}
+	syncTopBarFocus := func(wasModalOpen bool) {
+		cur := topBarFocusSeq.Load()
+		navFocused := isNavRailFocused()
+		topFocused := topBarFocused.Load()
+		if topFocused || cur != lastTopBarSeqRef.Current.Load() || navFocused {
+			lastTopBarSeqRef.Current.Store(cur)
+			paneFocusedRef.Current.Store(false)
+			pendingFocusRef.Current.Clear()
+			initFocusedRef.Current = true
+			userFocusMovedRef.Current = true
+			if navFocused || (!wasModalOpen && topFocused) {
+				clearModalPreservedFocusRefs()
+			}
+		}
+	}
 	markFocusMoved := func() {
 		userFocusMovedRef.Current = true
-		if micAutoFocus {
-			setMicAutoFocus(false)
+		initFocusedRef.Current = true
+	}
+	clearUnrelatedPendingFocus := func(ev *m.FocusEvent) {
+		if ev == nil || ev.Target == nil || ev.RelatedTarget == nil || anyVoiceModal || anyUIModalOpen() || postModalPendingRef.Current {
+			return
 		}
+		pf := pendingFocusRef.Current.Load()
+		if pf == nil || pf.target == "" {
+			return
+		}
+		id := ev.Target.ID()
+		if id == "" || pf.allows(id) ||
+			id == "voice-pane-voice" || id == "voice-pane-devices" {
+			return
+		}
+		pendingFocusRef.Current.Clear()
+	}
+	openEngineModal := func(kind string) {
+		if offline || anyVoiceModal || anyUIModalOpen() {
+			return
+		}
+		if bk := engineBusyKey(kind); bk != "" && (isSaving(bk) || isSavingBusy(bk)) {
+			return
+		}
+		markFocusMoved()
+		initIdx := 0
+		if servicesReply != nil {
+			switch kind {
+			case "tts":
+				curVoice := servicesReply.GetVoice()
+				if curVoice != "" && curVoice != "auto" {
+					for i, sv := range servicesReply.GetVoices() {
+						if sv.GetName() == curVoice {
+							initIdx = i + 1
+							break
+						}
+					}
+				}
+			case "stt":
+				curRec := servicesReply.GetRecognizer()
+				if curRec != "" && curRec != "auto" {
+					for i, sv := range servicesReply.GetRecognizers() {
+						if sv.GetName() == curRec {
+							initIdx = i + 1
+							break
+						}
+					}
+				}
+			case "wake":
+				curEng := servicesReply.GetEngine()
+				if curEng != "" && curEng != "auto" {
+					for i, we := range servicesReply.GetEngines() {
+						if we.GetName() == curEng {
+							initIdx = i + 1
+							break
+						}
+					}
+				}
+			}
+		}
+		setEngineSelIdx(initIdx)
+		setEngineModal(kind)
 	}
 	m.UseEffect(c, func() m.Cleanup {
 		mountedRef.Current.Store(true)
 		return func() {
 			mountedRef.Current.Store(false)
+			savingMuRef.Current.Lock()
+			voiceGenRef.Current.Add(1)
 			speechSeqRef.Current.Add(1)
+			clear(savingMapRef.Current)
+			savingMuRef.Current.Unlock()
+			hostVoiceGateRef.Current.invalidate()
+			phraseGateRef.Current.invalidate()
+			devMuRef.Current.Lock()
 			devSeqRef.Current.Add(1)
+			devMuRef.Current.Unlock()
 		}
 	}, m.OnMount)
 	m.UseEffect(c, func() m.Cleanup {
@@ -5338,21 +14763,182 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 		return nil
 	}, voiceModalOpen)
+	m.UseEffect(c, func() m.Cleanup {
+		setPhraseFocusKind("")
+		return nil
+	}, phraseModal)
 
-	reloadSpeech := func() {
+	updateSpeechIfCurrent := func(seq uint64, fn func(*voiceSpeechState)) {
+		if !mountedRef.Current.Load() || speechSeqRef.Current.Load() != seq {
+			return
+		}
+		updateSpeechState(func(prev voiceSpeechState) voiceSpeechState {
+			if !mountedRef.Current.Load() || speechSeqRef.Current.Load() != seq {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	updateDevIfCurrent := func(seq uint64, fn func(*voiceDevicesState)) {
+		if !mountedRef.Current.Load() || devSeqRef.Current.Load() != seq {
+			return
+		}
+		updateDevState(func(prev voiceDevicesState) voiceDevicesState {
+			if !mountedRef.Current.Load() || devSeqRef.Current.Load() != seq {
+				return prev
+			}
+			next := prev
+			fn(&next)
+			return next
+		})
+	}
+
+	markSpeechResync := func(expectedGen uint64, reqProfile string, reqSwitchSeq uint64) {
+		same := func() bool {
+			return mountedRef.Current.Load() &&
+				(expectedGen == 0 || voiceGenRef.Current.Load() == expectedGen) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !same() {
+			return
+		}
+		updateSpeechState(func(prev voiceSpeechState) voiceSpeechState {
+			if !same() || prev.resync {
+				return prev
+			}
+			prev.resync = true
+			return prev
+		})
+	}
+
+	markDevResync := func(expectedGen uint64, reqProfile string, reqSwitchSeq uint64) {
+		same := func() bool {
+			return mountedRef.Current.Load() &&
+				(expectedGen == 0 || voiceGenRef.Current.Load() == expectedGen) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		if !same() {
+			return
+		}
+		updateDevState(func(prev voiceDevicesState) voiceDevicesState {
+			if !same() || prev.resync {
+				return prev
+			}
+			prev.resync = true
+			return prev
+		})
+	}
+
+	reloadSpeechIfGen := func(expectedGen uint64) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
 		cli := p.app.Client()
-		if cli == nil {
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || tokSeq != reqSwitchSeq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			if cli != nil {
+				markSpeechResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
+			return
+		}
+		savingMuRef.Current.Lock()
+		tokSeq, startRollbackSeq, ok = p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			(expectedGen != 0 && voiceGenRef.Current.Load() != expectedGen) ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			savingMuRef.Current.Unlock()
+			return
+		}
+		if !ok || tokSeq != reqSwitchSeq {
+			savingMuRef.Current.Unlock()
+			if cli != nil {
+				markSpeechResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
 			return
 		}
 		seq := speechSeqRef.Current.Add(1)
-		setSpeechLoading(true)
-		setSpeechErr("")
+		savingMuRef.Current.Unlock()
+		speechSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				speechSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		speechStillCurrent := func() bool {
+			return speechSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		clearSpeechLoading := func(markResync bool) {
+			if !speechSameScope() {
+				return
+			}
+			updateSpeechIfCurrent(seq, func(st *voiceSpeechState) {
+				if !speechSameScope() {
+					return
+				}
+				st.loading = false
+				if markResync {
+					st.resync = true
+				}
+			})
+		}
+		if cli == nil {
+			if !speechStillCurrent() {
+				clearSpeechLoading(false)
+				return
+			}
+			updateSpeechIfCurrent(seq, func(st *voiceSpeechState) {
+				if !speechStillCurrent() {
+					if speechSameScope() {
+						st.loading = false
+					}
+					return
+				}
+				st.loading = false
+				st.resync = false
+			})
+			return
+		}
+		if !speechStillCurrent() {
+			clearSpeechLoading(true)
+			return
+		}
+		updateSpeechIfCurrent(seq, func(st *voiceSpeechState) {
+			if !speechStillCurrent() {
+				if speechSameScope() {
+					st.loading = false
+					st.resync = true
+				}
+				return
+			}
+			st.loading = true
+			st.err = ""
+			st.resync = false
+		})
 		go func() {
+			committed := false
 			defer func() {
-				if speechSeqRef.Current.Load() == seq {
-					setSpeechLoading(false)
+				if !committed && speechSameScope() {
+					updateSpeechIfCurrent(seq, func(st *voiceSpeechState) {
+						if !speechSameScope() {
+							return
+						}
+						st.loading = false
+						st.resync = true
+					})
 				}
 			}()
+			if !speechStillCurrent() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			sSvc := speechv1connect.NewSpeechServiceClient(cli.Conn())
@@ -5376,7 +14962,7 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			go func() { defer wg.Done(); hRep, hErr = vSvc.HereStatus(ctx, &speechv1.HereStatusRequest{}) }()
 			wg.Wait()
 
-			if speechSeqRef.Current.Load() != seq {
+			if !speechStillCurrent() {
 				return
 			}
 			var errs []string
@@ -5385,7 +14971,7 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				if err == nil {
 					return
 				}
-				msg := state.ErrorMessage(err)
+				msg := voiceErrorMessage(err)
 				if seenErr[msg] {
 					return
 				}
@@ -5398,44 +14984,157 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			}
 			if vErr != nil {
 				addErr("", vErr)
-			} else if vRep != nil {
-				setVoiceReply(vRep)
 			}
 			if wErr != nil {
 				addErr("Wake status", wErr)
-			} else if wRep != nil {
-				setWakeStatus(wRep)
 			}
 			if svErr != nil {
 				addErr("Speech services", svErr)
-			} else if svRep != nil {
-				setServicesReply(svRep)
 			}
 			if hErr != nil {
 				addErr("Host voice", hErr)
-			} else if hRep != nil {
-				setHereState(hRep)
 			}
-			if len(errs) > 0 {
-				setSpeechErr(strings.Join(errs, " · "))
+			errText := strings.Join(errs, " · ")
+			if !speechStillCurrent() {
+				return
 			}
+			committed = true
+			updateSpeechIfCurrent(seq, func(st *voiceSpeechState) {
+				if !speechStillCurrent() {
+					if speechSameScope() {
+						st.loading = false
+						st.resync = true
+					}
+					return
+				}
+				st.loaded = true
+				st.loading = false
+				st.resync = false
+				if vErr == nil && vRep != nil {
+					st.voice = vRep
+				}
+				if wErr == nil && wRep != nil {
+					st.wake = wRep
+				}
+				if svErr == nil && svRep != nil {
+					st.services = svRep
+				}
+				if hErr == nil && hRep != nil {
+					st.here = hRep
+				}
+				if errText != "" {
+					st.err = errText
+				}
+			})
 		}()
 	}
+	reloadSpeech := func() {
+		reloadSpeechIfGen(0)
+	}
 
-	reloadDevices := func() {
+	reloadDevicesIfGen := func(expectedGen uint64) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
 		cli := p.app.Client()
-		if cli == nil {
+		tokSeq, startRollbackSeq, ok := p.app.ProfileSwitchToken()
+		if !ok || tokSeq != reqSwitchSeq || p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			if cli != nil {
+				markDevResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
+			return
+		}
+		devMuRef.Current.Lock()
+		tokSeq, startRollbackSeq, ok = p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			(expectedGen != 0 && voiceGenRef.Current.Load() != expectedGen) ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			devMuRef.Current.Unlock()
+			return
+		}
+		if !ok || tokSeq != reqSwitchSeq {
+			devMuRef.Current.Unlock()
+			if cli != nil {
+				markDevResync(expectedGen, reqProfile, reqSwitchSeq)
+			}
 			return
 		}
 		seq := devSeqRef.Current.Add(1)
-		setDevLoading(true)
-		setDevErr("")
+		devMuRef.Current.Unlock()
+		devSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				devSeqRef.Current.Load() == seq &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		devStillCurrent := func() bool {
+			return devSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		clearDevLoading := func(markResync bool) {
+			if !devSameScope() {
+				return
+			}
+			updateDevIfCurrent(seq, func(st *voiceDevicesState) {
+				if !devSameScope() {
+					return
+				}
+				st.loading = false
+				if markResync {
+					st.resync = true
+				}
+			})
+		}
+		if cli == nil {
+			if !devStillCurrent() {
+				clearDevLoading(false)
+				return
+			}
+			updateDevIfCurrent(seq, func(st *voiceDevicesState) {
+				if !devStillCurrent() {
+					if devSameScope() {
+						st.loading = false
+					}
+					return
+				}
+				st.loading = false
+				st.resync = false
+			})
+			return
+		}
+		if !devStillCurrent() {
+			clearDevLoading(true)
+			return
+		}
+		updateDevIfCurrent(seq, func(st *voiceDevicesState) {
+			if !devStillCurrent() {
+				if devSameScope() {
+					st.loading = false
+					st.resync = true
+				}
+				return
+			}
+			st.loading = true
+			st.err = ""
+			st.resync = false
+		})
 		go func() {
+			committed := false
 			defer func() {
-				if devSeqRef.Current.Load() == seq {
-					setDevLoading(false)
+				if !committed && devSameScope() {
+					updateDevIfCurrent(seq, func(st *voiceDevicesState) {
+						if !devSameScope() {
+							return
+						}
+						st.loading = false
+						st.resync = true
+					})
 				}
 			}()
+			if !devStillCurrent() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			cfgSvc := configv1connect.NewConfigServiceClient(cli.Conn())
@@ -5480,326 +15179,1705 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			}()
 			wg.Wait()
 
-			if devSeqRef.Current.Load() != seq {
+			if !devStillCurrent() {
 				return
 			}
+			var devErrMsg string
 			if mErr != nil || sErr != nil {
-				if mErr != nil && sErr != nil && state.ErrorMessage(mErr) == state.ErrorMessage(sErr) {
-					setDevErr(state.ErrorMessage(mErr))
+				mMsg := voiceErrorMessage(mErr)
+				sMsg := voiceErrorMessage(sErr)
+				if mErr != nil && sErr != nil && mMsg == sMsg {
+					devErrMsg = mMsg
 				} else {
 					var devErrs []string
 					if mErr != nil {
-						devErrs = append(devErrs, "Microphones: "+state.ErrorMessage(mErr))
+						devErrs = append(devErrs, "Microphones: "+mMsg)
 					}
 					if sErr != nil {
-						devErrs = append(devErrs, "Speakers: "+state.ErrorMessage(sErr))
+						devErrs = append(devErrs, "Speakers: "+sMsg)
 					}
-					setDevErr(strings.Join(devErrs, " · "))
+					devErrMsg = strings.Join(devErrs, " · ")
 				}
 			}
+			hasDiverged := wakeCfgErr == nil && hereCfgErr == nil && wakeCfgRes != nil && hereCfgRes != nil
 			diverged := false
-			if wakeCfgErr == nil && hereCfgErr == nil && wakeCfgRes != nil && hereCfgRes != nil {
+			if hasDiverged {
 				wakeVal := strings.TrimSpace(icebath.ValueText(wakeCfgRes.GetSetting().GetValue()))
 				hereVal := strings.TrimSpace(icebath.ValueText(hereCfgRes.GetSetting().GetValue()))
 				diverged = wakeVal != hereVal
 			}
-			setMicDiverged(diverged)
-			if mRes != nil {
-				opts := mRes.GetOptions()
-				setMicOpts(opts)
-				note := state.CleanText(mRes.GetNote())
-				if diverged {
-					syncNote := "Host Voice mic differs. Click Use to sync both."
-					if note != "" {
-						note += " " + syncNote
-					} else {
-						note = syncNote
-					}
-				}
-				setMicNote(note)
+			pickDeviceIdx := func(opts []*configv1.Option, stagedRef *atomic.Pointer[stagedDeviceChoice], justSavedRef *atomic.Bool) int {
 				if len(opts) == 0 {
-					setMicIdx(0)
-				} else {
-					for i, o := range opts {
-						if o.GetCurrent() {
-							setMicIdx(i)
-							break
+					justSavedRef.Store(false)
+					stagedRef.Store(nil)
+					return 0
+				}
+				justSaved := justSavedRef.Swap(false)
+				if !justSaved {
+					if staged := stagedRef.Load(); staged != nil {
+						for i, o := range opts {
+							if o.GetValue() == staged.val {
+								if o.GetCurrent() {
+									stagedRef.Store(nil)
+								}
+								return i
+							}
 						}
 					}
 				}
+				stagedRef.Store(nil)
+				for i, o := range opts {
+					if o.GetCurrent() {
+						return i
+					}
+				}
+				return 0
+			}
+			var (
+				hasMic      bool
+				nextMicOpts []*configv1.Option
+				nextMicNote string
+				nextMicIdx  int
+				snapMicPick uint64
+				hasSpk      bool
+				nextSpkOpts []*configv1.Option
+				nextSpkNote string
+				nextSpkIdx  int
+				snapSpkPick uint64
+			)
+			devMuRef.Current.Lock()
+			if !devStillCurrent() {
+				devMuRef.Current.Unlock()
+				return
+			}
+			if mRes != nil {
+				hasMic = true
+				nextMicOpts = mRes.GetOptions()
+				nextMicNote = state.CleanText(mRes.GetNote())
+				nextMicIdx = pickDeviceIdx(nextMicOpts, stagedMicRef.Current, micJustSavedRef.Current)
+				snapMicPick = micPickSeqRef.Current.Load()
 			}
 			if sRes != nil {
-				opts := sRes.GetOptions()
-				setSpkOpts(opts)
-				setSpkNote(state.CleanText(sRes.GetNote()))
+				hasSpk = true
+				nextSpkOpts = sRes.GetOptions()
+				nextSpkNote = state.CleanText(sRes.GetNote())
+				nextSpkIdx = pickDeviceIdx(nextSpkOpts, stagedSpkRef.Current, spkJustSavedRef.Current)
+				snapSpkPick = spkPickSeqRef.Current.Load()
+			}
+			devMuRef.Current.Unlock()
+			resolveLiveIdx := func(opts []*configv1.Option, staged *stagedDeviceChoice) int {
 				if len(opts) == 0 {
-					setSpkIdx(0)
-				} else {
+					return 0
+				}
+				if staged != nil {
 					for i, o := range opts {
-						if o.GetCurrent() {
-							setSpkIdx(i)
-							break
+						if o.GetValue() == staged.val {
+							return i
 						}
 					}
 				}
+				for i, o := range opts {
+					if o.GetCurrent() {
+						return i
+					}
+				}
+				return 0
 			}
+			if !devStillCurrent() {
+				return
+			}
+			committed = true
+			updateDevIfCurrent(seq, func(st *voiceDevicesState) {
+				if !devStillCurrent() {
+					if devSameScope() {
+						st.loading = false
+						st.resync = true
+					}
+					return
+				}
+				st.loaded = true
+				st.loading = false
+				st.resync = false
+				if devErrMsg != "" {
+					st.err = devErrMsg
+				}
+				if hasDiverged {
+					st.micDiverged = diverged
+				}
+				if hasMic {
+					st.micOpts = nextMicOpts
+					st.micNote = nextMicNote
+					idx := nextMicIdx
+					if micPickSeqRef.Current.Load() != snapMicPick && !micJustSavedRef.Current.Load() {
+						idx = resolveLiveIdx(nextMicOpts, stagedMicRef.Current.Load())
+					}
+					st.micIdx = idx
+				}
+				if hasSpk {
+					st.spkOpts = nextSpkOpts
+					st.spkNote = nextSpkNote
+					idx := nextSpkIdx
+					if spkPickSeqRef.Current.Load() != snapSpkPick && !spkJustSavedRef.Current.Load() {
+						idx = resolveLiveIdx(nextSpkOpts, stagedSpkRef.Current.Load())
+					}
+					st.spkIdx = idx
+				}
+			})
 		}()
 	}
+	reloadDevices := func() {
+		reloadDevicesIfGen(0)
+	}
 
+	reloadAllIfGen := func(expectedGen uint64) {
+		reloadSpeechIfGen(expectedGen)
+		reloadDevicesIfGen(expectedGen)
+	}
 	reloadAll := func() {
+		reloadAllIfGen(0)
+	}
+	explicitReloadSpeech := func() {
+		if p.app.Client() == nil {
+			p.app.Notify("error", "Voice", "Not connected to server.")
+			return
+		}
 		reloadSpeech()
+	}
+	explicitReloadDevices := func() {
+		if p.app.Client() == nil {
+			p.app.Notify("error", "Voice", "Not connected to server.")
+			return
+		}
 		reloadDevices()
 	}
 
 	m.UseEffect(c, func() m.Cleanup {
-		if prevProfileRef.Current != p.profile {
+		profileSwitched := prevProfileSwitchSeqRef.Current != link.ProfileSwitchSeq
+		prevProfileSwitchSeqRef.Current = link.ProfileSwitchSeq
+		profileChanged := prevProfileRef.Current != p.profile || profileSwitched
+		savingMuRef.Current.Lock()
+		voiceGenRef.Current.Add(1)
+		speechSeqRef.Current.Add(1)
+		clear(savingMapRef.Current)
+		savingMuRef.Current.Unlock()
+		devMuRef.Current.Lock()
+		devSeqRef.Current.Add(1)
+		if profileChanged {
+			stagedMicRef.Current.Store(nil)
+			stagedSpkRef.Current.Store(nil)
+			micJustSavedRef.Current.Store(false)
+			spkJustSavedRef.Current.Store(false)
+		}
+		devMuRef.Current.Unlock()
+		updateSavingKeys(func(map[string]bool) map[string]bool { return map[string]bool{} })
+		hostVoiceGateRef.Current.invalidate()
+		setHostVoiceSaving(false)
+		phraseGateRef.Current.invalidate()
+		updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+			prev.saving = false
+			prev.saveKind = ""
+			return prev
+		})
+		linkChanged := prevLinkRevRef.Current != p.linkRev
+		prevLinkRevRef.Current = p.linkRev
+		if profileChanged {
 			prevProfileRef.Current = p.profile
-			setVoiceReply(nil)
-			setWakeStatus(nil)
-			setServicesReply(nil)
-			setHereState(nil)
-			setSpeechErr("")
-			setMicOpts(nil)
-			setMicNote("")
-			setMicDiverged(false)
-			setMicIdx(0)
-			setSpkOpts(nil)
-			setSpkNote("")
-			setSpkIdx(0)
-			setDevErr("")
+			pendingFocusRef.Current.Clear()
+			setVoiceToggleFocus("")
+			updateSpeechState(func(voiceSpeechState) voiceSpeechState { return voiceSpeechState{} })
+			updateDevState(func(voiceDevicesState) voiceDevicesState { return voiceDevicesState{} })
+			externalModalOpen := uiModalCount() > voiceLocalModalCount || (voiceLocalModalCount == 0 && globalModalOpen)
+			clearModalPreservedFocusRefs()
+			setMicFocused(false)
+			setSpkFocused(false)
+			setMicApplyFocused(false)
+			setSpkApplyFocused(false)
+			syncTopBarFocus(anyVoiceModal || anyUIModalOpen())
+			if paneFocusedRef.Current.Load() {
+				if externalModalOpen {
+					if !sideBySide && narrowPane == "devices" {
+						pendingFocusRef.Current.Set("voice-mic-list", "", "")
+					} else {
+						pendingFocusRef.Current.Set("voice-ptt-toggle", "", "")
+					}
+				} else if !anyVoiceModal && !anyUIModalOpen() {
+					if appHandle.SetFocus != nil {
+						if !sideBySide && narrowPane == "devices" {
+							pendingFocusRef.Current.Set("voice-mic-list", "", "voice-dev-refresh-sm")
+							appHandle.SetFocus("voice-dev-refresh-sm")
+						} else {
+							appHandle.SetFocus(voicePrimaryFocusID())
+						}
+					}
+				} else if voiceModalOpen {
+					if !sideBySide && narrowPane == "devices" {
+						pendingFocusRef.Current.Set("voice-mic-list", "", "")
+					} else {
+						pendingFocusRef.Current.Set("voice-ptt-toggle", "", "")
+					}
+				}
+			}
+		} else {
+			updateSpeechState(func(prev voiceSpeechState) voiceSpeechState {
+				if linkChanged {
+					prev.loaded = false
+				}
+				prev.loading = false
+				prev.resync = false
+				return prev
+			})
+			updateDevState(func(prev voiceDevicesState) voiceDevicesState {
+				if linkChanged {
+					prev.loaded = false
+				}
+				prev.loading = false
+				prev.resync = false
+				return prev
+			})
+		}
+		if profileChanged || linkChanged {
+			externalInstallRef.Current = false
 			setEngineModal("")
 			setPhraseModal(false)
 		}
 		reloadAll()
+		return func() {
+			savingMuRef.Current.Lock()
+			speechSeqRef.Current.Add(1)
+			savingMuRef.Current.Unlock()
+			devMuRef.Current.Lock()
+			devSeqRef.Current.Add(1)
+			devMuRef.Current.Unlock()
+			hostVoiceGateRef.Current.invalidate()
+			phraseGateRef.Current.invalidate()
+		}
+	}, p.linkRev, p.profile, link.ProfileSwitchSeq)
+
+	resetPending := prevLinkRevRef.Current != p.linkRev ||
+		prevProfileRef.Current != p.profile ||
+		prevProfileSwitchSeqRef.Current != link.ProfileSwitchSeq
+	lastRollbackSeqRef := m.UseRef(c, link.SwitchRollbackSeq)
+	m.UseEffect(c, func() m.Cleanup {
+		if resetPending {
+			lastRollbackSeqRef.Current = link.SwitchRollbackSeq
+			return nil
+		}
+		rollbackChanged := link.SwitchRollbackSeq != lastRollbackSeqRef.Current
+		anyResync := speechState.resync || devState.resync
+		if (!rollbackChanged && !anyResync) ||
+			!p.app.CheckProfileSeq(link.ProfileSwitchSeq) ||
+			(p.app.Link != nil && p.app.Link.Get().ProfileSwitchSeq != link.ProfileSwitchSeq) {
+			return nil
+		}
+		lastRollbackSeqRef.Current = link.SwitchRollbackSeq
+		if p.app.Client() == nil {
+			return nil
+		}
+		if (rollbackChanged && !speechState.loaded) || speechState.resync {
+			if speechState.resync {
+				updateSpeechState(func(prev voiceSpeechState) voiceSpeechState {
+					if !prev.resync {
+						return prev
+					}
+					prev.resync = false
+					return prev
+				})
+			}
+			reloadSpeech()
+		}
+		if (rollbackChanged && !devState.loaded) || devState.resync {
+			if devState.resync {
+				updateDevState(func(prev voiceDevicesState) voiceDevicesState {
+					if !prev.resync {
+						return prev
+					}
+					prev.resync = false
+					return prev
+				})
+			}
+			reloadDevices()
+		}
 		return nil
-	}, p.linkRev, p.profile)
+	}, link.SwitchRollbackSeq, speechState.resync, devState.resync)
 
 	m.UseEffect(c, func() m.Cleanup {
 		if !wakeInst.Active && externalInstallRef.Current {
 			externalInstallRef.Current = false
-			reloadSpeech()
+			if p.app.CheckProfileSeq(link.ProfileSwitchSeq) && p.app.Link.Get().ProfileSwitchSeq == link.ProfileSwitchSeq {
+				reloadSpeech()
+			} else if p.app.Client() != nil {
+				markSpeechResync(0, p.profile, link.ProfileSwitchSeq)
+			}
 		}
 		return nil
 	}, wakeInst.Active)
 
-	saveConfigKeys := func(keys []string, busyKey, title string, rawVal any, okMsg string, reloadFn func()) {
+	saveConfigKeys := func(keys []string, busyKey, title string, rawVal any, okMsg string, reloadFn func(uint64), resyncDevs bool, onSuccess ...func(uint64)) {
+		if len(keys) == 0 {
+			return
+		}
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
 		cli := p.app.Client()
-		if cli == nil || len(keys) == 0 {
+		if cli == nil {
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", "Voice", "Not connected to server.")
+			}
 			return
 		}
 		encoded, err := icebath.EncodeValue(rawVal)
 		if err != nil {
-			p.app.Notify("error", title, state.ErrorMessage(err))
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", title, voiceErrorMessage(err))
+			}
 			return
 		}
-		if !tryAcquireSaving(busyKey) {
+		tok, ok := tryAcquireSaving(busyKey)
+		if !ok {
 			return
 		}
-		setSaving(busyKey, true)
+		gen := tok.gen
+		sameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				voiceGenRef.Current.Load() == gen &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		stillCurrent := func() bool {
+			return sameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		stable := func() bool {
+			return sameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		markSavedResync := func() {
+			if !sameScope() {
+				return
+			}
+			markSpeechResync(gen, reqProfile, reqSwitchSeq)
+			if resyncDevs {
+				markDevResync(gen, reqProfile, reqSwitchSeq)
+			}
+		}
+		if !stable() {
+			releaseSaving(busyKey, tok)
+			return
+		}
+		setSaving(busyKey, tok)
 		go func() {
-			defer func() {
-				if mountedRef.Current.Load() {
-					setSaving(busyKey, false)
-				} else {
-					savingMuRef.Current.Lock()
-					delete(savingMapRef.Current, busyKey)
-					savingMuRef.Current.Unlock()
-				}
-			}()
+			defer releaseSaving(busyKey, tok)
+			if !stable() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			cfgSvc := configv1connect.NewConfigServiceClient(cli.Conn())
+			anyApplied := false
 			for _, key := range keys {
-				if _, err := cfgSvc.Set(ctx, &configv1.SetRequest{Key: key, Value: encoded}); err != nil {
-					p.app.Notify("error", title, state.ErrorMessage(err))
-					if mountedRef.Current.Load() && reloadFn != nil {
-						reloadFn()
+				if !stable() {
+					if anyApplied {
+						if reloadFn != nil && stillCurrent() {
+							reloadFn(gen)
+						} else {
+							markSavedResync()
+						}
 					}
 					return
 				}
+				if _, err := cfgSvc.Set(ctx, &configv1.SetRequest{Key: key, Value: encoded}); err != nil {
+					if stable() {
+						p.app.Notify("error", title, voiceErrorMessage(err))
+						if reloadFn != nil && stillCurrent() {
+							reloadFn(gen)
+						} else if anyApplied {
+							markSavedResync()
+						}
+					} else if anyApplied {
+						if reloadFn != nil && stillCurrent() {
+							reloadFn(gen)
+						} else {
+							markSavedResync()
+						}
+					}
+					return
+				}
+				anyApplied = true
 			}
-			if okMsg != "" {
+			if !stable() {
+				if reloadFn != nil && stillCurrent() {
+					reloadFn(gen)
+				} else {
+					markSavedResync()
+				}
+				return
+			}
+			for _, cb := range onSuccess {
+				if cb != nil {
+					if !stable() {
+						if reloadFn != nil && stillCurrent() {
+							reloadFn(gen)
+						} else {
+							markSavedResync()
+						}
+						return
+					}
+					cb(gen)
+				}
+			}
+			if stable() && okMsg != "" {
 				p.app.Notify("success", title, okMsg)
 			}
-			if mountedRef.Current.Load() && reloadFn != nil {
-				reloadFn()
+			if stillCurrent() {
+				if reloadFn != nil {
+					reloadFn(gen)
+				}
+			} else {
+				markSavedResync()
 			}
 		}()
 	}
 
 	saveConfigValue := func(key, title string, rawVal any, okMsg string) {
-		saveConfigKeys([]string{key}, key, title, rawVal, okMsg, reloadSpeech)
+		saveConfigKeys([]string{key}, key, title, rawVal, okMsg, reloadSpeechIfGen, false)
 	}
 
 	chooseSpeechEngine := func(kind speechv1.Kind, service, label string) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
 		cli := p.app.Client()
 		if cli == nil {
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", "Voice", "Not connected to server.")
+			}
 			return
 		}
 		busyKey := fmt.Sprintf("choose-%d", kind)
-		if !tryAcquireSaving(busyKey) {
+		tok, ok := tryAcquireSaving(busyKey)
+		if !ok {
 			return
 		}
-		setSaving(busyKey, true)
+		gen := tok.gen
+		sameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				voiceGenRef.Current.Load() == gen &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		stillCurrent := func() bool {
+			return sameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		stable := func() bool {
+			return sameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		if !stable() {
+			releaseSaving(busyKey, tok)
+			return
+		}
+		setSaving(busyKey, tok)
 		go func() {
-			defer func() {
-				if mountedRef.Current.Load() {
-					setSaving(busyKey, false)
-				} else {
-					savingMuRef.Current.Lock()
-					delete(savingMapRef.Current, busyKey)
-					savingMuRef.Current.Unlock()
-				}
-			}()
+			defer releaseSaving(busyKey, tok)
+			if !stable() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			sSvc := speechv1connect.NewSpeechServiceClient(cli.Conn())
-			if _, err := sSvc.Choose(ctx, &speechv1.ChooseRequest{Kind: kind, Service: service}); err != nil {
-				p.app.Notify("error", label, state.ErrorMessage(err))
+			if !stable() {
 				return
 			}
-			p.app.Notify("success", label, "Updated selection.")
-			if mountedRef.Current.Load() {
-				reloadSpeech()
+			if _, err := sSvc.Choose(ctx, &speechv1.ChooseRequest{Kind: kind, Service: service}); err != nil {
+				if stable() {
+					p.app.Notify("error", label, voiceErrorMessage(err))
+				}
+				return
+			}
+			if stable() {
+				p.app.Notify("success", label, "Updated selection.")
+			}
+			if stillCurrent() {
+				reloadSpeechIfGen(gen)
+			} else if sameScope() {
+				markSpeechResync(gen, reqProfile, reqSwitchSeq)
 			}
 		}()
 	}
 
-	saveWake := func(provider, phrase *string, label string) {
+	saveWake := func(busyKey string, provider, phrase *string, label string) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
 		cli := p.app.Client()
 		if cli == nil {
+			if p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) {
+				p.app.Notify("error", "Voice", "Not connected to server.")
+			}
 			return
 		}
-		if !tryAcquireSaving("wake") {
+		tok, ok := tryAcquireSaving(busyKey)
+		if !ok {
 			return
 		}
-		setSaving("wake", true)
+		gen := tok.gen
+		sameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				voiceGenRef.Current.Load() == gen &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		stillCurrent := func() bool {
+			return sameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		stable := func() bool {
+			return sameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		if !stable() {
+			releaseSaving(busyKey, tok)
+			return
+		}
+		setSaving(busyKey, tok)
 		go func() {
-			defer func() {
-				if mountedRef.Current.Load() {
-					setSaving("wake", false)
-				} else {
-					savingMuRef.Current.Lock()
-					delete(savingMapRef.Current, "wake")
-					savingMuRef.Current.Unlock()
-				}
-			}()
+			defer releaseSaving(busyKey, tok)
+			if !stable() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
 			defer cancel()
 			sSvc := speechv1connect.NewSpeechServiceClient(cli.Conn())
-			if _, err := sSvc.SetWake(ctx, &speechv1.SetWakeRequest{Provider: provider, Phrase: phrase}); err != nil {
-				p.app.Notify("error", label, state.ErrorMessage(err))
+			if !stable() {
 				return
 			}
-			p.app.Notify("success", label, "Wake settings updated.")
-			if mountedRef.Current.Load() {
-				reloadSpeech()
+			if _, err := sSvc.SetWake(ctx, &speechv1.SetWakeRequest{Provider: provider, Phrase: phrase}); err != nil {
+				if stable() {
+					p.app.Notify("error", label, voiceErrorMessage(err))
+				}
+				return
+			}
+			if stable() {
+				p.app.Notify("success", label, "Wake settings updated.")
+			}
+			if stillCurrent() {
+				reloadSpeechIfGen(gen)
+			} else if sameScope() {
+				markSpeechResync(gen, reqProfile, reqSwitchSeq)
 			}
 		}()
 	}
 
 	startWakeInstall := func(engineName string) {
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!p.app.CheckProfileSeq(reqSwitchSeq) ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
+		startGen := voiceGenRef.Current.Load()
+		installSameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				voiceGenRef.Current.Load() == startGen &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		installStillCurrent := func() bool {
+			return installSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		if !installStillCurrent() {
+			return
+		}
 		p.app.StartWakeInstall(engineName, func() {
-			if mountedRef.Current.Load() {
-				reloadSpeech()
+			if installStillCurrent() {
+				reloadSpeechIfGen(startGen)
+			} else if installSameScope() {
+				markSpeechResync(startGen, reqProfile, reqSwitchSeq)
 			}
 		})
 	}
 
 	toggleHostVoice := func() {
+		if hereState == nil || hostVoiceSaving {
+			return
+		}
+		reqProfile := p.profile
+		reqSwitchSeq := link.ProfileSwitchSeq
+		tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+		if !mountedRef.Current.Load() ||
+			curProfileRef.Current.Load() != reqProfile ||
+			curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+			!tokOK || tokSeq != reqSwitchSeq ||
+			p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+			return
+		}
 		cli := p.app.Client()
-		if cli == nil || hereState == nil {
+		if cli == nil {
+			p.app.Notify("error", "Voice", "Not connected to server.")
 			return
 		}
 		running := hereState.GetRunning()
 		persistStop := hereState.GetEnabled()
-		if !tryAcquireSaving("host-voice") {
+		gen := voiceGenRef.Current.Load()
+		seq, ok := hostVoiceGateRef.Current.tryStart()
+		if !ok {
 			return
 		}
-		setSaving("host-voice", true)
+		sameScope := func() bool {
+			return mountedRef.Current.Load() &&
+				voiceGenRef.Current.Load() == gen &&
+				hostVoiceGateRef.Current.isCurrent(seq) &&
+				curProfileRef.Current.Load() == reqProfile &&
+				curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+				p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+		}
+		stillCurrent := func() bool {
+			return sameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+		}
+		stable := func() bool {
+			return sameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+		}
+		if !stable() {
+			hostVoiceGateRef.Current.finish(seq)
+			return
+		}
+		clearHostVoiceSaving := func() {
+			updateHostVoiceSaving(func(prev bool) bool {
+				if !sameScope() {
+					return prev
+				}
+				return false
+			})
+		}
+		updateHostVoiceSaving(func(prev bool) bool {
+			if !stable() {
+				return prev
+			}
+			return true
+		})
 		go func() {
+			committed := false
 			defer func() {
-				if mountedRef.Current.Load() {
-					setSaving("host-voice", false)
-				} else {
-					savingMuRef.Current.Lock()
-					delete(savingMapRef.Current, "host-voice")
-					savingMuRef.Current.Unlock()
+				if !committed && hostVoiceGateRef.Current.finish(seq) && sameScope() {
+					clearHostVoiceSaving()
 				}
 			}()
+			if !stable() {
+				return
+			}
 			ctx, cancel := context.WithTimeout(p.app.Context(), 30*time.Second)
 			defer cancel()
 			vSvc := speechv1connect.NewVoiceServiceClient(cli.Conn())
+			if !stable() {
+				return
+			}
+			var (
+				res     *speechv1.HereState
+				err     error
+				doneMsg string
+			)
 			if running {
-				res, err := vSvc.StopHere(ctx, &speechv1.HereStopRequest{Persist: persistStop})
-				if err != nil {
-					p.app.Notify("error", "Host voice", state.ErrorMessage(err))
-					return
-				}
-				if res != nil && mountedRef.Current.Load() {
-					setHereState(res)
-				}
-				p.app.Notify("success", "Host voice", "Stopped host voice mode.")
+				res, err = vSvc.StopHere(ctx, &speechv1.HereStopRequest{Persist: persistStop})
+				doneMsg = "Stopped host voice mode."
 			} else {
-				res, err := vSvc.StartHere(ctx, &speechv1.HereStartRequest{})
-				if err != nil {
-					p.app.Notify("error", "Host voice", state.ErrorMessage(err))
-					return
-				}
-				if res != nil && mountedRef.Current.Load() {
-					setHereState(res)
-				}
-				p.app.Notify("success", "Host voice", "Started host voice mode.")
+				res, err = vSvc.StartHere(ctx, &speechv1.HereStartRequest{})
+				doneMsg = "Started host voice mode."
 			}
-			if mountedRef.Current.Load() {
-				reloadSpeech()
+			if !stillCurrent() || !hostVoiceGateRef.Current.finish(seq) {
+				if err == nil && sameScope() {
+					markSpeechResync(gen, reqProfile, reqSwitchSeq)
+				}
+				return
 			}
+			committed = true
+			clearHostVoiceSaving()
+			if err != nil {
+				if stable() {
+					p.app.Notify("error", "Host voice", voiceErrorMessage(err))
+				}
+				return
+			}
+			if !stable() {
+				if stillCurrent() {
+					reloadSpeechIfGen(gen)
+				} else if sameScope() {
+					markSpeechResync(gen, reqProfile, reqSwitchSeq)
+				}
+				return
+			}
+			if res != nil && stable() {
+				nextHere := res
+				updateSpeechState(func(prev voiceSpeechState) voiceSpeechState {
+					if !stable() {
+						if sameScope() {
+							prev.resync = true
+						}
+						return prev
+					}
+					prev.here = nextHere
+					return prev
+				})
+			}
+			if !stable() {
+				if stillCurrent() {
+					reloadSpeechIfGen(gen)
+				} else if sameScope() {
+					markSpeechResync(gen, reqProfile, reqSwitchSeq)
+				}
+				return
+			}
+			p.app.Notify("success", "Host voice", doneMsg)
+			if !stillCurrent() {
+				if sameScope() {
+					markSpeechResync(gen, reqProfile, reqSwitchSeq)
+				}
+				return
+			}
+			reloadSpeechIfGen(gen)
 		}()
 	}
 
-	winW := win.W
-	if winW <= 0 {
-		winW = 180
+	shortH := winH <= 32
+	wideLeftCap := sideBySide && effW >= 140
+	voiceLeftCapW := min(72, max(54, effW*2/5))
+	availH := max(4, winH-6)
+	leftPaneW := max(24, effW*2/5)
+	if wideLeftCap {
+		leftPaneW = voiceLeftCapW
+	} else if !sideBySide {
+		leftPaneW = effW
 	}
-	winH := win.H
-	if winH <= 0 {
-		winH = 28
-	}
-	sideBySide := winW >= provSplitBreakpoint
-	availH := max(10, winH-8)
-	leftPaneW := max(24, winW/2-1)
-	if !sideBySide {
-		leftPaneW = winW
-	}
-	devPaneW := winW
+	leftBorderW := 0
 	if sideBySide {
-		devPaneW = max(24, winW-leftPaneW-1)
+		leftBorderW = 2 // 1 col for BorderRight + 1 col scrollbar clearance before the divider.
 	}
-	leftTextW := max(16, leftPaneW-L.PaneX*2)
+	devPaneW := effW
+	if sideBySide {
+		devPaneW = max(24, effW-leftPaneW)
+	}
+	leftTextW := max(16, leftPaneW-leftBorderW-L.PaneX*2)
+
+	prevSideBySideRef := m.UseRef(c, sideBySide)
+	prevLayoutEmbeddedRef := m.UseRef(c, p.embedded)
+	var activeWakeEng *speechv1.WakeEngine
+	if servicesReply != nil {
+		readinessEng := wakeStatus.GetReadiness().GetEngine()
+		cfgEng := servicesReply.GetEngine()
+		for _, we := range servicesReply.GetEngines() {
+			if we.GetInUse() {
+				activeWakeEng = we
+				break
+			}
+			if readinessEng != "" && strings.EqualFold(we.GetName(), readinessEng) {
+				activeWakeEng = we
+			} else if activeWakeEng == nil && cfgEng != "" && cfgEng != "auto" && strings.EqualFold(we.GetName(), cfgEng) {
+				activeWakeEng = we
+			}
+		}
+	}
+	canInstallWake := activeWakeEng != nil && !activeWakeEng.GetInstalled() && activeWakeEng.GetSupported()
+	voiceControlsVisible := sideBySide || narrowPane != "devices"
+	voiceToggleStale := voiceToggleFocus != "" && (!voiceControlsVisible || offline ||
+		(voiceReply == nil && (voiceToggleFocus == "voice-speak-replies" || voiceToggleFocus == "voice-stt-enabled")) ||
+		(voiceReply == nil && wakeStatus == nil))
+	voiceToggleFocused := voiceToggleFocus != "" && !voiceToggleStale
+
+	// Clear stale control and device focus flags when narrow pane transitions, disabled switches, or empty lists unmount them.
+	m.UseEffect(c, func() m.Cleanup {
+		if voiceToggleStale {
+			setVoiceToggleFocus("")
+		}
+		if (!sideBySide && narrowPane != "devices") || len(micOpts) == 0 {
+			setMicFocused(false)
+			setMicApplyFocused(false)
+		}
+		if (!sideBySide && narrowPane != "devices") || len(spkOpts) == 0 {
+			setSpkFocused(false)
+			setSpkApplyFocused(false)
+		}
+		return nil
+	}, sideBySide, narrowPane, voiceControlsVisible, voiceToggleStale, len(micOpts) == 0, len(spkOpts) == 0)
+
+	voiceDeviceFocusTarget := func() string {
+		if len(micOpts) > 0 {
+			return "voice-mic-list"
+		}
+		if len(spkOpts) > 0 {
+			return "voice-spk-list"
+		}
+		return "voice-dev-refresh-sm"
+	}
+
+	// Synchronously preserve focus across wide <-> narrow transitions before focus.repair()
+	// so unmounting the side-by-side or narrow pane never bounces focus to the top bar.
+	prevLayoutVoiceModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevLayoutVoiceModalOpenRef.Current
+		prevLayoutVoiceModalOpenRef.Current = modalNow
+		if modalNow {
+			postModalPendingRef.Current = false
+			return nil
+		}
+		layoutChanged := sideBySide != prevSideBySideRef.Current
+		prevSideBySideRef.Current = sideBySide
+		if isNavRailFocused() {
+			postModalPendingRef.Current = false
+			syncTopBarFocus(wasModalOpen)
+			return nil
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		preservePostModal := (wasModalOpen || postModalPendingRef.Current) && !isNavRailFocused() && (pendingFocusRef.Current.Target() != "" || (layoutChanged && paneFocusedRef.Current.Load()))
+		if !preservePostModal {
+			syncTopBarFocus(wasModalOpen)
+			if !wasModalOpen && topBarFocused.Load() {
+				return nil
+			}
+		}
+		if !layoutChanged || !paneFocusedRef.Current.Load() || pendingFocusRef.Current.Target() != "" || appHandle.SetFocus == nil {
+			if preservePostModal && pendingFocusRef.Current.Target() != "" && topBarFocused.Load() {
+				topBarFocused.Store(false)
+				lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+			}
+			return nil
+		}
+		initFocusedRef.Current = true
+		userFocusMovedRef.Current = true
+		if narrowPane == "devices" {
+			if (devLoading || connecting) && len(micOpts) == 0 && len(spkOpts) == 0 {
+				parkID := "voice-dev-refresh"
+				if !sideBySide {
+					parkID = "voice-pane-devices"
+				}
+				pendingFocusRef.Current.Set("voice-mic-list", "", parkID)
+				if wasModalOpen {
+					postModalPendingRef.Current = true
+					markPaneFocus()
+					return nil
+				}
+				appHandle.SetFocus(parkID)
+				return nil
+			}
+			target := "voice-dev-refresh"
+			if !sideBySide {
+				target = "voice-dev-refresh-sm"
+			}
+			if spkListFocusedRef.Current && len(spkOpts) > 0 {
+				target = "voice-spk-list"
+			} else if len(micOpts) > 0 {
+				target = "voice-mic-list"
+			} else if len(spkOpts) > 0 {
+				target = "voice-spk-list"
+			}
+			if wasModalOpen {
+				pendingFocusRef.Current.Set(target, "", "")
+				postModalPendingRef.Current = true
+				markPaneFocus()
+				return nil
+			}
+			appHandle.SetFocus(target)
+			return nil
+		}
+		target := voicePrimaryFocusID()
+		if wasModalOpen {
+			pendingFocusRef.Current.Set(target, "", "")
+			postModalPendingRef.Current = true
+			markPaneFocus()
+			return nil
+		}
+		appHandle.SetFocus(target)
+		return nil
+	}, sideBySide, narrowPane, anyVoiceModal, devLoading, connecting, offline, pttDisabled, len(micOpts) > 0, len(spkOpts) > 0, p.focusSeq)
+
+	// Resolve deferred pane focus after narrow Voice / Devices switches or post-modal transitions,
+	// and handle live focus activation from the workspace navigation rail or drawer.
+	prevUseEffectVoiceModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevUseEffectVoiceModalOpenRef.Current
+		prevUseEffectVoiceModalOpenRef.Current = modalNow
+		if modalNow {
+			postModalPendingRef.Current = false
+			return nil
+		}
+		wasPostModalPending := postModalPendingRef.Current
+		postModalPendingRef.Current = false
+		enteredEmbedded := p.embedded && !prevLayoutEmbeddedRef.Current
+		prevLayoutEmbeddedRef.Current = p.embedded
+		if enteredEmbedded {
+			initFocusedRef.Current = true
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			lastFocusSeqRef.Current = p.focusSeq
+			clearModalPreservedFocusRefs()
+			topBarFocused.Store(false)
+			lastTopBarSeqRef.Current.Store(topBarFocusSeq.Load())
+			initFocusedRef.Current = true
+			userFocusMovedRef.Current = true
+			pendingFocusRef.Current.Clear()
+			if !sideBySide && narrowPane == "devices" {
+				if (devLoading || connecting) && len(micOpts) == 0 && len(spkOpts) == 0 {
+					pendingFocusRef.Current.Set("voice-mic-list", "", "voice-pane-devices")
+					if appHandle.SetFocus != nil {
+						appHandle.SetFocus("voice-pane-devices")
+					}
+					return nil
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voiceDeviceFocusTarget())
+				}
+				return nil
+			}
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus(voicePrimaryFocusID())
+			}
+			return nil
+		}
+		preservePostModal := (wasModalOpen || wasPostModalPending) && pendingFocusRef.Current.Target() != "" && !isNavRailFocused()
+		if !preservePostModal {
+			syncTopBarFocus(wasModalOpen)
+		}
+		pf := pendingFocusRef.Current.Load()
+		if pf == nil || pf.target == "" || appHandle.SetFocus == nil {
+			return nil
+		}
+		target := pf.target
+		parkPostModalWait := func() {
+			if !preservePostModal {
+				return
+			}
+			parkID := voicePrimaryFocusID()
+			if !sideBySide && narrowPane == "devices" {
+				parkID = "voice-pane-devices"
+			} else if sideBySide && (target == "voice-mic-list" || target == "voice-spk-list") {
+				parkID = "voice-dev-refresh"
+			}
+			pendingFocusRef.Current.Set(target, pf.source, parkID)
+			markPaneFocus()
+			appHandle.SetFocus(parkID)
+		}
+		if !sideBySide {
+			if (target == "voice-ptt-toggle" || target == "voice-wake-toggle" || target == "voice-refresh-sm") && narrowPane == "devices" {
+				if preservePostModal {
+					pendingFocusRef.Current.Set(target, pf.source, "voice-pane-voice")
+					markPaneFocus()
+					appHandle.SetFocus("voice-pane-voice")
+					setNarrowPane("voice")
+				}
+				return nil
+			}
+			if (target == "voice-mic-list" || target == "voice-spk-list" || target == "voice-dev-refresh-sm") && narrowPane != "devices" {
+				if preservePostModal {
+					pendingFocusRef.Current.Set(target, pf.source, "voice-pane-devices")
+					markPaneFocus()
+					appHandle.SetFocus("voice-pane-devices")
+					setNarrowPane("devices")
+				}
+				return nil
+			}
+		}
+		if target == "voice-mic-list" && (devLoading || connecting) && len(micOpts) == 0 {
+			parkPostModalWait()
+			return nil
+		}
+		if target == "voice-spk-list" && (devLoading || connecting) && len(spkOpts) == 0 {
+			parkPostModalWait()
+			return nil
+		}
+		origTarget := target
+		if target == "voice-ptt-toggle" && pttDisabled {
+			target = voicePrimaryFocusID()
+		} else if target == "voice-wake-toggle" && (offline || (voiceReply == nil && wakeStatus == nil)) && !isSaving("wake_word.enabled") {
+			target = voicePrimaryFocusID()
+		} else if target == "voice-refresh" && !sideBySide {
+			target = voicePrimaryFocusID()
+		} else if target == "voice-refresh-sm" && sideBySide {
+			target = voicePrimaryFocusID()
+		} else if target == "voice-dev-refresh" && !sideBySide {
+			target = voiceDeviceFocusTarget()
+		} else if target == "voice-dev-refresh-sm" && sideBySide {
+			target = "voice-dev-refresh"
+		} else if target == "voice-mic-list" && len(micOpts) == 0 {
+			if len(spkOpts) > 0 {
+				target = "voice-spk-list"
+			} else if sideBySide {
+				target = "voice-dev-refresh"
+			} else {
+				target = "voice-dev-refresh-sm"
+			}
+		} else if target == "voice-spk-list" && len(spkOpts) == 0 {
+			if len(micOpts) > 0 {
+				target = "voice-mic-list"
+			} else if sideBySide {
+				target = "voice-dev-refresh"
+			} else {
+				target = "voice-dev-refresh-sm"
+			}
+		}
+		pendingFocusRef.Current.ClearIf(origTarget)
+		initFocusedRef.Current = true
+		userFocusMovedRef.Current = true
+		if preservePostModal {
+			markPaneFocus()
+		}
+		appHandle.SetFocus(target)
+		return nil
+	}, sideBySide, narrowPane, anyVoiceModal, devLoading, connecting, offline, pttDisabled, len(micOpts), len(spkOpts), p.embedded, p.focusSeq)
+
+	// Claim initial focus once when Voice mounts (or once device detection completes on wide Voice),
+	// without re-triggering AutoFocus when modals open and close later.
+	prevInitVoiceModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevInitVoiceModalOpenRef.Current
+		prevInitVoiceModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		syncTopBarFocus(wasModalOpen)
+		if initFocusedRef.Current || userFocusMovedRef.Current || pendingFocusRef.Current.Target() != "" || appHandle.SetFocus == nil {
+			return nil
+		}
+		if !sideBySide {
+			if narrowPane == "devices" {
+				if (devLoading || connecting) && len(micOpts) == 0 && len(spkOpts) == 0 {
+					return nil
+				}
+				initFocusedRef.Current = true
+				if len(micOpts) > 0 {
+					appHandle.SetFocus("voice-mic-list")
+				} else if len(spkOpts) > 0 {
+					appHandle.SetFocus("voice-spk-list")
+				} else {
+					appHandle.SetFocus("voice-dev-refresh-sm")
+				}
+				return nil
+			}
+			initFocusedRef.Current = true
+			appHandle.SetFocus(voicePrimaryFocusID())
+			return nil
+		}
+		if (devLoading || connecting) && len(micOpts) == 0 {
+			return nil
+		}
+		initFocusedRef.Current = true
+		if len(micOpts) > 0 {
+			appHandle.SetFocus("voice-mic-list")
+		} else if len(spkOpts) > 0 {
+			appHandle.SetFocus("voice-spk-list")
+		} else {
+			appHandle.SetFocus(voicePrimaryFocusID())
+		}
+		return nil
+	}, sideBySide, narrowPane, devLoading, connecting, offline, pttDisabled, len(micOpts) > 0, len(spkOpts) > 0, anyVoiceModal)
+
+	// Move focus to voicePrimaryFocusID before focus repair if voice-retry unmounts while focused.
+	speechRetryVisible := speechErr != "" && !((offline || connecting) && voiceReply == nil)
+	prevSpeechRetryModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevSpeechRetryModalOpenRef.Current
+		prevSpeechRetryModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !voiceControlsVisible {
+			speechRetryFocusedRef.Current = false
+			return nil
+		}
+		if speechRetryFocusedRef.Current && !speechRetryVisible {
+			speechRetryFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+			}
+			return nil
+		}
+		if !speechRetryVisible {
+			speechRetryFocusedRef.Current = false
+		}
+		return nil
+	}, speechRetryVisible, voiceControlsVisible, anyVoiceModal, pttDisabled, sideBySide, p.focusSeq)
+
+	// Move focus to voicePrimaryFocusID before focus repair if voice-host-toggle becomes hard-disabled or unmounts while focused.
+	hostToggleHardDisabled := offline || hereState == nil || (!hereState.GetRunning() && !hereState.GetAvailable() && !hostVoiceSaving)
+	prevHostToggleModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevHostToggleModalOpenRef.Current
+		prevHostToggleModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !voiceControlsVisible {
+			hostToggleFocusedRef.Current = false
+			return nil
+		}
+		if hostToggleFocusedRef.Current && hostToggleHardDisabled {
+			hostToggleFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+			}
+			return nil
+		}
+		if hostToggleHardDisabled {
+			hostToggleFocusedRef.Current = false
+		}
+		return nil
+	}, hostToggleHardDisabled, voiceControlsVisible, anyVoiceModal, pttDisabled, sideBySide, p.focusSeq)
+
+	// Move focus to voicePrimaryFocusID before focus repair if any Voice toggle or Engine/Phrase button
+	// becomes hard-disabled while focused.
+	speakRepliesHardDisabled := (offline || voiceReply == nil) && !isSaving("voice.speak_replies")
+	sttEnabledHardDisabled := (offline || voiceReply == nil) && !isSaving("stt.enabled")
+	wakeToggleHardDisabled := (offline || (voiceReply == nil && wakeStatus == nil)) && !isSaving("wake_word.enabled")
+	chooseTTSHardDisabled := (offline || servicesReply == nil) && !isSaving(engineBusyKey("tts"))
+	chooseSTTHardDisabled := (offline || servicesReply == nil) && !isSaving(engineBusyKey("stt"))
+	chooseWakeHardDisabled := (offline || servicesReply == nil) && !isSaving(engineBusyKey("wake"))
+	editPhraseHardDisabled := offline || (voiceReply == nil && wakeStatus == nil) || p.app.Client() == nil
+	prevVoiceCtrlModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevVoiceCtrlModalOpenRef.Current
+		prevVoiceCtrlModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !voiceControlsVisible {
+			speakRepliesFocusedRef.Current = false
+			sttEnabledFocusedRef.Current = false
+			wakeToggleFocusedRef.Current = false
+			chooseTTSFocusedRef.Current = false
+			chooseSTTFocusedRef.Current = false
+			chooseWakeFocusedRef.Current = false
+			editPhraseFocusedRef.Current = false
+			return nil
+		}
+		handoff := false
+		if speakRepliesFocusedRef.Current && speakRepliesHardDisabled {
+			speakRepliesFocusedRef.Current = false
+			handoff = true
+		}
+		if sttEnabledFocusedRef.Current && sttEnabledHardDisabled {
+			sttEnabledFocusedRef.Current = false
+			handoff = true
+		}
+		if wakeToggleFocusedRef.Current && wakeToggleHardDisabled {
+			wakeToggleFocusedRef.Current = false
+			handoff = true
+		}
+		if chooseTTSFocusedRef.Current && chooseTTSHardDisabled {
+			chooseTTSFocusedRef.Current = false
+			handoff = true
+		}
+		if chooseSTTFocusedRef.Current && chooseSTTHardDisabled {
+			chooseSTTFocusedRef.Current = false
+			handoff = true
+		}
+		if chooseWakeFocusedRef.Current && chooseWakeHardDisabled {
+			chooseWakeFocusedRef.Current = false
+			handoff = true
+		}
+		if editPhraseFocusedRef.Current && editPhraseHardDisabled {
+			editPhraseFocusedRef.Current = false
+			handoff = true
+		}
+		if handoff {
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+			}
+			return nil
+		}
+		if speakRepliesHardDisabled {
+			speakRepliesFocusedRef.Current = false
+		}
+		if sttEnabledHardDisabled {
+			sttEnabledFocusedRef.Current = false
+		}
+		if wakeToggleHardDisabled {
+			wakeToggleFocusedRef.Current = false
+		}
+		if chooseTTSHardDisabled {
+			chooseTTSFocusedRef.Current = false
+		}
+		if chooseSTTHardDisabled {
+			chooseSTTFocusedRef.Current = false
+		}
+		if chooseWakeHardDisabled {
+			chooseWakeFocusedRef.Current = false
+		}
+		if editPhraseHardDisabled {
+			editPhraseFocusedRef.Current = false
+		}
+		return nil
+	}, speakRepliesHardDisabled, sttEnabledHardDisabled, wakeToggleHardDisabled, chooseTTSHardDisabled, chooseSTTHardDisabled, chooseWakeHardDisabled, editPhraseHardDisabled, voiceControlsVisible, anyVoiceModal, pttDisabled, sideBySide, p.focusSeq)
+
+	wakeInstallSpin := canInstallWake && wakeInst.Active && (wakeInst.Engine == "" || strings.EqualFold(wakeInst.Engine, activeWakeEng.GetName()))
+	wakeInstallHardDisabled := offline || (wakeInst.Active && !wakeInstallSpin)
+	// Move focus to voice-wake-toggle (or Refresh when offline) before focus repair if voice-install-wake finishes installing, disables, or unmounts while focused.
+	prevWakeInstModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevWakeInstModalOpenRef.Current
+		prevWakeInstModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		wasActive := prevWakeInstActiveRef.Current
+		wasInstallable := prevCanInstallWakeRef.Current
+		prevWakeInstActiveRef.Current = wakeInst.Active
+		prevCanInstallWakeRef.Current = canInstallWake
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !voiceControlsVisible {
+			wakeInstallBtnFocusedRef.Current = false
+			return nil
+		}
+		if wakeInstallBtnFocusedRef.Current &&
+			(wakeInstallHardDisabled || (wasActive && !wakeInst.Active) || (wasInstallable && !canInstallWake)) {
+			wakeInstallBtnFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				target := "voice-wake-toggle"
+				if offline || (voiceReply == nil && wakeStatus == nil) {
+					target = voicePrimaryFocusID()
+				}
+				if wasModalOpen {
+					pendingFocusRef.Current.Set(target, "", "")
+					postModalPendingRef.Current = true
+					markPaneFocus()
+					return nil
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(target)
+				}
+			}
+			return nil
+		}
+		if !canInstallWake || wakeInstallHardDisabled {
+			wakeInstallBtnFocusedRef.Current = false
+		}
+		return nil
+	}, wakeInst.Active, canInstallWake, wakeInstallHardDisabled, offline, pttDisabled, sideBySide, voiceControlsVisible, anyVoiceModal, p.focusSeq)
+
+	// Move focus off voice-ptt-toggle or voice-ptt-end before focus repair if they disable offline or unmount while focused.
+	prevPTTModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevPTTModalOpenRef.Current
+		prevPTTModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		wasVisible := prevPTTEndVisibleRef.Current
+		prevPTTEndVisibleRef.Current = pttShowEnd
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !voiceControlsVisible {
+			pttEndFocusedRef.Current = false
+			pttToggleFocusedRef.Current = false
+			return nil
+		}
+		if pttToggleFocusedRef.Current && pttDisabled {
+			pttToggleFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+				return nil
+			}
+		}
+		if pttDisabled {
+			pttToggleFocusedRef.Current = false
+		}
+		if wasVisible && !pttShowEnd && pttEndFocusedRef.Current {
+			pttEndFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+				return nil
+			}
+		}
+		if !pttShowEnd {
+			pttEndFocusedRef.Current = false
+		}
+		return nil
+	}, pttShowEnd, pttDisabled, sideBySide, voiceControlsVisible, anyVoiceModal, p.focusSeq)
+
+	var selMicOpt *configv1.Option
+	if len(micOpts) > 0 {
+		idx := micIdx
+		if idx < 0 || idx >= len(micOpts) {
+			idx = 0
+		}
+		selMicOpt = micOpts[idx]
+	}
+	micApplyHardDisabled := offline || (!isSaving("wake_word.input_device") &&
+		(selMicOpt == nil || (selMicOpt.GetCurrent() && !micDiverged) || selMicOpt.GetUnavailable()))
+
+	var selSpkOpt *configv1.Option
+	if len(spkOpts) > 0 {
+		idx := spkIdx
+		if idx < 0 || idx >= len(spkOpts) {
+			idx = 0
+		}
+		selSpkOpt = spkOpts[idx]
+	}
+	spkApplyHardDisabled := offline || (!isSaving("voice.here.output_device") &&
+		(selSpkOpt == nil || selSpkOpt.GetCurrent() || selSpkOpt.GetUnavailable()))
+
+	canApplyFocusedDevice := ((micFocused || micApplyFocused) && !micApplyHardDisabled) ||
+		((spkFocused || spkApplyFocused) && !spkApplyHardDisabled)
+	onSubContextRef := m.UseRef(c, p.onSubContext)
+	onSubContextRef.Current = p.onSubContext
+	voiceSubCtx := "voice:controls"
+	if !sideBySide {
+		if narrowPane == "devices" {
+			if canApplyFocusedDevice {
+				voiceSubCtx = "voice:devices"
+			} else {
+				voiceSubCtx = "voice:devices:readonly"
+			}
+		} else if voiceToggleFocused {
+			voiceSubCtx = "voice:controls:toggle"
+		}
+	} else if micFocused || spkFocused || micApplyFocused || spkApplyFocused {
+		if canApplyFocusedDevice {
+			voiceSubCtx = "voice:devices:wide"
+		} else {
+			voiceSubCtx = "voice:devices:wide:readonly"
+		}
+	} else if voiceToggleFocused {
+		voiceSubCtx = "voice:controls:toggle"
+	}
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if onSubContextRef.Current != nil {
+			onSubContextRef.Current(voiceSubCtx)
+		}
+		return nil
+	}, voiceSubCtx, p.onSubContext != nil)
+
+	// Move focus off voice-mic-list, voice-spk-list, voice-mic-apply, voice-spk-apply,
+	// voice-mic-retry, or voice-spk-retry before focus repair if disabled or unmounted while focused.
+	devicesVisible := sideBySide || narrowPane == "devices"
+	micRetryVisible := !connecting && !devLoading && !offline && len(micOpts) == 0
+	spkRetryVisible := !connecting && !devLoading && !offline && len(spkOpts) == 0
+	prevDevCtrlModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevDevCtrlModalOpenRef.Current
+		prevDevCtrlModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+		if !devicesVisible {
+			micListFocusedRef.Current = false
+			spkListFocusedRef.Current = false
+			micApplyFocusedRef.Current = false
+			spkApplyFocusedRef.Current = false
+			micRetryFocusedRef.Current = false
+			spkRetryFocusedRef.Current = false
+			return nil
+		}
+		devRefreshID := "voice-dev-refresh-sm"
+		if sideBySide {
+			devRefreshID = "voice-dev-refresh"
+		}
+		if micListFocusedRef.Current && len(micOpts) == 0 {
+			micListFocusedRef.Current = false
+			setMicFocused(false)
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					switch {
+					case len(spkOpts) > 0:
+						appHandle.SetFocus("voice-spk-list")
+					case micRetryVisible:
+						appHandle.SetFocus("voice-mic-retry")
+					case spkRetryVisible:
+						appHandle.SetFocus("voice-spk-retry")
+					default:
+						appHandle.SetFocus(devRefreshID)
+					}
+				}
+				return nil
+			}
+		}
+		if spkListFocusedRef.Current && len(spkOpts) == 0 {
+			spkListFocusedRef.Current = false
+			setSpkFocused(false)
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					switch {
+					case len(micOpts) > 0:
+						appHandle.SetFocus("voice-mic-list")
+					case spkRetryVisible:
+						appHandle.SetFocus("voice-spk-retry")
+					case micRetryVisible:
+						appHandle.SetFocus("voice-mic-retry")
+					default:
+						appHandle.SetFocus(devRefreshID)
+					}
+				}
+				return nil
+			}
+		}
+		if micApplyFocusedRef.Current && micApplyHardDisabled {
+			micApplyFocusedRef.Current = false
+			setMicApplyFocused(false)
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					if len(micOpts) > 0 {
+						appHandle.SetFocus("voice-mic-list")
+					} else {
+						appHandle.SetFocus(devRefreshID)
+					}
+				}
+				return nil
+			}
+		}
+		if spkApplyFocusedRef.Current && spkApplyHardDisabled {
+			spkApplyFocusedRef.Current = false
+			setSpkApplyFocused(false)
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					if len(spkOpts) > 0 {
+						appHandle.SetFocus("voice-spk-list")
+					} else {
+						appHandle.SetFocus(devRefreshID)
+					}
+				}
+				return nil
+			}
+		}
+		if micRetryFocusedRef.Current && !micRetryVisible {
+			micRetryFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(devRefreshID)
+				}
+				return nil
+			}
+		}
+		if spkRetryFocusedRef.Current && !spkRetryVisible {
+			spkRetryFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(devRefreshID)
+				}
+				return nil
+			}
+		}
+		if len(micOpts) == 0 {
+			micListFocusedRef.Current = false
+		}
+		if len(spkOpts) == 0 {
+			spkListFocusedRef.Current = false
+		}
+		if micApplyHardDisabled {
+			micApplyFocusedRef.Current = false
+		}
+		if spkApplyHardDisabled {
+			spkApplyFocusedRef.Current = false
+		}
+		if !micRetryVisible {
+			micRetryFocusedRef.Current = false
+		}
+		if !spkRetryVisible {
+			spkRetryFocusedRef.Current = false
+		}
+		return nil
+	}, micApplyHardDisabled, spkApplyHardDisabled, micRetryVisible, spkRetryVisible, devicesVisible, sideBySide, len(micOpts) > 0, len(spkOpts) > 0, anyVoiceModal, p.focusSeq)
+
+	m.UseKey(c, func(ev *m.KeyEvent) {
+		if anyVoiceModal || anyUIModalOpen() || ev.DefaultPrevented() || ev.PropagationStopped() {
+			return
+		}
+		syncTopBarFocus(false)
+		if paneFocusedRef.Current.Load() && !sideBySide && narrowPane == "devices" && ev.Key == m.KeyEscape && ev.Mod == m.ModNone {
+			ev.StopPropagation()
+			ev.PreventDefault()
+			pendingFocusRef.Current.Set("voice-ptt-toggle", "", "voice-pane-voice")
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("voice-pane-voice")
+			}
+			setNarrowPane("voice")
+		}
+	})
 
 	// Build left column: 4 hairline-separated editorial sections for Voice, TTS, STT, and Wake Word.
 	leftTopPad := L.PaneY
 	if L.PaneX >= 2 {
 		leftTopPad = max(1, L.PaneY)
 	}
-	leftBotPadStatic := L.PaneY
+	leftBotPadStatic := max(1, L.PaneY)
 	leftBotPadScroll := max(1, L.PaneY)
-	toggleTopPad := L.PaneY
+	toggleTopPad := 0
+	leftGap := L.GapBlock
+	if shortH {
+		leftGap = 0
+	}
 	var leftNodes []m.Node
+	var divIndices []int
 	estLeftH := leftTopPad + leftBotPadStatic
-	if speechLoading && voiceReply == nil {
-		leftNodes = append(leftNodes, m.Spinner(m.SpinnerProps{Label: "Loading voice status…", Role: m.RolePrimary}))
+	appendLeftDivider := func() {
+		divIndices = append(divIndices, len(leftNodes))
+		divKey := fmt.Sprintf("voice-div-%d", len(divIndices))
+		leftNodes = append(leftNodes, m.Divider().Key(divKey))
 		estLeftH++
 	}
-	if speechErr != "" {
-		leftNodes = append(leftNodes, m.HStack(
-			m.Text(speechErr, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-			uiBtn("voice-retry", "Retry", m.ButtonFlat, m.RolePrimary, false, reloadSpeech),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)))
-		estLeftH += estimateWrappedLines(leftTextW, speechErr)
+	if connecting && voiceReply == nil {
+		padB := 0
+		if leftGap == 0 {
+			padB = 1
+		}
+		leftNodes = append(leftNodes, m.Box(m.Props{Key: "voice-status-spin", Style: m.NewStyle().WPct(100).PadTRBL(0, 0, padB, 0)},
+			m.Spinner(m.SpinnerProps{Label: "Connecting to server…", Role: m.RolePrimary}),
+		))
+		estLeftH += 1 + padB
+	} else if !offline && speechLoading && voiceReply == nil {
+		padB := 0
+		if leftGap == 0 {
+			padB = 1
+		}
+		leftNodes = append(leftNodes, m.Box(m.Props{Key: "voice-status-spin", Style: m.NewStyle().WPct(100).PadTRBL(0, 0, padB, 0)},
+			m.Spinner(m.SpinnerProps{Label: "Loading voice status…", Role: m.RolePrimary}),
+		))
+		estLeftH += 1 + padB
+	}
+	if speechRetryVisible {
+		padB := 0
+		if leftGap == 0 {
+			padB = 1
+		}
+		leftNodes = append(leftNodes, m.Box(m.Props{Key: "voice-speech-err", Style: m.NewStyle().WPct(100).PadTRBL(0, 0, padB, 0)},
+			m.HStack(
+				m.Text(speechErr, m.NewStyle().FGColor(th.Error).Grow(1).MinW(0).WrapMode(m.WrapWord)),
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { speechRetryFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						speechRetryFocusedRef.Current = false
+					},
+				}, uiBtn("voice-retry", "Retry", m.ButtonFlat, m.RolePrimary, false, func() {
+					if p.app.Client() != nil {
+						speechRetryFocusedRef.Current = false
+						if appHandle.SetFocus != nil {
+							appHandle.SetFocus(voicePrimaryFocusID())
+						}
+					}
+					explicitReloadSpeech()
+				})),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
+		))
+		estLeftH += max(1, estimateWrappedLines(max(16, leftTextW-m.StringWidth("Retry")-4-L.GapInline), speechErr)) + padB
 	}
 
-	// Section 1: Push-to-Talk & Host Voice controls.
+	// Section 1: Push-to-Talk and Host Voice controls.
 	{
 		pttGlyph, pttLabel, pttFG := "◦", "Idle", th.FGSecondary
 		if ptt.Active {
@@ -5807,45 +16885,80 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		} else if ptt.Error != "" {
 			pttGlyph, pttLabel, pttFG = "!", "Error", th.Error
 		}
-		hostUnavailable := hereState != nil && !hereState.GetAvailable()
 
-		pttBtnLabel := "Start"
-		pttBtnRole := m.RolePrimary
-		if ptt.Active {
-			switch ptt.Stage {
-			case "Listening", "Hearing speech":
-				pttBtnLabel = "Send"
-				pttBtnRole = m.RolePrimary
-			case "Idle":
-				pttBtnLabel = "Talk"
-				pttBtnRole = m.RolePrimary
-			default:
-				pttBtnLabel = "Stop"
-				pttBtnRole = m.RoleDanger
+		reqSwitchSeq := link.ProfileSwitchSeq
+		expectActive := ptt.Active
+		isStoppingStage := ptt.Active && !pttShowEnd
+
+		pttBtn := m.Box(m.Props{
+			Key:            "voice-act-ptt",
+			Style:          m.NewStyle().Fixed(),
+			OnFocusCapture: func(*m.FocusEvent) { pttToggleFocusedRef.Current = true },
+			OnBlurCapture: func(*m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				pttToggleFocusedRef.Current = false
+			},
+		}, uiBtn("voice-ptt-toggle", pttBtnLabel, m.ButtonSolid, pttBtnRole, pttDisabled, func() {
+			if !p.app.CheckProfileSeq(reqSwitchSeq) {
+				return
 			}
-		}
-		pttBtn := uiBtn("voice-ptt-toggle", pttBtnLabel, m.ButtonSolid, pttBtnRole, false, p.app.ToggleVoice)
-		if !sideBySide && micAutoFocus && !userFocusMovedRef.Current && !voiceModalOpen {
-			pttBtn = uiBtnAutoFocus("voice-ptt-toggle", pttBtnLabel, m.ButtonSolid, pttBtnRole, false, p.app.ToggleVoice)
-		}
+			if isStoppingStage {
+				p.app.StopVoice()
+				return
+			}
+			p.app.ToggleVoiceFor(reqSwitchSeq, expectActive)
+		}))
 		actionBtns := []m.Node{pttBtn}
 		actionW := m.StringWidth(pttBtnLabel) + 4
-		if ptt.Active {
-			actionBtns = append(actionBtns, uiBtn("voice-ptt-end", "End", m.ButtonText, m.RoleDanger, false, p.app.StopVoice))
-			actionW += L.GapInline + m.StringWidth("End")
+		if pttShowEnd {
+			actionBtns = append(actionBtns, m.Box(m.Props{
+				Key:            "voice-act-end",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { pttEndFocusedRef.Current = true },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					pttEndFocusedRef.Current = false
+				},
+			}, uiBtn("voice-ptt-end", "End", m.ButtonText, m.RoleDanger, false, func() {
+				if !p.app.CheckProfileSeq(reqSwitchSeq) {
+					return
+				}
+				pttEndFocusedRef.Current = false
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+				p.app.StopVoice()
+			})))
+			actionW += L.GapTextBtn + m.StringWidth("End")
 		}
 		if hereState != nil {
 			hBtnLabel := "Host Voice"
 			hBtnRole := m.RoleDefault
-			hostSaving := isSaving("host-voice")
-			hDisabled := !hereState.GetAvailable() || hostSaving
+			hostSaving := hostVoiceSaving
+			hDisabled := offline || !hereState.GetAvailable() || hostSaving
 			if hereState.GetRunning() {
 				hBtnLabel = "Stop Host"
 				hBtnRole = m.RoleWarning
-				hDisabled = hostSaving
+				hDisabled = offline || hostSaving
 			}
-			actionBtns = append(actionBtns, uiBtnLoading("voice-host-toggle", hBtnLabel, m.ButtonText, hBtnRole, hDisabled, hostSaving, toggleHostVoice))
-			actionW += L.GapInline + m.StringWidth(hBtnLabel)
+			actionBtns = append(actionBtns, m.Box(m.Props{
+				Key:            "voice-act-host",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { hostToggleFocusedRef.Current = true },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					hostToggleFocusedRef.Current = false
+				},
+			}, uiBtnLoading("voice-host-toggle", hBtnLabel, m.ButtonText, hBtnRole, hDisabled, hostSaving, func() {
+				toggleHostVoice()
+			})))
+			actionW += L.GapTextBtn + m.StringWidth(hBtnLabel)
 			if hostSaving {
 				actionW += 2
 			}
@@ -5868,17 +16981,20 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 		inlineActions := leftTextW >= hdrEstW+actionW+L.GapInline
 
-		var statusNoteNode m.Node
+		var statusNotes []m.Node
 		statusNoteH := 0
 		if ptt.Error != "" {
 			errLine := cleanVoiceGuidance(ptt.Error)
-			statusNoteNode = m.Text(errLine, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord))
-			statusNoteH = estimateWrappedLines(leftTextW, errLine)
-		} else if hostUnavailable {
-			if hint := compactHostHint(hereState); hint != "" {
-				statusNoteNode = m.Text(hint, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord))
-				statusNoteH = estimateWrappedLines(leftTextW, hint)
+			statusNotes = append(statusNotes, m.Text(errLine, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			statusNoteH += estimateWrappedLines(leftTextW, errLine)
+		}
+		if hint, isWarn := compactHostHint(hereState); hint != "" && (isWarn || ptt.Error == "") {
+			noteColor := th.FGSecondary
+			if isWarn {
+				noteColor = th.Warning
 			}
+			statusNotes = append(statusNotes, m.Text(hint, m.NewStyle().FGColor(noteColor).WrapMode(m.WrapWord)))
+			statusNoteH += estimateWrappedLines(leftTextW, hint)
 		}
 
 		var rows []m.Node
@@ -5887,32 +17003,37 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			rows = []m.Node{
 				m.HStack(
 					m.HStack(hdr...).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-					m.HStack(actionBtns...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
+					m.HStack(actionBtns...).Gap(L.GapTextBtn).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
 				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Justify(m.JustifySpaceBetween).Align(m.AlignCenter)),
 			}
 			secH = 1
 		} else {
-			actionRow := m.HStack(actionBtns...).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0).GapXY(L.GapInline, 0).WrapItems().Align(m.AlignCenter))
+			actionRow := m.Box(
+				m.Props{Style: m.NewStyle().WPct(100).PadTRBL(1, 0, 0, 0)},
+				wrapTextActionRow(L, actionBtns...),
+			)
 			rows = []m.Node{
 				m.HStack(hdr...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter).Clip()),
 				actionRow,
 			}
 			actionRows := 1
-			if (ptt.Active || hereState != nil) && leftTextW < actionW {
+			if len(actionBtns) > 1 && leftTextW < actionW {
 				actionRows = 2
 			}
 			secH = 1 + 1 + actionRows
+			if actionRows > 1 {
+				secH += L.GapWrapY
+			}
 		}
-		if statusNoteNode != nil {
-			rows = append(rows, statusNoteNode)
+		if len(statusNotes) > 0 {
+			rows = append(rows, statusNotes...)
 			secH += statusNoteH
 		}
-		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)))
+		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("voice-sec-ptt"))
 		estLeftH += secH
 	}
 
-	leftNodes = append(leftNodes, m.Divider())
-	estLeftH++
+	appendLeftDivider()
 
 	// Section 2: Text-to-Speech (TTS).
 	{
@@ -5927,7 +17048,11 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		ttsExtraTag := ""
 		var ttsStatusNode m.Node
 		if sp == nil {
-			ttsStatusNode = statusDotTrunc(th, "◦", cmp.Or(rawTTSState, "Not configured"), th.FGSecondary, th.FGSecondary, m.Color{})
+			if connecting {
+				ttsStatusNode = statusDotTrunc(th, "◦", "Connecting", th.FGSecondary, th.FGSecondary, m.Color{})
+			} else if !offline {
+				ttsStatusNode = statusDotTrunc(th, "◦", cmp.Or(rawTTSState, "Not configured"), th.FGSecondary, th.FGSecondary, m.Color{})
+			}
 		} else if ttsReady {
 			ttsStatusNode = statusDotTrunc(th, "●", ttsName, th.Success, th.FG, m.Color{})
 			if rawTTSState != "" &&
@@ -5943,8 +17068,8 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			ttsStatusNode = statusDotTrunc(th, "!", rawTTSState, th.Warning, th.Warning, m.Color{})
 		}
 		ttsCompactBreak := voiceHeaderCompactBreak
-		if ttsExtraTag != "" || sp.GetStreams() {
-			ttsCompactBreak = max(ttsCompactBreak, 68)
+		if ttsExtraTag != "" && sp.GetStreams() {
+			ttsCompactBreak = max(ttsCompactBreak, 64)
 		}
 		compactVoiceHdr := leftTextW < ttsCompactBreak
 		ttsTitleSt := m.NewStyle().FGColor(th.FGHighlightStrong).Bold().Fixed().NoWrapText()
@@ -5979,27 +17104,57 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 		hdr := []m.Node{
 			m.Text("Text-to-Speech", ttsTitleSt),
-			ttsStatusGroup,
 		}
+		if ttsStatusGroup != nil {
+			hdr = append(hdr, ttsStatusGroup)
+		}
+		ttsSaving := isSaving(engineBusyKey("tts"))
 		rows := []m.Node{
 			m.HStack(
 				m.HStack(hdr...).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-				uiBtn("voice-choose-tts", "Engine", m.ButtonText, m.RoleDefault, servicesReply == nil, func() {
-					markFocusMoved()
-					setEngineModal("tts")
-				}),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { chooseTTSFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						chooseTTSFocusedRef.Current = false
+					},
+				}, uiBtnLoading("voice-choose-tts", "Engine", m.ButtonText, m.RoleDefault, offline || servicesReply == nil || ttsSaving, ttsSaving, func() {
+					openEngineModal("tts")
+				})),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("voice-tts-hdr"),
 		}
 		secH := 1
+		if sp == nil && offline {
+			offMsg := "Not connected to server."
+			rows = append(rows, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("voice-tts-offline"))
+			secH += estimateWrappedLines(leftTextW, offMsg)
+		}
 		if compactVoiceHdr && len(ttsMeta) > 0 {
-			rows = append(rows, m.HStack(ttsMeta...).Gap(0).Style(m.NewStyle().WPct(100).GapXY(1, 0).WrapItems().Align(m.AlignCenter)))
+			rows = append(rows, m.HStack(ttsMeta...).Gap(0).Style(m.NewStyle().WPct(100).GapXY(1, 0).WrapItems().Align(m.AlignCenter)).Key("voice-tts-meta"))
 			secH++
 		}
 		speakOn := voiceReply.GetMode().GetSpeak()
-		speakToggle := uiSwitch("voice-speak-replies", speakOn, voiceReply == nil || isSaving("voice.speak_replies"), "Speak replies", func(v bool) {
+		speakToggle := uiSwitchBusy("voice-speak-replies", speakOn, offline || voiceReply == nil, isSaving("voice.speak_replies"), "Speak replies", func(v bool) {
 			saveConfigValue("voice.speak_replies", "Speak replies", v, "")
 		})
-		rows = append(rows, m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(toggleTopPad, 0, 0, 0)}, speakToggle))
+		rows = append(rows, m.Box(m.Props{
+			Key:   "voice-tts-toggle",
+			Style: m.NewStyle().WPct(100).PadTRBL(toggleTopPad, 0, 0, 0),
+			OnFocusCapture: func(*m.FocusEvent) {
+				speakRepliesFocusedRef.Current = true
+				setVoiceToggleFocus("voice-speak-replies")
+			},
+			OnBlurCapture: func(*m.FocusEvent) {
+				clearVoiceToggleFocus("voice-speak-replies")
+				if anyUIModalOpen() {
+					return
+				}
+				speakRepliesFocusedRef.Current = false
+			},
+		}, speakToggle))
 		secH += 1 + toggleTopPad
 		if h := sp.GetHindrance(); h != nil && !isRedundantSpeechHindrance(h.GetCause(), h.GetInstall()) {
 			line := cleanVoiceGuidance(h.GetCause())
@@ -6007,15 +17162,14 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			if inst := formatVoiceInstallHint(rawInst); inst != "" && !strings.Contains(strings.ToLower(line), strings.ToLower(strings.TrimSuffix(rawInst, "."))) && !strings.Contains(strings.ToLower(line), strings.ToLower(strings.TrimSuffix(inst, "."))) {
 				line += " " + inst
 			}
-			rows = append(rows, m.Text(line, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
+			rows = append(rows, m.Text(line, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)).Key("voice-tts-hindrance"))
 			secH += estimateWrappedLines(leftTextW, line)
 		}
-		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)))
+		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("voice-sec-tts"))
 		estLeftH += secH
 	}
 
-	leftNodes = append(leftNodes, m.Divider())
-	estLeftH++
+	appendLeftDivider()
 
 	// Section 3: Speech-to-Text (STT).
 	{
@@ -6029,7 +17183,11 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		sttReady := false
 		var sttStatusNode m.Node
 		if rec == nil {
-			sttStatusNode = statusDotTrunc(th, "◦", cmp.Or(rawSTTState, "Not configured"), th.FGSecondary, th.FGSecondary, m.Color{})
+			if connecting {
+				sttStatusNode = statusDotTrunc(th, "◦", "Connecting", th.FGSecondary, th.FGSecondary, m.Color{})
+			} else if !offline {
+				sttStatusNode = statusDotTrunc(th, "◦", cmp.Or(rawSTTState, "Not configured"), th.FGSecondary, th.FGSecondary, m.Color{})
+			}
 		} else {
 			provTrim := strings.TrimSpace(rec.GetProvider())
 			if !rec.GetEnabled() {
@@ -6071,53 +17229,95 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 		hdr := []m.Node{
 			m.Text("Speech-to-Text", sttTitleSt),
-			sttStatusGroup,
 		}
+		if sttStatusGroup != nil {
+			hdr = append(hdr, sttStatusGroup)
+		}
+		sttSaving := isSaving(engineBusyKey("stt"))
 		rows := []m.Node{
 			m.HStack(
 				m.HStack(hdr...).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-				uiBtn("voice-choose-stt", "Engine", m.ButtonText, m.RoleDefault, servicesReply == nil, func() {
-					markFocusMoved()
-					setEngineModal("stt")
-				}),
-			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
+				m.Box(m.Props{
+					Style:          m.NewStyle().Fixed(),
+					OnFocusCapture: func(*m.FocusEvent) { chooseSTTFocusedRef.Current = true },
+					OnBlurCapture: func(*m.FocusEvent) {
+						if anyUIModalOpen() {
+							return
+						}
+						chooseSTTFocusedRef.Current = false
+					},
+				}, uiBtnLoading("voice-choose-stt", "Engine", m.ButtonText, m.RoleDefault, offline || servicesReply == nil || sttSaving, sttSaving, func() {
+					openEngineModal("stt")
+				})),
+			).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)).Key("voice-stt-hdr"),
 		}
 		secH := 1
+		if rec == nil && offline {
+			offMsg := "Not connected to server."
+			rows = append(rows, m.Text(offMsg, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("voice-stt-offline"))
+			secH += estimateWrappedLines(leftTextW, offMsg)
+		}
 		if compactVoiceHdr && len(sttMeta) > 0 {
-			rows = append(rows, m.HStack(sttMeta...).Gap(0).Style(m.NewStyle().WPct(100).GapXY(1, 0).WrapItems().Align(m.AlignCenter)))
+			rows = append(rows, m.HStack(sttMeta...).Gap(0).Style(m.NewStyle().WPct(100).GapXY(1, 0).WrapItems().Align(m.AlignCenter)).Key("voice-stt-meta"))
 			secH++
 		}
 		sttOn := voiceReply.GetRecognition().GetEnabled()
-		sttToggle := uiSwitch("voice-stt-enabled", sttOn, voiceReply == nil || isSaving("stt.enabled"), "Enabled", func(v bool) {
+		sttToggle := uiSwitchBusy("voice-stt-enabled", sttOn, offline || voiceReply == nil, isSaving("stt.enabled"), "Enabled", func(v bool) {
 			saveConfigValue("stt.enabled", "Speech-to-text", v, "")
 		})
-		rows = append(rows, m.Box(m.Props{Style: m.NewStyle().WPct(100).PadTRBL(toggleTopPad, 0, 0, 0)}, sttToggle))
+		rows = append(rows, m.Box(m.Props{
+			Key:   "voice-stt-toggle",
+			Style: m.NewStyle().WPct(100).PadTRBL(toggleTopPad, 0, 0, 0),
+			OnFocusCapture: func(*m.FocusEvent) {
+				sttEnabledFocusedRef.Current = true
+				setVoiceToggleFocus("voice-stt-enabled")
+			},
+			OnBlurCapture: func(*m.FocusEvent) {
+				clearVoiceToggleFocus("voice-stt-enabled")
+				if anyUIModalOpen() {
+					return
+				}
+				sttEnabledFocusedRef.Current = false
+			},
+		}, sttToggle))
 		secH += 1 + toggleTopPad
+		sttHintShown := false
 		if h := rec.GetHindrance(); h != nil && !isRedundantSpeechHindrance(h.GetCause(), h.GetInstall()) {
 			line := cleanVoiceGuidance(h.GetCause())
 			rawInst := strings.TrimSpace(state.CleanText(h.GetInstall()))
 			if inst := formatVoiceInstallHint(rawInst); inst != "" && !strings.Contains(strings.ToLower(line), strings.ToLower(strings.TrimSuffix(rawInst, "."))) && !strings.Contains(strings.ToLower(line), strings.ToLower(strings.TrimSuffix(inst, "."))) {
 				line += " " + inst
 			}
-			rows = append(rows, m.Text(line, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
+			rows = append(rows, m.Text(line, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)).Key("voice-stt-hindrance"))
 			secH += estimateWrappedLines(leftTextW, line)
+			sttHintShown = true
 		}
-		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)))
+		if !sttHintShown && rec != nil && rec.GetEnabled() && !sttReady {
+			hint := "Choose a Speech-to-Text engine to enable voice input."
+			rows = append(rows, m.Text(hint, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)).Key("voice-stt-hint"))
+			secH += estimateWrappedLines(leftTextW, hint)
+		}
+		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("voice-sec-stt"))
 		estLeftH += secH
 	}
 
-	leftNodes = append(leftNodes, m.Divider())
-	estLeftH++
+	appendLeftDivider()
 
 	// Section 4: Wake Word status and controls.
+	wk := voiceReply.GetWake()
+	defaultWakePhrase := "hey icebath"
+	if prof := strings.ToLower(strings.TrimSpace(p.profile)); prof != "" && prof != "default" && (wk == nil || wk.GetRouting()) {
+		defaultWakePhrase = "hey " + prof
+	}
+	rawWakePhrase := cmp.Or(state.CleanText(wakeStatus.GetPhrase()), state.CleanText(wk.GetPhrase()))
+	wakePhrase := cmp.Or(rawWakePhrase, defaultWakePhrase)
+	wakeIsDefault := rawWakePhrase == "" || strings.EqualFold(rawWakePhrase, defaultWakePhrase)
 	{
-		wk := voiceReply.GetWake()
 		wakeEnabled := wk.GetEnabled()
 		if wakeStatus != nil {
 			wakeEnabled = wakeStatus.GetEnabled()
 		}
 		wakeEngine := voiceProviderName("Automatic", wakeStatus.GetProvider(), wk.GetProvider())
-		wakePhrase := cmp.Or(state.CleanText(wakeStatus.GetPhrase()), state.CleanText(wk.GetPhrase()), "hey icebath")
 		wGlyph, wFG := "◦", th.FGSecondary
 		wListening := false
 		switch {
@@ -6129,78 +17329,123 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			wGlyph, wFG = "!", th.Warning
 		}
 
-		var activeWakeEng *speechv1.WakeEngine
-		if servicesReply != nil {
-			readinessEng := wakeStatus.GetReadiness().GetEngine()
-			cfgEng := servicesReply.GetEngine()
-			for _, we := range servicesReply.GetEngines() {
-				if we.GetInUse() {
-					activeWakeEng = we
-					break
-				}
-				if readinessEng != "" && strings.EqualFold(we.GetName(), readinessEng) {
-					activeWakeEng = we
-				} else if activeWakeEng == nil && cfgEng != "" && cfgEng != "auto" && strings.EqualFold(we.GetName(), cfgEng) {
-					activeWakeEng = we
-				}
+		wakeHdrW := m.StringWidth("Wake Word")
+		var wakeStatusNode m.Node
+		if wk == nil && wakeStatus == nil && connecting {
+			wakeStatusNode = statusDotTrunc(th, "◦", "Connecting", th.FGSecondary, th.FGSecondary, m.Color{})
+			wakeHdrW += L.GapInline + 2 + m.StringWidth("Connecting")
+		} else if !(wk == nil && wakeStatus == nil && offline) {
+			wakeSummary := fmt.Sprintf("%s (%q)", wakeEngine, wakePhrase)
+			wakeStatusNode = statusDotTrunc(th, wGlyph, wakeSummary, wFG, th.FG, m.Color{})
+			wakeHdrW += L.GapInline + 2 + m.StringWidth(wakeSummary)
+			if wListening {
+				wakeStatusNode = m.HStack(
+					wakeStatusNode,
+					m.Text("·", m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
+					m.Text("Listening", m.NewStyle().FGColor(th.Success).Fixed().NoWrapText()),
+				).Gap(1).Style(m.NewStyle().MinW(0).Align(m.AlignCenter).Clip())
+				wakeHdrW += 3 + m.StringWidth("Listening")
 			}
-		}
-		canInstallWake := activeWakeEng != nil && !activeWakeEng.GetInstalled() && activeWakeEng.GetSupported()
-
-		wakeSummary := fmt.Sprintf("%s (%q)", wakeEngine, wakePhrase)
-		wakeStatusNode := statusDotTrunc(th, wGlyph, wakeSummary, wFG, th.FG, m.Color{})
-		wakeHdrW := m.StringWidth("Wake Word") + L.GapInline + 2 + m.StringWidth(wakeSummary)
-		if wListening {
-			wakeStatusNode = m.HStack(
-				wakeStatusNode,
-				m.Text("·", m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
-				m.Text("Listening", m.NewStyle().FGColor(th.Success).Fixed().NoWrapText()),
-			).Gap(1).Style(m.NewStyle().MinW(0).Align(m.AlignCenter).Clip())
-			wakeHdrW += 3 + m.StringWidth("Listening")
 		}
 		hdr := []m.Node{
 			m.Text("Wake Word", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().Fixed().NoWrapText()),
-			wakeStatusNode,
+		}
+		if wakeStatusNode != nil {
+			hdr = append(hdr, wakeStatusNode)
 		}
 
 		var wakeBtnNodes []m.Node
-		wakeBtnsW := m.StringWidth("Engine") + L.GapInline + m.StringWidth("Phrase")
-		wakeInstallSpin := false
+		wakeEngineSaving := isSaving(engineBusyKey("wake"))
+		wakeBtnsW := m.StringWidth("Engine") + L.GapTextBtn + m.StringWidth("Phrase")
+		if wakeEngineSaving {
+			wakeBtnsW += 2
+		}
 		if canInstallWake {
 			engName := activeWakeEng.GetName()
-			wakeInstallSpin = wakeInst.Active && (wakeInst.Engine == "" || strings.EqualFold(wakeInst.Engine, engName))
-			wakeBtnNodes = append(wakeBtnNodes, uiBtnLoading(
+			wakeBtnNodes = append(wakeBtnNodes, m.Box(m.Props{
+				Key:            "voice-wake-install",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { wakeInstallBtnFocusedRef.Current = true },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					wakeInstallBtnFocusedRef.Current = false
+				},
+			}, uiBtnLoading(
 				"voice-install-wake",
 				"Install",
 				m.ButtonFlat,
 				m.RolePrimary,
-				wakeInst.Active,
+				offline || wakeInst.Active,
 				wakeInstallSpin,
 				func() {
 					markFocusMoved()
 					startWakeInstall(engName)
 				},
-			))
-			wakeBtnsW += L.GapInline + m.StringWidth("Install") + 4
+			)))
+			wakeBtnsW += L.GapTextBtn + m.StringWidth("Install") + 4
 			if wakeInstallSpin {
 				wakeBtnsW += 2
 			}
 		}
 		wakeBtnNodes = append(wakeBtnNodes,
-			uiBtn("voice-choose-wake", "Engine", m.ButtonText, m.RoleDefault, servicesReply == nil, func() {
+			m.Box(m.Props{
+				Key:            "voice-wake-engine",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { chooseWakeFocusedRef.Current = true },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					chooseWakeFocusedRef.Current = false
+				},
+			}, uiBtnLoading("voice-choose-wake", "Engine", m.ButtonText, m.RoleDefault, offline || servicesReply == nil || wakeEngineSaving, wakeEngineSaving, func() {
+				openEngineModal("wake")
+			})),
+			m.Box(m.Props{
+				Key:            "voice-wake-phrase",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { editPhraseFocusedRef.Current = true },
+				OnBlurCapture: func(*m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					editPhraseFocusedRef.Current = false
+				},
+			}, uiBtn("voice-edit-phrase", "Phrase", m.ButtonText, m.RoleDefault, offline || (voiceReply == nil && wakeStatus == nil) || p.app.Client() == nil, func() {
+				if anyVoiceModal || anyUIModalOpen() {
+					return
+				}
 				markFocusMoved()
-				setEngineModal("wake")
-			}),
-			uiBtn("voice-edit-phrase", "Phrase", m.ButtonText, m.RoleDefault, false, func() {
-				markFocusMoved()
-				setPhraseDraft(wakePhrase)
-				setPhraseModal(true)
-			}),
+				phraseGateRef.Current.invalidate()
+				if wakeIsDefault {
+					setPhraseDraft("")
+				} else {
+					setPhraseDraft(wakePhrase)
+				}
+				updatePhraseState(func(voicePhraseState) voicePhraseState {
+					return voicePhraseState{open: true}
+				})
+			})),
 		)
-		wakeBtns := m.HStack(wakeBtnNodes...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
-		wakeToggle := uiSwitch("voice-wake-toggle", wakeEnabled, isSaving("wake_word.enabled"), "Wake enabled", func(v bool) {
+		wakeBtns := m.HStack(wakeBtnNodes...).Gap(L.GapTextBtn).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+		wakeToggle := m.Box(m.Props{
+			Style: m.NewStyle().MinW(0),
+			OnFocusCapture: func(*m.FocusEvent) {
+				wakeToggleFocusedRef.Current = true
+				setVoiceToggleFocus("voice-wake-toggle")
+			},
+			OnBlurCapture: func(*m.FocusEvent) {
+				clearVoiceToggleFocus("voice-wake-toggle")
+				if anyUIModalOpen() {
+					return
+				}
+				wakeToggleFocusedRef.Current = false
+			},
+		}, uiSwitchBusy("voice-wake-toggle", wakeEnabled, offline || (voiceReply == nil && wakeStatus == nil), isSaving("wake_word.enabled"), "Wake enabled", func(v bool) {
 			saveConfigValue("wake_word.enabled", "Wake word", v, "")
-		})
+		}))
 		wakeHint := compactWakeHint(wakeStatus, activeWakeEng, canInstallWake)
 		wakeToggleW := 3 + m.StringWidth("Wake enabled")
 
@@ -6238,11 +17483,11 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				m.HStack(
 					wakeToggle,
 					wakeBtns,
-				).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(toggleTopPad, 0, 0, 0).GapXY(L.GapCol, 0).Justify(m.JustifySpaceBetween).WrapItems().Align(m.AlignCenter)),
+				).Gap(0).Style(m.NewStyle().WPct(100).PadTRBL(toggleTopPad, 0, 0, 0).GapXY(L.GapCol, L.GapWrapY).Justify(m.JustifySpaceBetween).WrapItems().Align(m.AlignCenter)),
 			}
 			secH = 2 + toggleTopPad
 			if leftTextW < wakeToggleW+L.GapCol+wakeBtnsW {
-				secH++
+				secH += 1 + L.GapWrapY
 			}
 			if wakeHint != "" {
 				rows = append(rows, m.Text(wakeHint, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)))
@@ -6251,14 +17496,32 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		}
 		if wakeInst.Active {
 			stepLabel := cmp.Or(cleanVoiceGuidance(wakeInst.Step), "Installing wake engine…")
-			rows = append(rows, m.Spinner(m.SpinnerProps{Label: stepLabel, Role: m.RolePrimary}))
+			rows = append(rows, m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).H(1).Fixed().Row().Align(m.AlignCenter).GapAll(1).Clip(),
+			},
+				m.Spinner(m.SpinnerProps{Role: m.RolePrimary, Style: m.NewStyle().Fixed()}),
+				m.Text(stepLabel, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).NoWrapText().Truncate()),
+			))
 			secH++
 		}
-		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)))
+		leftNodes = append(leftNodes, m.VStack(rows...).Gap(0).Style(m.NewStyle().WPct(100)).Key("voice-sec-wake"))
 		estLeftH += secH
 	}
-	estLeftH += max(0, len(leftNodes)-1) * L.GapBlock
+	estLeftH += max(0, len(leftNodes)-1) * leftGap
+	if leftGap == 0 && len(divIndices) > 0 {
+		nDiv := len(divIndices)
+		if estLeftH+2*nDiv <= availH {
+			for i, idx := range divIndices {
+				leftNodes[idx] = m.Box(m.Props{
+					Key:   fmt.Sprintf("voice-div-%d", i+1),
+					Style: m.NewStyle().WPct(100).Fixed().PadXY(0, 1),
+				}, m.Divider())
+			}
+			estLeftH += 2 * nDiv
+		}
+	}
 	leftScrolls := estLeftH > availH
+	compactDevDivider := winH <= 26
 
 	// Helper to render one populated selectable audio device list (Microphone or Speaker).
 	renderDevicePicker := func(
@@ -6271,8 +17534,17 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		setSelIdx func(int),
 		listFocused bool,
 		setListFocused func(bool),
+		listFocusedRef *m.Ref[bool],
+		applyFocused bool,
+		setApplyFocused func(bool),
+		applyFocusedRef *m.Ref[bool],
+		retryFocusedRef *m.Ref[bool],
+		stagedRef *atomic.Pointer[stagedDeviceChoice],
+		justSavedRef *atomic.Bool,
+		pickSeqRef *atomic.Uint64,
 		autoFocus bool,
 		flush bool,
+		outerScrolls bool,
 		listH int,
 	) m.Node {
 		busyKey := idPrefix
@@ -6293,23 +17565,81 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		if len(opts) > 0 {
 			selOpt = opts[selIdx]
 		}
+		recordPick := func(o *configv1.Option) {
+			devMuRef.Current.Lock()
+			justSavedRef.Store(false)
+			if o != nil && !o.GetCurrent() {
+				stagedRef.Store(&stagedDeviceChoice{val: o.GetValue()})
+			} else {
+				stagedRef.Store(nil)
+			}
+			pickSeqRef.Add(1)
+			devMuRef.Current.Unlock()
+		}
 		applyOpt := func(o *configv1.Option) {
 			if o == nil || o.GetUnavailable() || (o.GetCurrent() && !allowResync) || isSaving(busyKey) {
 				return
 			}
+			reqProfile := p.profile
+			reqSwitchSeq := link.ProfileSwitchSeq
+			tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+			if !mountedRef.Current.Load() ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!tokOK || tokSeq != reqSwitchSeq ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+				return
+			}
 			title := cmp.Or(state.CleanText(o.GetTitle()), state.CleanText(o.GetValue()), "Default")
-			saveConfigKeys(settingKeys, busyKey, heading, o.GetValue(), "Selected "+title+".", reloadAll)
+			saveConfigKeys(settingKeys, busyKey, heading, o.GetValue(), "Selected "+title+".", reloadAllIfGen, true, func(gen uint64) {
+				var seq uint64
+				devMuRef.Current.Lock()
+				if mountedRef.Current.Load() &&
+					voiceGenRef.Current.Load() == gen &&
+					curProfileRef.Current.Load() == reqProfile &&
+					curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+					p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) &&
+					p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq {
+					justSavedRef.Store(true)
+					seq = devSeqRef.Current.Add(1)
+				}
+				devMuRef.Current.Unlock()
+				if seq != 0 {
+					updateDevIfCurrent(seq, func(st *voiceDevicesState) {
+						st.loading = false
+					})
+				}
+			})
 		}
 
 		visH := min(max(1, listH), max(1, len(opts)))
-		listScrolls := len(opts) > visH
+		listScrolls := visH >= 2 && len(opts) > visH
+		hasSystemDefault := false
+		for _, opt := range opts {
+			t := strings.ToLower(strings.TrimSpace(state.CleanText(opt.GetTitle())))
+			if opt.GetValue() == "" || strings.HasPrefix(t, "default ") {
+				hasSystemDefault = true
+				break
+			}
+		}
 		hdrLeftPad, hdrRightPad := 0, 1
+		hdrBotPad := 1
+		if compactDevDivider {
+			hdrBotPad = 0
+		}
 		rowLeftPad, rowRightPad := 0, 0
+		sectionRightPad := L.PaneX
 		if flush {
 			hdrLeftPad = L.PaneX
-			hdrRightPad = L.PaneX
-			rowLeftPad = max(0, L.PaneX-1)
-			rowRightPad = max(0, L.PaneX-1)
+			rowLeftPad = max(0, L.PaneX-2)
+			if outerScrolls {
+				hdrRightPad = 0
+				rowRightPad = 0
+				sectionRightPad = 0
+			} else {
+				hdrRightPad = L.PaneX
+				rowRightPad = max(0, L.PaneX-1)
+			}
 			if listScrolls {
 				hdrRightPad = L.ScrollGap + 2
 				rowRightPad = L.ScrollGap
@@ -6319,49 +17649,124 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 			rowRightPad = L.ScrollGap
 		}
 
-		hdr := m.HStack(
-			m.HStack(
-				microLabel(th, fmt.Sprintf("%s (%d)", heading, len(opts))),
+		hdrTitleParts := []m.Node{
+			microLabel(th, fmt.Sprintf("%s (%d)", heading, len(opts))),
+		}
+		if len(opts) > 0 || (!offline && !connecting) {
+			hdrTitleParts = append(hdrTitleParts,
 				m.Text("·", m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
 				m.Text(activeTitle, m.NewStyle().FGColor(th.Primary).MinW(0).Truncate()),
-			).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
-			uiBtnLoading(
+			)
+		}
+		hdr := m.HStack(
+			m.HStack(hdrTitleParts...).Gap(1).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip()),
+			m.Box(m.Props{
+				Style: m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) {
+					applyFocusedRef.Current = true
+					setApplyFocused(true)
+				},
+				OnBlurCapture: func(*m.FocusEvent) {
+					setApplyFocused(false)
+					if anyUIModalOpen() {
+						return
+					}
+					applyFocusedRef.Current = false
+				},
+			}, uiBtnLoading(
 				idPrefix+"-apply",
 				"Use",
 				m.ButtonText,
 				m.RolePrimary,
-				selOpt == nil || (selOpt.GetCurrent() && !allowResync) || selOpt.GetUnavailable() || isSaving(busyKey),
+				offline || selOpt == nil || (selOpt.GetCurrent() && !allowResync) || selOpt.GetUnavailable() || isSaving(busyKey),
 				isSaving(busyKey),
-				func() { applyOpt(selOpt) },
-			),
-		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).PadTRBL(0, hdrRightPad, 1, hdrLeftPad))
+				func() {
+					applyFocusedRef.Current = false
+					setApplyFocused(false)
+					if len(opts) > 0 && appHandle.SetFocus != nil {
+						appHandle.SetFocus(idPrefix + "-list")
+					}
+					applyOpt(selOpt)
+				},
+			)),
+		).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Fixed().Align(m.AlignCenter).PadTRBL(0, hdrRightPad, hdrBotPad, hdrLeftPad))
 
 		padSection := func(n m.Node) m.Node {
 			if !flush {
 				return n
 			}
-			return m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadXY(L.PaneX, 0)}, n)
+			return m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, sectionRightPad, 0, L.PaneX)}, n)
 		}
 
-		parts := []m.Node{hdr}
+		parts := []m.Node{hdr.Key(idPrefix + "-hdr")}
 		if note != "" {
-			parts = append(parts, padSection(m.Text(note, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord))))
+			noteBotPad := 1
+			if compactDevDivider {
+				noteBotPad = 0
+			}
+			notePadL, notePadR := 0, 0
+			if flush {
+				notePadL = L.PaneX
+				notePadR = sectionRightPad
+			}
+			parts = append(parts, m.Box(
+				m.Props{Key: idPrefix + "-note", Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, notePadR, noteBotPad, notePadL)},
+				m.Text(note, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)),
+			))
 		}
-		if devLoading && len(opts) == 0 {
-			parts = append(parts, padSection(m.Spinner(m.SpinnerProps{Label: "Detecting " + strings.ToLower(heading) + "s…"})))
+		if connecting && len(opts) == 0 {
+			parts = append(parts, keyedNode(idPrefix+"-body", padSection(m.Spinner(m.SpinnerProps{Label: "Connecting to server…"}))))
+		} else if !offline && devLoading && len(opts) == 0 {
+			parts = append(parts, keyedNode(idPrefix+"-body", padSection(m.Spinner(m.SpinnerProps{Label: "Detecting " + strings.ToLower(heading) + "s…"}))))
+		} else if offline && len(opts) == 0 {
+			parts = append(parts, keyedNode(idPrefix+"-body", padSection(
+				m.Text(emptyText, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
+			)))
 		} else if len(opts) == 0 {
-			parts = append(parts, padSection(
+			parts = append(parts, keyedNode(idPrefix+"-body", padSection(
 				m.HStack(
 					m.Text(emptyText, m.NewStyle().FGColor(th.FGSecondary).Grow(1).MinW(0).WrapMode(m.WrapWord)),
-					uiBtn(idPrefix+"-retry", "Retry", m.ButtonText, m.RolePrimary, false, reloadDevices),
+					m.Box(m.Props{
+						Style:          m.NewStyle().Fixed(),
+						OnFocusCapture: func(*m.FocusEvent) { retryFocusedRef.Current = true },
+						OnBlurCapture: func(*m.FocusEvent) {
+							if anyUIModalOpen() {
+								return
+							}
+							retryFocusedRef.Current = false
+						},
+					}, uiBtn(idPrefix+"-retry", "Retry", m.ButtonText, m.RolePrimary, false, func() {
+						if p.app.Client() != nil {
+							retryFocusedRef.Current = false
+							parkID := "voice-dev-refresh-sm"
+							if sideBySide {
+								parkID = "voice-dev-refresh"
+							}
+							pendingFocusRef.Current.Set(idPrefix+"-list", idPrefix+"-retry", parkID)
+							if appHandle.SetFocus != nil {
+								appHandle.SetFocus(parkID)
+							}
+						}
+						explicitReloadDevices()
+					})),
 				).Gap(L.GapInline).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-			))
+			)))
 		} else {
 			listBoxStyle := m.NewStyle().WPct(100).H(visH).Fixed()
 			parts = append(parts, m.Box(m.Props{
-				Style:          listBoxStyle,
-				OnFocusCapture: func(*m.FocusEvent) { setListFocused(true) },
-				OnBlurCapture:  func(*m.FocusEvent) { setListFocused(false) },
+				Key:   idPrefix + "-body",
+				Style: listBoxStyle,
+				OnFocusCapture: func(*m.FocusEvent) {
+					listFocusedRef.Current = true
+					setListFocused(true)
+				},
+				OnBlurCapture: func(*m.FocusEvent) {
+					setListFocused(false)
+					if anyUIModalOpen() {
+						return
+					}
+					listFocusedRef.Current = false
+				},
 			}, m.VirtualList(m.VirtualListProps[*configv1.Option]{
 				ID:         idPrefix + "-list",
 				AutoFocus:  autoFocus,
@@ -6370,34 +17775,49 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				ItemHeight: 1,
 				ItemKey:    func(o *configv1.Option) string { return idPrefix + ":" + o.GetValue() + ":" + o.GetTitle() },
 				Style:      m.NewStyle().WPct(100).HPct(100),
-				OnSelect:   func(i int, _ *configv1.Option) { setSelIdx(i) },
+				OnSelect: func(i int, o *configv1.Option) {
+					recordPick(o)
+					setSelIdx(i)
+				},
 				OnActivate: func(i int, o *configv1.Option) {
+					recordPick(o)
 					setSelIdx(i)
 					applyOpt(o)
 				},
 				RenderItem: func(o *configv1.Option, _ int, selected, vlFocused bool) m.Node {
 					focused := listFocused || vlFocused
+					showSel := selected && (focused || !o.GetCurrent() || applyFocused)
 					mark, markFG := "◦", th.FGSecondary
 					if o.GetCurrent() {
 						mark, markFG = "●", th.Success
 					} else if o.GetUnavailable() {
 						mark, markFG = "!", th.Warning
 					}
-					selBG := unfocusedSelBG(th)
 					var rowBG m.Color
 					markSt := m.NewStyle().W(1).Fixed().FGColor(markFG)
 					titleSt := m.NewStyle().Grow(1).MinW(0).Truncate()
-					if selected && focused {
+					if showSel && focused {
 						rowBG = th.FGHighlightBG
 						if !o.GetCurrent() && !o.GetUnavailable() {
 							markSt = markSt.FGColor(th.FGHighlight)
+						} else {
+							markSt = markSt.FGColor(selectedAccentFG(th, markFG, true))
 						}
 						markSt = markSt.BGColor(rowBG)
 						titleSt = titleSt.FGColor(th.FGHighlightStrong).BGColor(rowBG).Bold()
-					} else if selected {
-						rowBG = selBG
+					} else if showSel {
+						rowBG = unfocusedSelBG(th)
+						if !o.GetCurrent() && !o.GetUnavailable() {
+							markSt = markSt.FGColor(th.FGSecondaryHover)
+						} else {
+							markSt = markSt.FGColor(selectedAccentFG(th, markFG, true))
+						}
 						markSt = markSt.BGColor(rowBG)
-						titleSt = titleSt.FGColor(th.FGHighlight).BGColor(rowBG)
+						if o.GetCurrent() {
+							titleSt = titleSt.FGColor(th.FGHighlightStrong).BGColor(rowBG).Bold()
+						} else {
+							titleSt = titleSt.FGColor(th.FGHighlight).BGColor(rowBG)
+						}
 					} else if o.GetCurrent() {
 						titleSt = titleSt.FGColor(th.FGHighlightStrong).Bold()
 					}
@@ -6419,29 +17839,45 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					}
 					if desc != "" {
 						descSt := m.NewStyle().FGColor(th.FGSecondary).MaxW(max(8, min(32, devPaneW/3))).MinW(0).Truncate()
-						if selected && focused {
+						if showSel && focused {
 							descSt = descSt.FGColor(th.FGHighlight).BGColor(rowBG)
-						} else if selected {
-							descSt = descSt.FGColor(th.FGSecondary).BGColor(rowBG)
+						} else if showSel {
+							descSt = descSt.FGColor(th.FGSecondaryHover).BGColor(rowBG)
 						}
 						rightParts = append(rightParts, m.Text(desc, descSt))
 					}
 					if o.GetCurrent() {
 						actSt := m.NewStyle().FGColor(th.Success).Bold().Fixed().NoWrapText()
-						if selected && focused {
+						if showSel && focused {
 							actSt = actSt.FGColor(m.Mix(th.Success, th.FGHighlightStrong, 0.35)).BGColor(rowBG)
-						} else if selected {
-							actSt = actSt.BGColor(rowBG)
+						} else if showSel {
+							actSt = actSt.FGColor(selectedAccentFG(th, th.Success, true)).BGColor(rowBG)
 						}
 						rightParts = append(rightParts, m.Text("Active", actSt))
 					} else if badge := state.CleanText(o.GetBadge()); badge != "" {
-						bSt := m.NewStyle().FGColor(th.Primary).Bold().Fixed().NoWrapText()
-						if selected && focused {
-							bSt = bSt.FGColor(m.Mix(th.Primary, th.FGHighlightStrong, 0.45)).BGColor(rowBG)
-						} else if selected {
-							bSt = bSt.FGColor(th.Primary).BGColor(rowBG)
+						isDupRawDefault := hasSystemDefault && strings.EqualFold(badge, "Default") &&
+							(strings.EqualFold(strings.TrimSpace(title), "default") || strings.EqualFold(strings.TrimSpace(o.GetValue()), "default"))
+						if !isDupRawDefault {
+							muteDefault := hasSystemDefault && strings.EqualFold(badge, "Default")
+							bSt := m.NewStyle().FGColor(th.Primary).Bold().Fixed().NoWrapText()
+							if muteDefault {
+								bSt = m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()
+							}
+							if showSel && focused {
+								if muteDefault {
+									bSt = bSt.FGColor(th.FGHighlight).BGColor(rowBG)
+								} else {
+									bSt = bSt.FGColor(m.Mix(th.Primary, th.FGHighlightStrong, 0.45)).BGColor(rowBG)
+								}
+							} else if showSel {
+								if muteDefault {
+									bSt = bSt.FGColor(th.FGSecondaryHover).BGColor(rowBG)
+								} else {
+									bSt = bSt.FGColor(selectedAccentFG(th, th.Primary, true)).BGColor(rowBG)
+								}
+							}
+							rightParts = append(rightParts, m.Text(badge, bSt))
 						}
-						rightParts = append(rightParts, m.Text(badge, bSt))
 					}
 					if len(rightParts) > 0 {
 						rightSt := m.NewStyle().Fixed().Align(m.AlignCenter)
@@ -6454,28 +17890,13 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 					if rowBG.IsSet() {
 						rowSt = rowSt.BGColor(rowBG)
 					}
-					return listRowFocusPad(L, th, selected, focused, rowLeftPad, rowRightPad, m.HStack(rowItems...).Gap(L.GapCol).Style(rowSt))
+					return listRowFocusPad(L, th, showSel, focused, rowLeftPad, rowRightPad, m.HStack(rowItems...).Gap(L.GapCol).Style(rowSt))
 				},
 			})))
 		}
-		return m.VStack(parts...).Gap(0).Style(m.NewStyle().WPct(100).Col())
+		return m.VStack(parts...).Gap(0).Style(m.NewStyle().WPct(100).Col()).Key(idPrefix + "-section")
 	}
 
-	devInnerW := max(16, devPaneW-L.PaneX*2)
-	rightExtraRows := 5
-	if sideBySide {
-		// Outer PadTRBL(1, 0, 1, 0) plus 1 row of separation above and below devDivider.
-		rightExtraRows += 4
-	}
-	if devErr != "" {
-		rightExtraRows += estimateWrappedLines(devInnerW, "Device detection error: "+devErr) + L.CardY
-	}
-	if micNote != "" {
-		rightExtraRows += estimateWrappedLines(devInnerW, micNote)
-	}
-	if spkNote != "" {
-		rightExtraRows += estimateWrappedLines(devInnerW, spkNote)
-	}
 	var hereProbMsg string
 	if hereState != nil && len(hereState.GetProblems()) > 0 {
 		p0 := hereState.GetProblems()[0]
@@ -6487,317 +17908,1169 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 				hereProbMsg = fix
 			}
 		}
-		if hereProbMsg != "" {
-			rightExtraRows += estimateWrappedLines(devInnerW, hereProbMsg) + L.CardY
+	}
+	showDevErr := devErr != "" && !((offline || connecting) && len(micOpts) == 0 && len(spkOpts) == 0)
+	micEmptyText := "No microphones detected."
+	spkEmptyText := "No speakers detected."
+	if offline {
+		micEmptyText = "Not connected to server."
+		spkEmptyText = "Not connected to server."
+	} else if devErr != "" {
+		micEmptyText = "Failed to detect microphones."
+		spkEmptyText = "Failed to detect speakers."
+	}
+	micNoteText := micNote
+	if micDiverged {
+		const syncNote = "Host Voice mic differs. Press Enter or Use to sync both."
+		if micNoteText != "" {
+			micNoteText += " " + syncNote
+		} else {
+			micNoteText = syncNote
 		}
 	}
+	calcRightExtraRows := func(innerW int) int {
+		// Outer PadTRBL(1, 0, 1, 0) plus two picker headers and devDivider.
+		// On compactDevDivider, picker headers drop bottom pad (2 rows saved) while devDivider adds 1-row top/bottom clearance (2 rows).
+		extra := 7
+		if !compactDevDivider && L.CardY == 0 {
+			extra += 2
+		} else if !compactDevDivider {
+			extra += 2 * L.CardY
+		}
+		if showDevErr {
+			extra += estimateWrappedLines(innerW, "Device detection error: "+devErr) + max(1, L.CardY)
+		}
+		noteExtra := 0
+		if !compactDevDivider {
+			noteExtra = 1
+		}
+		if micNoteText != "" {
+			extra += estimateWrappedLines(innerW, micNoteText) + noteExtra
+		}
+		if spkNote != "" {
+			extra += estimateWrappedLines(innerW, spkNote) + noteExtra
+		}
+		if hereProbMsg != "" {
+			extra += estimateWrappedLines(innerW, hereProbMsg) + max(1, L.CardY)
+		}
+		return extra
+	}
+
+	devInnerW := max(16, devPaneW-L.PaneX*2)
+	rightExtraRows := calcRightExtraRows(devInnerW)
 
 	// Balance Microphone and Speaker list heights so a shorter list donates unused rows to a longer list,
-	// keeping listScrolls in exact sync with each VirtualList's fixed row height.
-	var micListH, spkListH int
-	if sideBySide {
-		totalBudget := max(4, availH-rightExtraRows)
-		half := totalBudget / 2
-		micListH = half
-		spkListH = totalBudget - half
-		micNeed := max(1, len(micOpts))
-		spkNeed := max(1, len(spkOpts))
-		if micNeed < micListH && spkNeed > spkListH {
-			give := min(micListH-micNeed, spkNeed-spkListH)
-			micListH -= give
-			spkListH += give
-		} else if spkNeed < spkListH && micNeed > micListH {
-			give := min(spkListH-spkNeed, micNeed-micListH)
-			spkListH -= give
-			micListH += give
-		}
-		micListH = max(1, micListH)
-		spkListH = max(1, spkListH)
-	} else {
-		micListH = min(6, max(1, len(micOpts)))
-		spkListH = min(6, max(1, len(spkOpts)))
+	// keeping listScrolls in exact sync with each VirtualList's fixed row height on wide and narrow screens.
+	rightOverflows := availH-rightExtraRows < 4
+	devRightPad := L.PaneX
+	if rightOverflows {
+		devRightPad = 0
+		devInnerW = max(16, devPaneW-L.PaneX-L.ScrollGap-1)
+		rightExtraRows = calcRightExtraRows(devInnerW)
 	}
+	totalBudget := max(4, availH-rightExtraRows)
+	half := totalBudget / 2
+	micListH := half
+	spkListH := totalBudget - half
+	micNeed := len(micOpts)
+	if micNeed == 0 {
+		micNeed = estimateWrappedLines(devInnerW, micEmptyText)
+	}
+	spkNeed := len(spkOpts)
+	if spkNeed == 0 {
+		spkNeed = estimateWrappedLines(devInnerW, spkEmptyText)
+	}
+	if micNeed < micListH && spkNeed > spkListH {
+		give := min(micListH-micNeed, spkNeed-spkListH)
+		micListH -= give
+		spkListH += give
+	} else if spkNeed < spkListH && micNeed > micListH {
+		give := min(spkListH-spkNeed, micNeed-micListH)
+		spkListH -= give
+		micListH += give
+	}
+	micListH = max(1, micListH)
+	spkListH = max(1, spkListH)
 
 	var rightNodes []m.Node
-	if devErr != "" {
-		errNode := m.Text("Device detection error: "+devErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord))
-		if sideBySide {
-			errNode = m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadXY(L.PaneX, 0)}, errNode)
+	if showDevErr {
+		errPad := m.NewStyle().WPct(100).Fixed().PadTRBL(0, devRightPad, 0, L.PaneX)
+		if L.CardY == 0 {
+			errPad = m.NewStyle().WPct(100).Fixed().PadTRBL(0, devRightPad, 1, L.PaneX)
 		}
+		errNode := m.Box(
+			m.Props{Key: "voice-dev-err", Style: errPad},
+			m.Text("Device detection error: "+devErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)),
+		)
 		rightNodes = append(rightNodes, errNode)
 	}
-	devDivider := m.Divider()
-	if sideBySide {
-		if L.CardY == 0 {
-			devDivider = m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadTRBL(1, L.PaneX, 1, L.PaneX)}, m.Divider())
-		} else {
-			devDivider = m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadXY(L.PaneX, 0)}, m.Divider())
-		}
+	var devDivider m.Node
+	if compactDevDivider || L.CardY == 0 {
+		devDivider = m.Box(m.Props{Key: "voice-dev-div", Style: m.NewStyle().WPct(100).Fixed().PadTRBL(1, devRightPad, 1, L.PaneX)}, m.Divider())
+	} else {
+		devDivider = m.Box(m.Props{Key: "voice-dev-div", Style: m.NewStyle().WPct(100).Fixed().PadTRBL(0, devRightPad, 0, L.PaneX)}, m.Divider())
 	}
 	rightNodes = append(rightNodes,
-		renderDevicePicker("voice-mic", "Microphone", []string{"wake_word.input_device", "voice.here.input_device"}, "No microphones detected.", micNote, micDiverged, micOpts, micIdx, setMicIdx, micFocused, setMicFocused, sideBySide && micAutoFocus && !userFocusMovedRef.Current && !voiceModalOpen, sideBySide, micListH),
+		renderDevicePicker("voice-mic", "Microphone", []string{"wake_word.input_device", "voice.here.input_device"}, micEmptyText, micNoteText, micDiverged, micOpts, micIdx, setMicIdx, micFocused, setMicFocused, micListFocusedRef, micApplyFocused, setMicApplyFocused, micApplyFocusedRef, micRetryFocusedRef, stagedMicRef.Current, micJustSavedRef.Current, micPickSeqRef.Current, false, true, rightOverflows, micListH),
 		devDivider,
-		renderDevicePicker("voice-spk", "Speaker", []string{"voice.here.output_device"}, "No speakers detected.", spkNote, false, spkOpts, spkIdx, setSpkIdx, spkFocused, setSpkFocused, false, sideBySide, spkListH),
+		renderDevicePicker("voice-spk", "Speaker", []string{"voice.here.output_device"}, spkEmptyText, spkNote, false, spkOpts, spkIdx, setSpkIdx, spkFocused, setSpkFocused, spkListFocusedRef, spkApplyFocused, setSpkApplyFocused, spkApplyFocusedRef, spkRetryFocusedRef, stagedSpkRef.Current, spkJustSavedRef.Current, spkPickSeqRef.Current, false, true, rightOverflows, spkListH),
 	)
 	if hereProbMsg != "" {
-		probNode := m.Text(hereProbMsg, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord))
-		if sideBySide {
-			probNode = m.Box(m.Props{Style: m.NewStyle().WPct(100).Fixed().PadXY(L.PaneX, 0)}, probNode)
+		probPad := m.NewStyle().WPct(100).Fixed().PadTRBL(0, devRightPad, 0, L.PaneX)
+		if L.CardY == 0 {
+			probPad = m.NewStyle().WPct(100).Fixed().PadTRBL(1, devRightPad, 0, L.PaneX)
 		}
+		probNode := m.Box(
+			m.Props{Key: "voice-here-prob", Style: probPad},
+			m.Text(hereProbMsg, m.NewStyle().FGColor(th.Warning).WrapMode(m.WrapWord)),
+		)
 		rightNodes = append(rightNodes, probNode)
 	}
 
-	// Engine chooser modal for TTS, STT, or Wake Word.
-	var enginePickerModal m.Node
+	// Engine chooser modal for TTS, STT, or Wake Word backed by a borderless 2-line VirtualList.
+	var (
+		enginePickerModal  m.Node
+		wakeCombinedScroll bool
+		wakeCombinedIdx    int
+		wakeCombinedGap    int
+		wakeCombinedH      int
+		wakeCombinedEstH   int
+	)
 	if engineModal != "" && servicesReply != nil {
 		var (
-			modalTitle        string
-			rows              []m.Node
-			estModalHNoScroll int
-			estModalHScroll   int
+			modalTitle string
+			engineOpts []voiceEngineOption
 		)
-		engineModalW := modalInnerW(L.DialogFormW, winW)
-		engineCardOverhead := 2 + L.CardX*2 + L.GapCol + m.StringWidth("Select")
-		engineInfoWNoScroll := max(16, engineModalW-engineCardOverhead)
-		engineInfoWScroll := max(16, engineModalW-(L.ScrollGap+1)-engineCardOverhead)
-		addServiceRow := func(id, title, stateLabel, detail string, active, ready bool, onSelect func(), extraBtns ...m.Node) {
-			mark, markFG := "◦", th.FGSecondary
-			if active {
-				mark, markFG = "●", th.Success
-			} else if ready {
-				mark, markFG = "●", th.Primary
+		resolveVoiceTitle := func(raw string) string {
+			id := strings.TrimSpace(state.CleanText(raw))
+			if id == "" {
+				return ""
 			}
-			sFG := th.FGSecondary
-			if active || ready {
-				sFG = th.Success
-			} else if stateLabel != "" {
-				sFG = th.Warning
+			for _, sv := range servicesReply.GetVoices() {
+				if strings.EqualFold(sv.GetName(), id) || strings.EqualFold(sv.GetTitle(), id) {
+					return cmp.Or(state.CleanText(sv.GetTitle()), sv.GetName())
+				}
 			}
-			hdr := []m.Node{
-				m.Text(mark, m.NewStyle().FGColor(markFG).Fixed().NoWrapText()),
-				m.Text(title, m.NewStyle().FGColor(th.FGHighlight).Bold().MinW(0).Truncate()),
+			return id
+		}
+		resolveRecognizerTitle := func(raw string) string {
+			id := strings.TrimSpace(state.CleanText(raw))
+			if id == "" {
+				return ""
 			}
-			if stateLabel != "" {
-				hdr = append(hdr,
-					m.Text("·", m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()),
-					statusTag(th, stateLabel, sFG),
-				)
+			for _, sv := range servicesReply.GetRecognizers() {
+				if strings.EqualFold(sv.GetName(), id) || strings.EqualFold(sv.GetTitle(), id) {
+					return cmp.Or(state.CleanText(sv.GetTitle()), sv.GetName())
+				}
 			}
-			info := []m.Node{
-				m.HStack(hdr...).Gap(L.GapInline).Style(m.NewStyle().WPct(100).MinW(0).Align(m.AlignCenter)),
+			return id
+		}
+		resolveWakeTitle := func(raw string) string {
+			id := strings.TrimSpace(state.CleanText(raw))
+			if id == "" {
+				return ""
 			}
-			extraW := 0
-			if len(extraBtns) > 0 {
-				extraW = m.StringWidth("Install") + 4 + L.GapInline
+			for _, we := range servicesReply.GetEngines() {
+				if strings.EqualFold(we.GetName(), id) || strings.EqualFold(we.GetTitle(), id) {
+					return cmp.Or(state.CleanText(we.GetTitle()), we.GetName())
+				}
 			}
-			rowHNoScroll, rowHScroll := 3, 3
-			if detail != "" {
-				info = append(info, m.Text(detail, m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)))
-				rowHNoScroll += estimateWrappedLines(max(14, engineInfoWNoScroll-extraW), detail)
-				rowHScroll += estimateWrappedLines(max(14, engineInfoWScroll-extraW), detail)
-			}
-			estModalHNoScroll += rowHNoScroll
-			estModalHScroll += rowHScroll
-			btnLabel := "Select"
-			btnVar := m.ButtonText
-			btnRole := m.RolePrimary
-			if active {
-				btnLabel = "Active"
-				btnRole = m.RoleDefault
-			}
-			actNodes := make([]m.Node, 0, len(extraBtns)+1)
-			actNodes = append(actNodes, extraBtns...)
-			actNodes = append(actNodes, uiBtn("eng-btn-"+id, btnLabel, btnVar, btnRole, active, func() {
-				setEngineModal("")
-				onSelect()
-			}))
-			rows = append(rows, m.Box(m.Props{Key: "eng-" + id, Style: m.NewStyle().WPct(100)}, cardBox(L, th, true,
-				m.HStack(
-					m.VStack(info...).Gap(0).Style(m.NewStyle().Grow(1).MinW(0)),
-					m.HStack(actNodes...).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed()),
-				).Gap(L.GapCol).Style(m.NewStyle().WPct(100).Align(m.AlignCenter)),
-			)))
+			return id
 		}
 
 		switch engineModal {
 		case "tts":
 			modalTitle = "Choose Text-to-Speech Voice"
 			curVoice := servicesReply.GetVoice()
+			resolved := resolveVoiceTitle(servicesReply.GetSpeaking())
 			autoDesc := "Selects the best ready voice automatically."
-			if sp := state.CleanText(servicesReply.GetSpeaking()); sp != "" {
-				autoDesc = "Currently resolves to " + sp + "."
+			if resolved != "" {
+				autoDesc = "Currently resolves to " + resolved + "."
 			}
-			addServiceRow("tts-auto", "Automatic", "", autoDesc, curVoice == "" || curVoice == "auto", true, func() {
-				chooseSpeechEngine(speechv1.Kind_KIND_VOICE, "", "Text-to-Speech")
+			engineOpts = append(engineOpts, voiceEngineOption{
+				ID:     "tts-auto",
+				Title:  "Automatic",
+				Detail: autoDesc,
+				Active: curVoice == "" || curVoice == "auto",
+				Ready:  resolved != "",
+				OnSelect: func() {
+					chooseSpeechEngine(speechv1.Kind_KIND_VOICE, "", "Text-to-Speech")
+				},
 			})
 			for _, sv := range servicesReply.GetVoices() {
 				s := sv
 				name := s.GetName()
 				title := cmp.Or(state.CleanText(s.GetTitle()), name)
-				detail := cleanVoiceGuidance(cmp.Or(s.GetMissing(), s.GetAbout()))
-				addServiceRow("tts-"+name, title, state.CleanText(s.GetState()), detail, curVoice == name, s.GetReady(), func() {
-					chooseSpeechEngine(speechv1.Kind_KIND_VOICE, name, "Text-to-Speech")
+				detail := speechOptionDetail(s.GetState(), s.GetMissing(), s.GetAbout())
+				engineOpts = append(engineOpts, voiceEngineOption{
+					ID:          "tts-" + name,
+					Title:       title,
+					StatusLabel: state.CleanText(s.GetState()),
+					Detail:      detail,
+					Active:      curVoice == name,
+					Ready:       s.GetReady(),
+					OnSelect: func() {
+						chooseSpeechEngine(speechv1.Kind_KIND_VOICE, name, "Text-to-Speech")
+					},
 				})
 			}
 		case "stt":
 			modalTitle = "Choose Speech-to-Text Recognizer"
 			curRec := servicesReply.GetRecognizer()
+			resolved := resolveRecognizerTitle(servicesReply.GetAutomatic())
 			autoDesc := "Selects the best ready recognizer automatically."
-			if au := state.CleanText(servicesReply.GetAutomatic()); au != "" {
-				autoDesc = "Currently resolves to " + au + "."
+			if resolved != "" {
+				autoDesc = "Currently resolves to " + resolved + "."
 			}
-			addServiceRow("stt-auto", "Automatic", "", autoDesc, curRec == "" || curRec == "auto", true, func() {
-				chooseSpeechEngine(speechv1.Kind_KIND_RECOGNIZER, "", "Speech-to-Text")
+			engineOpts = append(engineOpts, voiceEngineOption{
+				ID:     "stt-auto",
+				Title:  "Automatic",
+				Detail: autoDesc,
+				Active: curRec == "" || curRec == "auto",
+				Ready:  resolved != "",
+				OnSelect: func() {
+					chooseSpeechEngine(speechv1.Kind_KIND_RECOGNIZER, "", "Speech-to-Text")
+				},
 			})
 			for _, sv := range servicesReply.GetRecognizers() {
 				s := sv
 				name := s.GetName()
 				title := cmp.Or(state.CleanText(s.GetTitle()), name)
-				detail := cleanVoiceGuidance(cmp.Or(s.GetMissing(), s.GetAbout()))
-				addServiceRow("stt-"+name, title, state.CleanText(s.GetState()), detail, curRec == name, s.GetReady(), func() {
-					chooseSpeechEngine(speechv1.Kind_KIND_RECOGNIZER, name, "Speech-to-Text")
+				detail := speechOptionDetail(s.GetState(), s.GetMissing(), s.GetAbout())
+				engineOpts = append(engineOpts, voiceEngineOption{
+					ID:          "stt-" + name,
+					Title:       title,
+					StatusLabel: state.CleanText(s.GetState()),
+					Detail:      detail,
+					Active:      curRec == name,
+					Ready:       s.GetReady(),
+					OnSelect: func() {
+						chooseSpeechEngine(speechv1.Kind_KIND_RECOGNIZER, name, "Speech-to-Text")
+					},
 				})
 			}
 		case "wake":
 			modalTitle = "Choose Wake-Word Engine"
 			curEng := servicesReply.GetEngine()
+			resolved := resolveWakeTitle(servicesReply.GetWaking())
 			autoDesc := "Selects the best compatible wake engine automatically."
-			if wk := state.CleanText(servicesReply.GetWaking()); wk != "" {
-				autoDesc = "Currently resolves to " + wk + "."
+			if resolved != "" {
+				autoDesc = "Currently resolves to " + resolved + "."
 			}
-			addServiceRow("wake-auto", "Automatic", "", autoDesc, curEng == "" || curEng == "auto", true, func() {
-				auto := "auto"
-				saveWake(&auto, nil, "Wake Word")
+			engineOpts = append(engineOpts, voiceEngineOption{
+				ID:     "wake-auto",
+				Title:  "Automatic",
+				Detail: autoDesc,
+				Active: curEng == "" || curEng == "auto",
+				Ready:  resolved != "",
+				OnSelect: func() {
+					auto := "auto"
+					saveWake("wake-engine", &auto, nil, "Wake Word")
+				},
 			})
 			for _, we := range servicesReply.GetEngines() {
 				eng := we
 				name := eng.GetName()
 				title := cmp.Or(state.CleanText(eng.GetTitle()), name)
 				detail := cleanVoiceGuidance(cmp.Or(eng.GetFix(), eng.GetCause(), eng.GetAbout()))
-				var extra []m.Node
-				if !eng.GetInstalled() && eng.GetSupported() {
-					instVar := m.ButtonFlat
-					if curEng == name || eng.GetInUse() {
-						instVar = m.ButtonSolid
-					}
-					extra = append(extra, uiBtnLoading(
-						"eng-install-"+name,
-						"Install",
-						instVar,
-						m.RolePrimary,
-						wakeInst.Active,
-						wakeInst.Active && strings.EqualFold(wakeInst.Engine, name),
-						func() { startWakeInstall(name) },
-					))
-				}
-				addServiceRow("wake-"+name, title, state.CleanText(eng.GetState()), detail, curEng == name, eng.GetReady(), func() {
-					prov := name
-					saveWake(&prov, nil, "Wake Word")
-				}, extra...)
+				canInst := !eng.GetInstalled() && eng.GetSupported()
+				engineOpts = append(engineOpts, voiceEngineOption{
+					ID:          "wake-" + name,
+					Title:       title,
+					StatusLabel: state.CleanText(eng.GetState()),
+					Detail:      detail,
+					Active:      curEng == name,
+					Ready:       eng.GetReady(),
+					CanInstall:  canInst,
+					Installing:  wakeInst.Active && (wakeInst.Engine == "" || strings.EqualFold(wakeInst.Engine, name)),
+					InstallName: name,
+					OnSelect: func() {
+						prov := name
+						saveWake("wake-engine", &prov, nil, "Wake Word")
+					},
+					OnInstall: func() { startWakeInstall(name) },
+				})
 			}
 		}
 
-		gapH := max(0, len(rows)-1) * L.GapBlock
-		estModalHNoScroll += gapH
-		estModalHScroll += gapH
-		var modalBody []m.Node
+		clampedEngIdx := 0
+		if len(engineOpts) > 0 {
+			clampedEngIdx = min(max(0, engineSelIdx), len(engineOpts)-1)
+		}
+		var spinNode m.Node
 		modalSpinReserve := 0
 		if engineModal == "wake" && wakeInst.Active {
-			modalBody = append(modalBody, m.Spinner(m.SpinnerProps{Label: cmp.Or(cleanVoiceGuidance(wakeInst.Step), "Installing wake engine…"), Role: m.RolePrimary}))
+			stepLabel := cmp.Or(cleanVoiceGuidance(wakeInst.Step), "Installing wake engine…")
+			spinNode = m.Box(m.Props{
+				Key:   "voice-engine-install-spin",
+				Style: m.NewStyle().WPct(100).H(1).Fixed().Row().Align(m.AlignCenter).GapAll(1).Clip().BGColor(th.BG),
+			},
+				m.Spinner(m.SpinnerProps{Role: m.RolePrimary, Style: m.NewStyle().BGColor(th.BG).Fixed()}),
+				m.Text(stepLabel, m.NewStyle().FGColor(th.FG).BGColor(th.BG).Grow(1).MinW(0).NoWrapText().Truncate()),
+			)
 			modalSpinReserve = 2
 		}
-		maxModalH := max(6, winH-10-modalSpinReserve)
-		engineScrolls := estModalHNoScroll > maxModalH
-		estModalH := estModalHNoScroll
-		if engineScrolls {
-			estModalH = estModalHScroll
+		modalBodyH := modalMaxBodyH(winH, false, true)
+		availListH := modalBodyH - modalSpinReserve
+		needListH := max(2, len(engineOpts)*2)
+		combinedScroll := spinNode != nil && availListH < 2
+		listH := needListH
+		if !combinedScroll {
+			listH = min(needListH, max(1, availListH))
+			if listH < needListH && listH%2 == 1 && listH > 2 {
+				listH--
+			}
 		}
-		engineListStyle := m.NewStyle().WPct(100)
-		if engineScrolls {
-			engineListStyle = engineListStyle.PadTRBL(0, L.ScrollGap, 0, 0)
+		engineListScrolls := !combinedScroll && listH >= 2 && needListH > listH
+		engRowRightPad := 0
+		if engineListScrolls {
+			engRowRightPad = L.ScrollGap
 		}
-		modalBody = append(modalBody, m.ScrollView(m.ScrollViewProps{
-			ID:        "voice-engine-modal-scroll",
-			Focusable: engineScrolls,
-			Style:     m.NewStyle().WPct(100).H(min(maxModalH, max(4, estModalH))).MaxH(maxModalH),
-		}, m.VStack(rows...).Gap(L.GapBlock).Style(engineListStyle)))
-		enginePickerModal = uiModal(
+
+		selCanInstall := clampedEngIdx >= 0 && clampedEngIdx < len(engineOpts) && engineOpts[clampedEngIdx].CanInstall
+		engineListNode := m.Box(m.Props{
+			Key:   "voice-engine-list-wrap",
+			Style: m.NewStyle().WPct(100).H(listH).Fixed(),
+			OnKeyDown: func(ev *m.KeyEvent) {
+				if ev.Matches("i") || ev.Matches("shift+i") || (ev.Key == m.KeyRune && ev.Rune == 'I' && (ev.Mod == m.ModNone || ev.Mod == m.ModShift)) {
+					if clampedEngIdx >= 0 && clampedEngIdx < len(engineOpts) {
+						opt := engineOpts[clampedEngIdx]
+						if opt.CanInstall && opt.OnInstall != nil && !wakeInst.Active {
+							ev.StopPropagation()
+							ev.PreventDefault()
+							opt.OnInstall()
+						}
+					}
+				}
+			},
+		}, m.VirtualList(m.VirtualListProps[voiceEngineOption]{
+			ID:         "voice-engine-modal-list-" + engineModal,
+			AutoFocus:  true,
+			Items:      engineOpts,
+			Selected:   &clampedEngIdx,
+			ItemHeight: 2,
+			ItemKey:    func(o voiceEngineOption) string { return o.ID },
+			Style:      m.NewStyle().WPct(100).HPct(100),
+			OnSelect:   func(i int, _ voiceEngineOption) { setEngineSelIdx(i) },
+			OnActivate: func(i int, opt voiceEngineOption) {
+				if bk := engineBusyKey(engineModal); bk != "" && (isSaving(bk) || isSavingBusy(bk)) {
+					return
+				}
+				setEngineSelIdx(i)
+				setEngineModal("")
+				if !opt.Active && opt.OnSelect != nil {
+					opt.OnSelect()
+				}
+			},
+			RenderItem: func(opt voiceEngineOption, _ int, selected, vlFocused bool) m.Node {
+				var rowBG m.Color
+				if selected && vlFocused {
+					rowBG = th.FGHighlightBG
+				} else if selected {
+					rowBG = unfocusedSelBG(th)
+				}
+				var rail m.Node
+				if selected {
+					railFG := th.BorderHighlight
+					if vlFocused {
+						railFG = th.Primary
+					}
+					railSt := m.NewStyle().W(2).H(1).Fixed().FGColor(railFG).BGColor(rowBG)
+					rail = m.VStack(
+						m.Text("▎ ", railSt),
+						m.Text("▎ ", railSt),
+					).Gap(0).Style(m.NewStyle().W(2).H(2).Fixed().BGColor(rowBG))
+				} else {
+					rail = m.Box(m.Props{Style: m.NewStyle().W(2).H(2).Fixed()})
+				}
+
+				mark, markFG := "!", th.Warning
+				switch {
+				case opt.Active && opt.Ready:
+					mark, markFG = "●", th.Success
+				case !opt.Active && opt.Ready:
+					mark, markFG = "◦", th.Success
+				case !opt.Ready && opt.StatusLabel == "":
+					mark, markFG = "◦", th.FGSecondary
+				}
+				markSt := m.NewStyle().W(2).H(1).Fixed().FGColor(markFG).NoWrapText()
+				titleSt := m.NewStyle().FGColor(th.FGHighlight).Bold().MinW(0).Truncate()
+				if opt.Active {
+					titleSt = titleSt.FGColor(th.FGHighlightStrong)
+				}
+				if selected && vlFocused {
+					if markFG == th.Success {
+						markSt = markSt.FGColor(m.Mix(th.Success, th.FGHighlightStrong, 0.35))
+					} else if markFG == th.Warning {
+						markSt = markSt.FGColor(m.Mix(th.Warning, th.FGHighlightStrong, 0.35))
+					} else {
+						markSt = markSt.FGColor(th.FGHighlight)
+					}
+					markSt = markSt.BGColor(rowBG)
+					titleSt = titleSt.FGColor(th.FGHighlightStrong).BGColor(rowBG)
+				} else if selected {
+					if markFG == th.FGSecondary {
+						markSt = markSt.FGColor(th.FGSecondaryHover)
+					} else {
+						markSt = markSt.FGColor(selectedAccentFG(th, markFG, true))
+					}
+					markSt = markSt.BGColor(rowBG)
+					titleSt = titleSt.FGColor(th.FGHighlight).BGColor(rowBG)
+				}
+
+				titleParts := []m.Node{m.Text(opt.Title, titleSt)}
+				if opt.StatusLabel != "" {
+					dotSt := m.NewStyle().FGColor(th.FGSecondary).Fixed().NoWrapText()
+					sFG := th.Warning
+					if opt.Ready {
+						sFG = th.Success
+					}
+					tagSt := m.NewStyle().FGColor(sFG).Bold().NoWrapText().Fixed()
+					if selected && vlFocused {
+						dotSt = dotSt.FGColor(th.FGHighlight).BGColor(rowBG)
+						tagSt = tagSt.FGColor(m.Mix(sFG, th.FGHighlightStrong, 0.35)).BGColor(rowBG)
+					} else if selected {
+						dotSt = dotSt.FGColor(th.FGSecondaryHover).BGColor(rowBG)
+						tagSt = tagSt.FGColor(selectedAccentFG(th, sFG, true)).BGColor(rowBG)
+					}
+					titleParts = append(titleParts, m.Text("·", dotSt), m.Text(opt.StatusLabel, tagSt))
+				}
+
+				titleRowSt := m.NewStyle().Grow(1).MinW(0).H(1).Align(m.AlignCenter).Clip()
+				leftGroupSt := m.NewStyle().Grow(1).MinW(0).H(1).Align(m.AlignCenter).Clip()
+				rightGroupSt := m.NewStyle().Fixed().H(1).Align(m.AlignCenter)
+				line1St := m.NewStyle().WPct(100).H(1).Fixed().Justify(m.JustifySpaceBetween).Align(m.AlignCenter)
+				line2St := m.NewStyle().WPct(100).H(1).Fixed().Row().Align(m.AlignCenter).PadTRBL(0, 0, 0, 2).Clip()
+				contentSt := m.NewStyle().Grow(1).MinW(0).H(2).Col().PadTRBL(0, 1, 0, 0)
+				detailSt := m.NewStyle().FGColor(th.FGSecondary).NoWrapText().Truncate()
+				if rowBG.IsSet() {
+					titleRowSt = titleRowSt.BGColor(rowBG)
+					leftGroupSt = leftGroupSt.BGColor(rowBG)
+					rightGroupSt = rightGroupSt.BGColor(rowBG)
+					line1St = line1St.BGColor(rowBG)
+					line2St = line2St.BGColor(rowBG)
+					contentSt = contentSt.BGColor(rowBG)
+					detailSt = detailSt.BGColor(rowBG)
+					if selected && vlFocused {
+						detailSt = detailSt.FGColor(th.FGHighlight)
+					} else if selected {
+						detailSt = detailSt.FGColor(th.FGSecondaryHover)
+					}
+				}
+
+				rightParts := make([]m.Node, 0, 2)
+				if opt.CanInstall {
+					rightParts = append(rightParts, pointerRowBtn(pointerRowBtnProps{
+						id:       "eng-install-" + opt.InstallName,
+						label:    "Install",
+						disabled: wakeInst.Active,
+						loading:  opt.Installing,
+						selected: selected && vlFocused,
+						onClick:  opt.OnInstall,
+					}))
+				}
+				if opt.Active {
+					actSt := m.NewStyle().FGColor(th.Success).Bold().Fixed().NoWrapText()
+					if selected && vlFocused {
+						actSt = actSt.FGColor(m.Mix(th.Success, th.FGHighlightStrong, 0.35)).BGColor(rowBG)
+					} else if selected {
+						actSt = actSt.FGColor(selectedAccentFG(th, th.Success, true)).BGColor(rowBG)
+					}
+					rightParts = append(rightParts, m.Text("Active", actSt))
+				} else if selected {
+					selLblSt := m.NewStyle().FGColor(selectedAccentFG(th, th.Primary, true)).Fixed().NoWrapText()
+					if vlFocused {
+						selLblSt = selLblSt.FGColor(th.FGHighlightStrong).Bold().BGColor(rowBG)
+					} else {
+						selLblSt = selLblSt.BGColor(rowBG)
+					}
+					rightParts = append(rightParts, m.Text("Select", selLblSt))
+				}
+
+				line1Parts := []m.Node{
+					m.HStack(
+						m.Text(mark, markSt),
+						m.HStack(titleParts...).Gap(1).Style(titleRowSt),
+					).Gap(0).Style(leftGroupSt),
+				}
+				if len(rightParts) > 0 {
+					line1Parts = append(line1Parts, m.HStack(rightParts...).Gap(L.GapInline).Style(rightGroupSt))
+				}
+				line1 := m.HStack(line1Parts...).Gap(L.GapInline).Style(line1St)
+
+				line2 := m.Box(m.Props{Style: line2St}, m.Text(opt.Detail, detailSt))
+
+				return m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).H(2).Fixed().PadTRBL(0, engRowRightPad, 0, 0),
+				}, m.Box(m.Props{
+					Style: m.NewStyle().WPct(100).H(2).Fixed().Row(),
+				}, rail, m.Box(m.Props{Style: contentSt}, line1, line2)))
+			},
+		}))
+
+		var modalBody []m.Node
+		if combinedScroll {
+			combinedGap := 1
+			if modalBodyH <= 2 {
+				combinedGap = 0
+			}
+			combinedEstH := 1 + combinedGap + needListH
+			combinedH := max(1, min(modalBodyH, combinedEstH))
+			wakeCombinedScroll = true
+			wakeCombinedIdx = clampedEngIdx
+			wakeCombinedGap = combinedGap
+			wakeCombinedH = combinedH
+			wakeCombinedEstH = combinedEstH
+			combinedRightPad := 0
+			if combinedH >= 2 && combinedEstH > combinedH {
+				combinedRightPad = L.ScrollGap
+			}
+			scrollBody := m.VStack(spinNode, engineListNode).Gap(combinedGap).Style(
+				m.NewStyle().WPct(100).PadTRBL(0, combinedRightPad, 0, 0),
+			)
+			modalBody = []m.Node{
+				m.ScrollView(m.ScrollViewProps{
+					ID:        "voice-engine-modal-scroll-" + engineModal,
+					Focusable: true,
+					HandleRef: wakeCombinedScrollRef,
+					OnScroll: func(off m.ScrollOffset) {
+						wakeCombinedScrollYRef.Current = off.Y
+					},
+					Style: m.NewStyle().WPct(100).H(combinedH).MaxH(modalBodyH).Fixed(),
+				}, scrollBody),
+			}
+		} else {
+			if spinNode != nil {
+				modalBody = append(modalBody, spinNode)
+			}
+			modalBody = append(modalBody, engineListNode)
+		}
+
+		engineHintBudget := modalInnerW(L.DialogAuthW, winW) - L.GapCol
+		var engineFooterHint string
+		if selCanInstall && !wakeInst.Active {
+			engineFooterHint = pickFitHint(
+				engineHintBudget,
+				"↑↓ select · ⏎ choose · i install · esc close",
+				"↑↓ · ⏎ choose · i install · esc close",
+				"⏎ choose · i install · esc close",
+				"⏎ choose · i install · esc",
+				"⏎ choose · esc close",
+				"esc close",
+				"esc",
+			)
+		} else {
+			engineFooterHint = pickFitHint(
+				engineHintBudget,
+				"↑↓ select · ⏎ choose · esc close",
+				"↑↓ · ⏎ choose · esc close",
+				"⏎ choose · esc close",
+				"esc close",
+				"esc",
+			)
+		}
+		enginePickerModal = keyedNode("voice-engine-modal", uiModal(
 			true,
 			modalTitle,
 			"",
-			L.DialogFormW,
+			L.DialogAuthW,
 			winW,
 			winH,
-			dialogFooter(L, th, "Esc to cancel",
-				uiBtn("voice-eng-close", "Close", m.ButtonText, m.RoleDefault, false, func() { setEngineModal("") }),
-			),
+			modalFooter(L, th, engineFooterHint),
 			func() { setEngineModal("") },
 			modalBody...,
-		)
+		))
 	}
+
+	// Keep the selected 2-row wake engine visible inside the combined ScrollView at very short heights.
+	m.UseEffect(c, func() m.Cleanup {
+		if !wakeCombinedScroll {
+			wakeCombinedScrollYRef.Current = 0
+			return nil
+		}
+		h := wakeCombinedScrollRef.Current
+		if h == nil || h.ScrollTo == nil {
+			return nil
+		}
+		rowTop := 1 + wakeCombinedGap + wakeCombinedIdx*2
+		rowBot := rowTop + 2
+		curY := wakeCombinedScrollYRef.Current
+		nextY := curY
+		if rowBot > nextY+wakeCombinedH {
+			nextY = rowBot - wakeCombinedH
+		}
+		if rowTop < nextY {
+			nextY = rowTop
+		}
+		maxY := max(0, wakeCombinedEstH-wakeCombinedH)
+		nextY = max(0, min(maxY, nextY))
+		if nextY != curY {
+			wakeCombinedScrollYRef.Current = nextY
+			h.ScrollTo(0, nextY)
+		}
+		return nil
+	}, wakeCombinedScroll, wakeCombinedIdx, wakeCombinedGap, wakeCombinedH, wakeCombinedEstH)
 
 	// Wake phrase edit modal.
 	var wakePhraseModal m.Node
+	phraseModalScrolls := false
 	if phraseModal {
-		submitPhrase := func(val string) {
-			trimmed := strings.TrimSpace(val)
-			setPhraseModal(false)
-			saveWake(nil, &trimmed, "Wake Phrase")
+		modalW := clampDialogW(max(L.DialogFormW, 60), winW)
+		resetLoading := phraseSaving && phraseSaveKind == "reset"
+		saveLoading := phraseSaving && phraseSaveKind != "reset"
+		isNoOpPhrase := func(val string) bool {
+			t := strings.TrimSpace(val)
+			return (wakeIsDefault && t == "") || strings.EqualFold(t, wakePhrase)
 		}
-		wakePhraseModal = uiModal(
+		submitPhrase := func(val, kind string) {
+			reqProfile := p.profile
+			reqSwitchSeq := link.ProfileSwitchSeq
+			tokSeq, startRollbackSeq, tokOK := p.app.ProfileSwitchToken()
+			if !mountedRef.Current.Load() ||
+				curProfileRef.Current.Load() != reqProfile ||
+				curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+				!tokOK || tokSeq != reqSwitchSeq ||
+				p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+				return
+			}
+			if isNoOpPhrase(val) || phraseSaving {
+				return
+			}
+			cli := p.app.Client()
+			if cli == nil {
+				updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+					if !mountedRef.Current.Load() ||
+						curProfileRef.Current.Load() != reqProfile ||
+						curProfileSwitchSeqRef.Current.Load() != reqSwitchSeq ||
+						!p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq) ||
+						p.app.Link.Get().ProfileSwitchSeq != reqSwitchSeq {
+						return prev
+					}
+					prev.err = "Not connected to server."
+					return prev
+				})
+				return
+			}
+			gen := voiceGenRef.Current.Load()
+			seq, ok := phraseGateRef.Current.tryStart()
+			if !ok {
+				return
+			}
+			phraseSameScope := func() bool {
+				return mountedRef.Current.Load() &&
+					voiceGenRef.Current.Load() == gen &&
+					phraseGateRef.Current.isCurrent(seq) &&
+					curProfileRef.Current.Load() == reqProfile &&
+					curProfileSwitchSeqRef.Current.Load() == reqSwitchSeq &&
+					p.app.Link.Get().ProfileSwitchSeq == reqSwitchSeq
+			}
+			phraseStillCurrent := func() bool {
+				return phraseSameScope() && p.app.CheckProfileSeq(reqSwitchSeq)
+			}
+			phraseStable := func() bool {
+				return phraseSameScope() && p.app.CheckProfileStable(reqSwitchSeq, startRollbackSeq)
+			}
+			if !phraseStable() {
+				phraseGateRef.Current.finish(seq)
+				return
+			}
+			updatePhraseIfCurrent := func(fn func(*voicePhraseState)) {
+				if !phraseStable() {
+					return
+				}
+				updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+					if !phraseStable() {
+						return prev
+					}
+					next := prev
+					fn(&next)
+					return next
+				})
+			}
+			finishPhraseIfCurrent := func(fn func(*voicePhraseState)) {
+				if !phraseSameScope() {
+					return
+				}
+				updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+					if !phraseSameScope() {
+						return prev
+					}
+					if !phraseStable() {
+						prev.saving = false
+						prev.saveKind = ""
+						return prev
+					}
+					next := prev
+					fn(&next)
+					return next
+				})
+			}
+			t := strings.TrimSpace(val)
+			updatePhraseIfCurrent(func(st *voicePhraseState) {
+				st.saving = true
+				st.saveKind = kind
+				st.err = ""
+			})
+			go func() {
+				committed := false
+				defer func() {
+					if !committed && phraseGateRef.Current.finish(seq) && phraseSameScope() {
+						updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+							if !phraseSameScope() {
+								return prev
+							}
+							prev.saving = false
+							prev.saveKind = ""
+							return prev
+						})
+					}
+				}()
+				if !phraseStable() {
+					return
+				}
+				ctx, cancel := context.WithTimeout(p.app.Context(), 15*time.Second)
+				defer cancel()
+				sSvc := speechv1connect.NewSpeechServiceClient(cli.Conn())
+				if !phraseStable() {
+					return
+				}
+				if _, err := sSvc.SetWake(ctx, &speechv1.SetWakeRequest{Phrase: &t}); err != nil {
+					if !phraseStable() {
+						return
+					}
+					errMsg := voiceErrorMessage(err)
+					if !phraseStable() || !phraseGateRef.Current.finish(seq) {
+						return
+					}
+					committed = true
+					finishPhraseIfCurrent(func(st *voicePhraseState) {
+						st.saving = false
+						st.saveKind = ""
+						st.err = errMsg
+					})
+					return
+				}
+				if !phraseSameScope() || !phraseGateRef.Current.finish(seq) {
+					if !phraseStillCurrent() {
+						markSpeechResync(gen, reqProfile, reqSwitchSeq)
+					}
+					return
+				}
+				committed = true
+				updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+					if !phraseSameScope() {
+						return prev
+					}
+					prev.open = false
+					prev.saving = false
+					prev.saveKind = ""
+					prev.err = ""
+					return prev
+				})
+				if !phraseStillCurrent() {
+					if phraseSameScope() {
+						markSpeechResync(gen, reqProfile, reqSwitchSeq)
+					}
+					return
+				}
+				if phraseStable() {
+					p.app.Notify("success", "Wake Phrase", "Wake settings updated.")
+				}
+				if !phraseStillCurrent() {
+					if phraseSameScope() {
+						markSpeechResync(gen, reqProfile, reqSwitchSeq)
+					}
+					return
+				}
+				reloadSpeechIfGen(gen)
+			}()
+		}
+		saveDisabled := isNoOpPhrase(phraseDraft) || phraseSaving
+		blankResetsDefault := !wakeIsDefault && strings.TrimSpace(phraseDraft) == ""
+		saveLabel := "Save"
+		if blankResetsDefault {
+			saveLabel = "Use default"
+		}
+		showResetBtn := !wakeIsDefault && !blankResetsDefault
+		closePhraseModal := func() {
+			if phraseSaving || phraseGateRef.Current.isActive() {
+				return
+			}
+			phraseGateRef.Current.invalidate()
+			setPhraseModal(false)
+		}
+		phraseFooterBtns := []m.Node{
+			m.Box(m.Props{
+				Key:            "voice-phrase-btn-cancel",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { setPhraseFocusKind("cancel") },
+				OnBlurCapture:  func(*m.FocusEvent) { clearPhraseFocusKind("cancel") },
+			}, uiBtn("voice-phrase-cancel", "Cancel", m.ButtonText, m.RoleDefault, phraseSaving, closePhraseModal)),
+		}
+		phraseBtnsW := m.StringWidth("Cancel") + L.GapInline + m.StringWidth(saveLabel) + 4
+		if saveLoading {
+			phraseBtnsW += 2
+		}
+		if showResetBtn {
+			phraseFooterBtns = append(phraseFooterBtns, m.Box(m.Props{
+				Key:            "voice-phrase-btn-reset",
+				Style:          m.NewStyle().Fixed(),
+				OnFocusCapture: func(*m.FocusEvent) { setPhraseFocusKind("reset") },
+				OnBlurCapture:  func(*m.FocusEvent) { clearPhraseFocusKind("reset") },
+			}, uiBtnLoading("voice-phrase-reset", "Use default", m.ButtonFlat, m.RoleDefault, phraseSaving, resetLoading, func() {
+				submitPhrase("", "reset")
+			})))
+			phraseBtnsW += L.GapInline + m.StringWidth("Use default") + 4
+			if resetLoading {
+				phraseBtnsW += 2
+			}
+		}
+		phraseFooterBtns = append(phraseFooterBtns, keyedNode("voice-phrase-btn-save", uiBtnLoading("voice-phrase-save", saveLabel, m.ButtonSolid, m.RolePrimary, saveDisabled, saveLoading, func() { submitPhrase(phraseDraft, "save") })))
+		phrasePrompt := "Wake phrase (leave blank for default)"
+		if wakeIsDefault {
+			phrasePrompt = "Custom wake phrase (currently default)"
+		}
+		phraseInnerW := modalInnerW(modalW, winW)
+		modalBodyH := modalMaxBodyH(winH, false, true)
+		phraseBody := []m.Node{
+			m.Text(phrasePrompt, m.NewStyle().FGColor(th.FG).WrapMode(m.WrapWord)),
+			m.Input(m.InputProps{
+				ID:          "voice-phrase-input",
+				Value:       &phraseDraft,
+				Placeholder: "Default: " + defaultWakePhrase,
+				ReadOnly:    phraseSaving,
+				AutoFocus:   true,
+				Rounded:     m.RadiusNone,
+				OnChange: func(v string) {
+					setPhraseDraft(v)
+					if phraseErr != "" {
+						updatePhraseState(func(prev voicePhraseState) voicePhraseState {
+							prev.err = ""
+							return prev
+						})
+					}
+				},
+				OnSubmit: func(val string) { submitPhrase(val, "save") },
+				Style:    formInputStyle(th).WPct(100),
+			}),
+		}
+		estH := estimateWrappedLines(phraseInnerW, phrasePrompt) + 1
+		if phraseErr != "" {
+			phraseBody = append(phraseBody, m.Text(phraseErr, m.NewStyle().FGColor(th.Error).WrapMode(m.WrapWord)))
+			estH += estimateWrappedLines(phraseInnerW, phraseErr)
+		}
+		estH += max(0, len(phraseBody)-1) * L.GapBlock
+		phraseScrolls := estH > modalBodyH
+		phraseModalScrolls = phraseScrolls
+		var phraseBodyNode m.Node
+		if phraseScrolls {
+			scrollH := max(1, modalBodyH)
+			rightPad := 0
+			if scrollH >= 2 {
+				rightPad = L.ScrollGap
+			}
+			phraseBodyNode = m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Fixed(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "voice-phrase-scroll" {
+						setPhraseFocusKind("scroll")
+					} else {
+						clearPhraseFocusKind("scroll")
+					}
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "voice-phrase-scroll" {
+						clearPhraseFocusKind("scroll")
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        "voice-phrase-scroll",
+				Focusable: true,
+				Style:     m.NewStyle().WPct(100).H(scrollH).MaxH(scrollH).Fixed(),
+			}, m.VStack(phraseBody...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100).PadTRBL(0, rightPad, 0, 0))))
+		} else {
+			phraseBodyNode = m.VStack(phraseBody...).Gap(L.GapBlock).Style(m.NewStyle().WPct(100))
+		}
+		phraseHintBudget := phraseInnerW - L.GapCol - phraseBtnsW
+		var phraseFooterHint string
+		switch {
+		case phraseSaving:
+			phraseFooterHint = pickFitHint(phraseHintBudget, "saving…", "")
+		case phraseFocusKind == "cancel":
+			phraseFooterHint = pickFitHint(phraseHintBudget, "⏎ cancel · esc", "esc cancel", "esc", "")
+		case phraseFocusKind == "reset" && showResetBtn:
+			phraseFooterHint = pickFitHint(phraseHintBudget, "⏎ use default · esc cancel", "⏎ default · esc", "esc cancel", "esc", "")
+		case phraseScrolls && phraseFocusKind == "scroll":
+			phraseFooterHint = pickFitHint(phraseHintBudget, "↑↓ scroll · esc cancel", "↑↓ scroll · esc", "esc cancel", "esc", "")
+		case !saveDisabled:
+			if blankResetsDefault {
+				phraseFooterHint = pickFitHint(phraseHintBudget, "⏎ use default · esc cancel", "⏎ default · esc", "esc cancel", "esc", "")
+			} else {
+				phraseFooterHint = pickFitHint(phraseHintBudget, "⏎ save · esc cancel", "⏎ save · esc", "esc cancel", "esc", "")
+			}
+		default:
+			phraseFooterHint = pickFitHint(phraseHintBudget, "esc cancel", "esc", "")
+		}
+		wakePhraseModal = keyedNode("voice-phrase-modal", uiModal(
 			true,
 			"Wake Phrase",
 			"",
-			L.DialogFormW,
+			modalW,
 			winW,
 			winH,
-			dialogFooter(L, th, "Esc to cancel",
-				uiBtn("voice-phrase-reset", "Use default", m.ButtonText, m.RoleDefault, false, func() { submitPhrase("") }),
-				uiBtn("voice-phrase-cancel", "Cancel", m.ButtonText, m.RoleDefault, false, func() { setPhraseModal(false) }),
-				uiBtn("voice-phrase-save", "Save", m.ButtonSolid, m.RolePrimary, false, func() { submitPhrase(phraseDraft) }),
-			),
-			func() { setPhraseModal(false) },
-			m.VStack(
-				m.Text("Phrase the wake listener waits for (leave blank to restore default):", m.NewStyle().FGColor(th.FGSecondary).WrapMode(m.WrapWord)),
-				m.Input(m.InputProps{
-					ID:          "voice-phrase-input",
-					Value:       &phraseDraft,
-					Placeholder: "hey icebath…",
-					AutoFocus:   true,
-					Rounded:     m.RadiusNone,
-					OnChange:    setPhraseDraft,
-					OnSubmit:    submitPhrase,
-					Style:       formInputStyle(th).WPct(100),
-				}),
-			).Gap(L.GapBlock).Style(m.NewStyle().WPct(100)),
-		)
+			modalFooter(L, th, phraseFooterHint, phraseFooterBtns...),
+			closePhraseModal,
+			phraseBodyNode,
+		))
+	}
+	m.UseEffect(c, func() m.Cleanup {
+		if !phraseModalScrolls && phraseFocusKind == "scroll" {
+			clearPhraseFocusKind("scroll")
+		}
+		return nil
+	}, phraseModalScrolls, phraseFocusKind == "scroll")
+
+	// Hand off focus before focus repair if a focused conditional ScrollView stops being focusable or unmounts.
+	prevVoiceScrollModalOpenRef := m.UseRef(c, anyVoiceModal)
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		modalNow := anyVoiceModal || anyUIModalOpen()
+		wasModalOpen := prevVoiceScrollModalOpenRef.Current
+		prevVoiceScrollModalOpenRef.Current = modalNow
+		if modalNow {
+			return nil
+		}
+		wasDevOverflows := prevDevOverflowsRef.Current
+		prevDevOverflowsRef.Current = devicesVisible && rightOverflows
+		wasLeftScrolls := prevLeftScrollsRef.Current
+		prevLeftScrollsRef.Current = sideBySide && leftScrolls
+		wasNarrowScrolls := prevNarrowScrollsRef.Current
+		prevNarrowScrollsRef.Current = !sideBySide && narrowPane != "devices" && leftScrolls
+		if p.focusSeq != 0 && p.focusSeq != lastFocusSeqRef.Current {
+			return nil
+		}
+		if isNavRailFocused() || (!wasModalOpen && topBarFocused.Load()) {
+			clearModalPreservedFocusRefs()
+			return nil
+		}
+
+		if !devicesVisible {
+			devScrollFocusedRef.Current = false
+		}
+		if !sideBySide {
+			leftScrollFocusedRef.Current = false
+		}
+		if sideBySide || narrowPane == "devices" {
+			narrowScrollFocusedRef.Current = false
+		}
+
+		if devicesVisible && wasDevOverflows && !rightOverflows && devScrollFocusedRef.Current {
+			devScrollFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					if len(micOpts) > 0 {
+						appHandle.SetFocus("voice-mic-list")
+					} else if len(spkOpts) > 0 {
+						appHandle.SetFocus("voice-spk-list")
+					} else if sideBySide {
+						appHandle.SetFocus("voice-dev-refresh")
+					} else {
+						appHandle.SetFocus("voice-dev-refresh-sm")
+					}
+				}
+				return nil
+			}
+		}
+		if sideBySide && wasLeftScrolls && !leftScrolls && leftScrollFocusedRef.Current {
+			leftScrollFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+				return nil
+			}
+		}
+		if !sideBySide && narrowPane != "devices" && wasNarrowScrolls && !leftScrolls && narrowScrollFocusedRef.Current {
+			narrowScrollFocusedRef.Current = false
+			if pendingFocusRef.Current.Target() == "" {
+				if wasModalOpen {
+					markPaneFocus()
+				}
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+				return nil
+			}
+		}
+		if !rightOverflows {
+			devScrollFocusedRef.Current = false
+		}
+		if !leftScrolls {
+			leftScrollFocusedRef.Current = false
+			narrowScrollFocusedRef.Current = false
+		}
+		return nil
+	}, devicesVisible, sideBySide, narrowPane, rightOverflows, leftScrolls, anyVoiceModal, pttDisabled, len(micOpts) > 0, len(spkOpts) > 0, p.focusSeq)
+
+	// Reset Voice and Audio Devices ScrollView offsets when the active profile changes.
+	m.UseLayoutEffect(c, func() m.Cleanup {
+		if h := voiceLeftScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		if h := voiceNarrowScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		if h := voiceDevScrollRef.Current; h != nil && h.ScrollTo != nil {
+			h.ScrollTo(0, 0)
+		}
+		return nil
+	}, p.profile, link.ProfileSwitchSeq)
+
+	var rightBody m.Node
+	if rightOverflows {
+		rightBody = m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col(),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				devScrollFocusedRef.Current = ev != nil && ev.Target != nil && ev.Target.ID() == "voice-dev-scroll"
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if anyUIModalOpen() {
+					return
+				}
+				if ev != nil && ev.Target != nil && ev.Target.ID() == "voice-dev-scroll" {
+					devScrollFocusedRef.Current = false
+				}
+			},
+		}, m.ScrollView(m.ScrollViewProps{
+			ID:        "voice-dev-scroll",
+			HandleRef: voiceDevScrollRef,
+			Focusable: true,
+			Style:     m.NewStyle().WPct(100).Grow(1).MinH(0),
+		}, m.VStack(rightNodes...).Gap(L.CardY).Style(m.NewStyle().WPct(100).PadTRBL(1, L.ScrollGap, 1, 0))))
+	} else {
+		rightBody = m.VStack(rightNodes...).Gap(L.CardY).Style(m.NewStyle().WPct(100).Grow(1).MinH(0).PadTRBL(1, 0, 1, 0))
 	}
 
+	leftBotPad := leftBotPadStatic
+	if leftScrolls {
+		leftBotPad = leftBotPadScroll
+	}
+	leftPadWide := m.NewStyle().WPct(100).PadTRBL(leftTopPad, wsScrollRightPad(L, leftScrolls, 1), leftBotPad, L.PaneX)
+	leftPadNarrow := m.NewStyle().WPct(100).PadTRBL(leftTopPad, wsScrollRightPad(L, leftScrolls, 0), leftBotPad, L.PaneX)
+
 	if sideBySide {
-		leftPad := m.NewStyle().WPct(100).PadTRBL(leftTopPad, L.PaneX, leftBotPadStatic, L.PaneX)
-		if leftScrolls {
-			leftPad = m.NewStyle().WPct(100).PadTRBL(leftTopPad, L.ScrollGap, leftBotPadScroll, L.PaneX)
+		leftPaneStyle := m.NewStyle().Grow(2).MinW(0).Basis(m.Cells(0)).HPct(100).Col().
+			WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border)
+		rightPaneStyle := m.NewStyle().Grow(3).MinW(0).Basis(m.Cells(0)).HPct(100).Col()
+		if wideLeftCap {
+			leftPaneStyle = m.NewStyle().W(voiceLeftCapW).Fixed().HPct(100).Col().
+				WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border)
+			rightPaneStyle = m.NewStyle().Grow(1).MinW(0).Basis(m.Cells(0)).HPct(100).Col()
+		}
+		var voiceHdrLeft m.Node = m.Text("Voice", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText())
+		if connecting && voiceReply == nil {
+			voiceHdrLeft = m.HStack(
+				m.Text("Voice", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText().Fixed()),
+				statusTag(th, "Connecting", th.FGSecondary),
+			).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
+		} else if offline {
+			voiceHdrLeft = m.HStack(
+				m.Text("Voice", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText().Fixed()),
+				statusTag(th, "Disconnected", th.FGSecondary),
+			).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
 		}
 		leftPane := m.Box(m.Props{
-			Style: m.NewStyle().Grow(1).MinW(0).Basis(m.Cells(0)).HPct(100).Col().
-				WithBorder(m.BorderSingle, m.BorderRight).WithBorderColor(th.Border),
-			OnFocusCapture: func(*m.FocusEvent) { markFocusMoved() },
+			Style: leftPaneStyle,
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				clearUnrelatedPendingFocus(ev)
+				markFocusMoved()
+				if micFocused {
+					setMicFocused(false)
+				}
+				if spkFocused {
+					setSpkFocused(false)
+				}
+				if micApplyFocused {
+					setMicApplyFocused(false)
+				}
+				if spkApplyFocused {
+					setSpkApplyFocused(false)
+				}
+				micListFocusedRef.Current = false
+				spkListFocusedRef.Current = false
+				micApplyFocusedRef.Current = false
+				spkApplyFocusedRef.Current = false
+				micRetryFocusedRef.Current = false
+				spkRetryFocusedRef.Current = false
+				devScrollFocusedRef.Current = false
+			},
 		},
-			paneHeader(L, th, m.Text("Speech Engines & Voice", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText()), refreshBtn("voice-refresh", "Refresh", reloadSpeech)),
-			m.ScrollView(m.ScrollViewProps{
-				ID:        "voice-left-scroll",
+			paneHeader(L, th, voiceHdrLeft, refreshBtn("voice-refresh", "Refresh", explicitReloadSpeech)),
+			wsScrollWrapPad(1, 0, m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)).Col(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					leftScrollFocusedRef.Current = ev != nil && ev.Target != nil && ev.Target.ID() == "voice-left-scroll"
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "voice-left-scroll" {
+						leftScrollFocusedRef.Current = false
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        focusableID("voice-left-scroll", leftScrolls),
+				HandleRef: voiceLeftScrollRef,
 				Focusable: leftScrolls,
-				Style:     m.NewStyle().WPct(100).Grow(1),
-			}, m.VStack(leftNodes...).Gap(L.GapBlock).Style(leftPad)),
+				Style:     m.NewStyle().WPct(100).Grow(1).MinH(0).Basis(m.Cells(0)),
+			}, m.VStack(leftNodes...).Gap(leftGap).Style(leftPadWide)))),
 		)
 		rightPane := m.Box(m.Props{
-			Style:          m.NewStyle().Grow(1).MinW(0).Basis(m.Cells(0)).HPct(100).Col(),
-			OnFocusCapture: func(*m.FocusEvent) { markFocusMoved() },
+			Style: rightPaneStyle,
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				clearUnrelatedPendingFocus(ev)
+				markFocusMoved()
+				if voiceToggleFocus != "" {
+					setVoiceToggleFocus("")
+				}
+				speechRetryFocusedRef.Current = false
+				pttToggleFocusedRef.Current = false
+				pttEndFocusedRef.Current = false
+				hostToggleFocusedRef.Current = false
+				speakRepliesFocusedRef.Current = false
+				sttEnabledFocusedRef.Current = false
+				wakeInstallBtnFocusedRef.Current = false
+				wakeToggleFocusedRef.Current = false
+				chooseTTSFocusedRef.Current = false
+				chooseSTTFocusedRef.Current = false
+				chooseWakeFocusedRef.Current = false
+				editPhraseFocusedRef.Current = false
+				leftScrollFocusedRef.Current = false
+			},
 		},
-			paneHeader(L, th, m.Text("Audio Devices", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText()), refreshBtn("voice-dev-refresh", "Rescan", reloadDevices)),
-			m.VStack(rightNodes...).Gap(L.CardY).Style(m.NewStyle().WPct(100).Grow(1).MinH(0).PadTRBL(1, 0, 1, 0)),
+			paneHeader(L, th, m.Text("Audio Devices", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText()), refreshBtn("voice-dev-refresh", "Rescan", explicitReloadDevices)),
+			rightBody,
 		)
-		return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Row()},
+		return m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).HPct(100).Row(),
+			OnFocusCapture: func(*m.FocusEvent) {
+				markPaneFocus()
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if !anyUIModalOpen() && !anyVoiceModal && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					paneFocusedRef.Current.Store(false)
+					if ev != nil && ev.RelatedTarget != nil {
+						pendingFocusRef.Current.Clear()
+					}
+				}
+			},
+		},
 			leftPane,
 			rightPane,
 			enginePickerModal,
@@ -6805,17 +19078,120 @@ var voiceSpeechComp = m.Component(func(c *m.Ctx, p provSubProps) m.Node {
 		)
 	}
 
-	combined := make([]m.Node, 0, len(leftNodes)+len(rightNodes)+1)
-	combined = append(combined, leftNodes...)
-	combined = append(combined, m.Divider())
-	combined = append(combined, rightNodes...)
-	return m.Box(m.Props{Style: m.NewStyle().WPct(100).HPct(100).Col()},
-		paneHeader(L, th, m.Text("Voice & Speech", m.NewStyle().FGColor(th.FGHighlightStrong).Bold().NoWrapText()), refreshBtn("voice-refresh-sm", "Refresh", reloadAll)),
-		m.ScrollView(m.ScrollViewProps{
-			ID:        "voice-narrow-scroll",
-			Focusable: true,
-			Style:     m.NewStyle().WPct(100).Grow(1),
-		}, L.paneWrap(combined...)),
+	voiceSwitcher := m.HStack(
+		segmentedChip("voice-pane-voice", "Voice", m.Color{}, narrowPane != "devices", func() {
+			markPaneFocus()
+			if narrowPane != "devices" {
+				pendingFocusRef.Current.Clear()
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voicePrimaryFocusID())
+				}
+				return
+			}
+			pendingFocusRef.Current.Set("voice-ptt-toggle", "voice-pane-voice", "voice-pane-voice")
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("voice-pane-voice")
+			}
+			setNarrowPane("voice")
+		}),
+		segmentedChip("voice-pane-devices", "Devices", m.Color{}, narrowPane == "devices", func() {
+			markPaneFocus()
+			markFocusMoved()
+			if narrowPane == "devices" {
+				if (devLoading || connecting) && len(micOpts) == 0 && len(spkOpts) == 0 {
+					pendingFocusRef.Current.Set("voice-mic-list", "voice-pane-devices", "")
+					return
+				}
+				pendingFocusRef.Current.Clear()
+				if appHandle.SetFocus != nil {
+					appHandle.SetFocus(voiceDeviceFocusTarget())
+				}
+				return
+			}
+			pendingFocusRef.Current.Set("voice-mic-list", "voice-pane-devices", "voice-pane-devices")
+			if appHandle.SetFocus != nil {
+				appHandle.SetFocus("voice-pane-devices")
+			}
+			setNarrowPane("devices")
+		}),
+	).Gap(L.GapInline).Style(m.NewStyle().Align(m.AlignCenter).Fixed())
+	var narrowVoiceHdrLeft m.Node = voiceSwitcher
+	if connecting && voiceReply == nil {
+		narrowVoiceHdrLeft = m.HStack(
+			voiceSwitcher,
+			statusTag(th, "Connecting", th.FGSecondary),
+		).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
+	} else if offline {
+		narrowVoiceHdrLeft = m.HStack(
+			voiceSwitcher,
+			statusTag(th, "Disconnected", th.FGSecondary),
+		).Gap(L.GapInline).Style(m.NewStyle().Grow(1).MinW(0).Align(m.AlignCenter).Clip())
+	}
+
+	if narrowPane == "devices" {
+		return m.Box(m.Props{
+			Style: m.NewStyle().WPct(100).HPct(100).Col(),
+			OnFocusCapture: func(ev *m.FocusEvent) {
+				markPaneFocus()
+				clearUnrelatedPendingFocus(ev)
+				markFocusMoved()
+			},
+			OnBlurCapture: func(ev *m.FocusEvent) {
+				if !anyUIModalOpen() && !anyVoiceModal && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+					paneFocusedRef.Current.Store(false)
+					if ev != nil && ev.RelatedTarget != nil {
+						pendingFocusRef.Current.Clear()
+					}
+				}
+			},
+		},
+			paneHeader(L, th, narrowVoiceHdrLeft, refreshBtn("voice-dev-refresh-sm", "Rescan", explicitReloadDevices)),
+			m.Box(m.Props{Key: "voice-narrow-devices", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()},
+				rightBody,
+			),
+			enginePickerModal,
+			wakePhraseModal,
+		)
+	}
+
+	return m.Box(m.Props{
+		Style: m.NewStyle().WPct(100).HPct(100).Col(),
+		OnFocusCapture: func(ev *m.FocusEvent) {
+			markPaneFocus()
+			clearUnrelatedPendingFocus(ev)
+			markFocusMoved()
+		},
+		OnBlurCapture: func(ev *m.FocusEvent) {
+			if !anyUIModalOpen() && !anyVoiceModal && (ev == nil || !wsNodeContains(ev.CurrentTarget, ev.RelatedTarget)) {
+				paneFocusedRef.Current.Store(false)
+				if ev != nil && ev.RelatedTarget != nil {
+					pendingFocusRef.Current.Clear()
+				}
+			}
+		},
+	},
+		paneHeader(L, th, narrowVoiceHdrLeft, refreshBtn("voice-refresh-sm", "Refresh", explicitReloadSpeech)),
+		m.Box(m.Props{Key: "voice-narrow-voice", Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col()},
+			m.Box(m.Props{
+				Style: m.NewStyle().WPct(100).Grow(1).MinH(0).Col(),
+				OnFocusCapture: func(ev *m.FocusEvent) {
+					narrowScrollFocusedRef.Current = ev != nil && ev.Target != nil && ev.Target.ID() == "voice-narrow-scroll"
+				},
+				OnBlurCapture: func(ev *m.FocusEvent) {
+					if anyUIModalOpen() {
+						return
+					}
+					if ev != nil && ev.Target != nil && ev.Target.ID() == "voice-narrow-scroll" {
+						narrowScrollFocusedRef.Current = false
+					}
+				},
+			}, m.ScrollView(m.ScrollViewProps{
+				ID:        focusableID("voice-narrow-scroll", leftScrolls),
+				HandleRef: voiceNarrowScrollRef,
+				Focusable: leftScrolls,
+				Style:     m.NewStyle().WPct(100).Grow(1),
+			}, m.VStack(leftNodes...).Gap(leftGap).Style(leftPadNarrow))),
+		),
 		enginePickerModal,
 		wakePhraseModal,
 	)

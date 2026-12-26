@@ -92,9 +92,9 @@ func serviceCategory(pkg string) string {
 	}
 	if parts[0] == "plugins" && len(parts) > 1 {
 		switch parts[1] {
-		case "agent", "checkpoints", "projects", "worktrees":
+		case "agent", "checkpoints", "projects", "worktrees", "egress":
 			return "Session"
-		case "llamacpp", "codexappserver", "generate", "relay", "egress", "web":
+		case "llamacpp", "codexappserver", "generate", "relay":
 			return "Models"
 		case "cron", "batch", "kanban", "loops", "webhooks", "teamspipeline":
 			return "Automation"
